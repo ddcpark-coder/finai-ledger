@@ -8,6 +8,8 @@ on:
       - "ops/finai-ci-mariadb-restore.sh"
       - "ops/finai-next44-db-snapshot.py"
       - "tests/test_finai_next44_db_snapshot.py"
+      - "ops/finai-next44-activate-api.py"
+      - "tests/test_finai_next44_activate_api.py"
       - ".github/workflows/finai-mariadb-migration-qa.yml"
   workflow_dispatch:
 
@@ -159,3 +161,76 @@ jobs:
                "$(sql 'SELECT COUNT(*) FROM finai_ci_next44_restore.migrations')"
           test "$(sql 'SELECT COUNT(*) FROM finai_ci_next44_restore.companies WHERE id IN (900001,900002,900003)')" = 3
           echo 'FINAI_NEXT44_DISPOSABLE_SNAPSHOT_RESTORE=PASS'
+      - name: Test reversible API switch safeguards
+        run: python3 -B -m unittest discover -s ../tests -p 'test_finai_next44_activate_api.py' -v
+      - name: Boot API entry point against disposable MariaDB
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$CI" = true
+          test "$DB_DATABASE" = finai_ci_disposable
+          python3 - <<'PY'
+          import importlib.util, json, os, shutil
+          from pathlib import Path
+          spec = importlib.util.spec_from_file_location('activate', '../ops/finai-next44-activate-api.py')
+          module = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(module)
+          root = Path(os.environ['RUNNER_TEMP']) / 'finai-next44-http'
+          private = root / 'private'
+          release = private / ('release-' + module.COMMIT + '-' + module.ARCHIVE_SHA[:12])
+          release.mkdir(parents=True)
+          for directory in ('app', 'bootstrap', 'config', 'database', 'public', 'routes', 'vendor'):
+              shutil.copytree(directory, release / directory)
+          for filename in ('artisan', 'composer.json', 'composer.lock'):
+              shutil.copy2(filename, release / filename)
+          (release / 'public/finai-api-build.json').write_text(json.dumps(
+              {'application': 'finai-ledger-api', 'commit': module.COMMIT}, sort_keys=True))
+          (private / 'active-release.json').write_text(json.dumps(
+              {'commit': module.COMMIT, 'archive_sha256': module.ARCHIVE_SHA}))
+          shared = private / 'shared'
+          for part in ('app/private', 'framework/cache/data', 'framework/sessions', 'framework/views', 'logs'):
+              (shared / 'storage' / part).mkdir(parents=True, exist_ok=True)
+          (private / 'runtime' / module.COMMIT / 'cache').mkdir(parents=True)
+          (shared / '.env').write_text('APP_NAME=FinAI\nAPP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\nDB_PASSWORD=synthetic-ci-only\nFINAI_API_READINESS_ENABLED=true\n')
+          public = root / 'public'
+          public.mkdir()
+          (public / 'index.php').write_bytes(module.wrapper(private, ci_synthetic=True))
+          (root / 'router.php').write_text("<?php require __DIR__.'/public/index.php';")
+          PY
+          root="$RUNNER_TEMP/finai-next44-http"
+          (cd "$root" && php -S 127.0.0.1:18744 -t public router.php) >"$RUNNER_TEMP/finai-next44-http.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 1 \
+            --max-time 5 -o /dev/null http://127.0.0.1:18744/up
+          python3 - <<'PY'
+          import json, urllib.error, urllib.parse, urllib.request
+          base = 'http://127.0.0.1:18744'
+          def request(path, *, data=None, headers=None):
+              req = urllib.request.Request(base + path, data=data, headers=headers or {})
+              try:
+                  return urllib.request.urlopen(req, timeout=5)
+              except urllib.error.HTTPError as exc:
+                  return exc
+          with request('/finai-api-build.json') as r:
+              marker = json.load(r)
+              assert r.status == 200 and marker['application'] == 'finai-ledger-api' and len(marker['commit']) == 40
+          with request('/api/readiness', headers={'Accept':'application/json'}) as r:
+              assert r.status == 200 and json.load(r) == {'status':'database-reachable'}
+          with request('/api/me', headers={'Accept':'application/json'}) as r:
+              assert r.status == 401
+          headers = {'Accept':'application/json', 'Host':'api.e-integrator.si', 'Origin':'https://app.e-integrator.si'}
+          with request('/sanctum/csrf-cookie', headers=headers) as r:
+              assert r.status == 204
+              pairs = [v.split(';', 1)[0] for v in r.headers.get_all('Set-Cookie', [])]
+          xsrf = next(v.split('=', 1)[1] for v in pairs if v.startswith('XSRF-TOKEN='))
+          headers.update({'Content-Type':'application/json', 'Cookie':'; '.join(pairs),
+                          'X-XSRF-TOKEN':urllib.parse.unquote(xsrf)})
+          body = json.dumps({'email':'synthetic@example.test', 'password':'synthetic-only'}).encode()
+          with request('/login', data=body, headers=headers) as r:
+              assert r.status == 503, 'Login must remain disabled until security QA'
+          print('FINAI_NEXT44_DISPOSABLE_HTTP_API=PASS')
+          print('FINAI_NEXT44_PRODUCTION_LOGIN_GATE=PASS')
+          PY
+          test -f "$root/private/runtime/bc2777637e8a44bcf2cac51bb670127ac4df36e4/cache/packages.php"
+          test -f "$root/private/runtime/bc2777637e8a44bcf2cac51bb670127ac4df36e4/cache/services.php"
