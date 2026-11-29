@@ -30,6 +30,10 @@ on:
       - ".github/workflows/finai-laravel-artifact.yml"
   workflow_dispatch:
     inputs:
+      reuse_run_id:
+        description: 'Successful main workflow run ID to reuse (optional; no rebuild)'
+        type: string
+        default: ''
       promote_api:
         description: 'Promote staged API on dedicated FinAI account'
         type: boolean
@@ -37,10 +41,12 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   private-artifact:
     name: Build and smoke-test private Laravel artifact
+    if: github.event_name != 'workflow_dispatch' || inputs.reuse_run_id == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -140,6 +146,8 @@ jobs:
     name: Controlled private API stage and promotion
     needs: private-artifact
     if: >-
+      always() && !cancelled() &&
+      (needs.private-artifact.result == 'success' || (needs.private-artifact.result == 'skipped' && github.event_name == 'workflow_dispatch' && inputs.reuse_run_id != '')) &&
       github.ref == 'refs/heads/main' &&
       github.event_name != 'pull_request' &&
       vars.FINAI_API_STAGE_ENABLED == 'true'
@@ -150,10 +158,39 @@ jobs:
       cancel-in-progress: false
     environment: finai-staging
     steps:
+      - name: Validate selected successful main artifact source
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REUSE_RUN: ${{ inputs.reuse_run_id }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$REUSE_RUN" ]]; then
+            echo "run=$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
+            echo "commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          else
+            [[ "$REUSE_RUN" =~ ^[0-9]+$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$REUSE_RUN" > "$RUNNER_TEMP/finai-source.json"
+            python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          run = json.loads((Path(os.environ["RUNNER_TEMP"]) / "finai-source.json").read_text())
+          assert run["id"] == int(os.environ["REUSE_RUN"])
+          assert run["path"] == ".github/workflows/finai-laravel-artifact.yml"
+          assert run["head_branch"] == "main" and run["event"] in ("push", "workflow_dispatch")
+          assert run["status"] == "completed" and run["conclusion"] == "success"
+          assert run["head_repository"]["full_name"] == os.environ["GITHUB_REPOSITORY"]
+          assert re.fullmatch("[0-9a-f]{40}", run["head_sha"])
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f'run={run["id"]}\ncommit={run["head_sha"]}\n')
+          PY
+          fi
       - uses: actions/download-artifact@v4
         with:
           name: finai-private-laravel-release
           path: ${{ runner.temp }}/api
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.source.outputs.run }}
       - name: Stage and optionally promote only this verified API
         shell: bash
         env:
@@ -162,6 +199,7 @@ jobs:
           SSH_HOST: ${{ vars.FINAI_DEPLOY_SSH_HOST }}
           SSH_PORT: ${{ vars.FINAI_DEPLOY_SSH_PORT }}
           SSH_USER: ${{ vars.FINAI_DEPLOY_SSH_USER }}
+          RELEASE_COMMIT: ${{ steps.source.outputs.commit }}
           PROMOTE: ${{ (github.event_name == 'workflow_dispatch' && inputs.promote_api == true) || (github.event_name == 'push' && vars.FINAI_API_AUTO_PUBLISH_ENABLED == 'true') }}
         run: |
           set -euo pipefail
@@ -185,21 +223,21 @@ jobs:
           grep -Fxq FINAI_API_GATE=v1 <<<"$status"
           old="$(sed -n 's/^active_commit=//p' <<<"$status")"
           oldsha="$(sed -n 's/^active_archive=//p' <<<"$status")"
-          [[ "$old" =~ ^[0-9a-f]{40}$ && "$oldsha" =~ ^[0-9a-f]{64}$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$old" =~ ^[0-9a-f]{40}$ && "$oldsha" =~ ^[0-9a-f]{64}$ && "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
           cd "$RUNNER_TEMP/api"
           sha256sum -c finai-laravel-private.sha256
           a="$(sha256sum finai-laravel-private.tar.gz | cut -d' ' -f1)"
           m="$(sha256sum finai-laravel-manifest.json | cut -d' ' -f1)"
-          if [[ "$old" == "$GITHUB_SHA" ]]; then
+          if [[ "$old" == "$RELEASE_COMMIT" ]]; then
             echo "FINAI_API_ALREADY_ACTIVE=PASS"
             exit 0
           fi
           python3 -c 'from pathlib import Path; import sys; m=Path("finai-laravel-manifest.json").read_bytes(); a=Path("finai-laravel-private.tar.gz").read_bytes(); sys.stdout.buffer.write(len(m).to_bytes(8,"big")+m+a)' |
-            ssh "${opts[@]}" "$remote" "finai:api:stage:v1:$GITHUB_SHA:$a:$m" > "$tmp/stage"
+            ssh "${opts[@]}" "$remote" "finai:api:stage:v1:$RELEASE_COMMIT:$a:$m" > "$tmp/stage"
           grep -Fxq FINAI_API_STAGE=PASS "$tmp/stage"
           echo FINAI_API_STAGE=PASS
           if [[ "$PROMOTE" == true ]]; then
-            ssh "${opts[@]}" "$remote" "finai:api:promote:v1:$old:$oldsha:$GITHUB_SHA:$a:$m" </dev/null > "$tmp/promote"
+            ssh "${opts[@]}" "$remote" "finai:api:promote:v1:$old:$oldsha:$RELEASE_COMMIT:$a:$m" </dev/null > "$tmp/promote"
             grep -Fxq FINAI_API_PROMOTE=PASS "$tmp/promote"
             echo FINAI_API_PROMOTE=PASS
           fi
