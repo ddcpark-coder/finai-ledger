@@ -1,0 +1,27 @@
+name: FinAI reversible private API release switch QA
+
+on:
+  pull_request:
+    paths:
+      - 'ops/finai-next45-api-switch.py'
+      - 'ops/finai-next44-activate-api.py'
+      - 'ops/finai-laravel-release.py'
+      - 'tests/test_finai_next45_api_switch.py'
+      - '.github/workflows/finai-next45-api-switch-qa.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-switch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test private switch, rollback and archive boundaries
+        run: |
+          python3 -B -m unittest discover -s tests -p 'test_finai_next45_api_switch.py' -v
+          python3 -B -m unittest discover -s tests -p 'test_finai_laravel_release.py' -v
