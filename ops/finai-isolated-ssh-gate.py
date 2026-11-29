@@ -21,6 +21,7 @@ import re
 import stat
 import shutil
 import sys
+import subprocess
 import tarfile
 import tempfile
 
@@ -559,7 +560,37 @@ def main():
         root.stat().st_mode & (stat.S_IWGRP | stat.S_IWOTH)
     ):
         raise Denied("private FinAI deployment root is not installed")
-    operation, argument = parse(os.environ.get("SSH_ORIGINAL_COMMAND", ""))
+    command = os.environ.get("SSH_ORIGINAL_COMMAND", "")
+    if command.startswith("finai:api:"):
+        # Fixed private helper, never execute a caller-supplied path or shell.
+        tools = home / "finai-laravel-private" / "automation-v1"
+        for directory in (tools.parent, tools):
+            meta = directory.lstat()
+            if (directory.resolve(strict=True) != directory or not stat.S_ISDIR(meta.st_mode)
+                    or meta.st_uid != os.getuid() or meta.st_mode & 0o077):
+                raise Denied("unsafe API automation directory")
+        pins = {
+            "finai-api-automation.py": "cd6fe86906bb9c4ac03b8434759c923114fc3dbc",
+            "finai-next44-activate-api.py": "4681e143ffff4bc6d919a515e508962cc1d52b9d",
+            "finai-next45-api-switch.py": "7f860efdba03bf51c83229a65f5bb7b64863c570",
+            "finai-laravel-release.py": "998cd704fbdc11b48b9a8b548827601a94bfef1a",
+            "finai-next44-db-snapshot.py": "4c18bfd1c3a3e3e06a7cc32153c70fa9c9f11cd0",
+        }
+        for name, pin in pins.items():
+            descriptor = os.open(tools / name, os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(descriptor, "rb") as stream:
+                meta = os.fstat(stream.fileno())
+                if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid()
+                        or meta.st_nlink != 1 or meta.st_mode & 0o077 or meta.st_size > 1000000):
+                    raise Denied("unsafe API automation module")
+                data = stream.read(1000001)
+            if hashlib.sha1(b"blob " + str(len(data)).encode() + b"\\0" + data).hexdigest() != pin:
+                raise Denied("API automation module checksum differs")
+        with mutation_lock(root):
+            return subprocess.run([sys.executable, "-I", "-B", str(tools / "finai-api-automation.py")],
+                env={"HOME": str(home), "PATH": "/usr/bin:/bin", "LANG": "C",
+                     "SSH_ORIGINAL_COMMAND": command}, check=False).returncode
+    operation, argument = parse(command)
     if operation == "status":
         active = active_release(root)
         print("FINAI_ISOLATED_SSH_STATUS=v1")
