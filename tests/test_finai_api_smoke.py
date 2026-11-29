@@ -25,6 +25,7 @@ class ApiSmokeTests(unittest.TestCase):
             }).encode()),
             "/api/readiness": (200, b'{"status":"database-reachable"}'),
             "/api/me": (401, b'{"message":"Unauthenticated."}'),
+            **{path: (404, b"") for path in smoke.PRIVATE_PATHS},
         }
 
     def run_probe(self, responses):
@@ -36,8 +37,40 @@ class ApiSmokeTests(unittest.TestCase):
 
     def test_all_checks_pass_only_for_expected_release_and_anonymous_denial(self):
         result, visited = self.run_probe(self.responses())
-        self.assertEqual(list(result.values()), ["PASS"] * 4)
-        self.assertEqual(visited, list(smoke.PATHS))
+        self.assertEqual(list(result.values()), ["PASS"] * 5)
+        self.assertEqual(visited, list(smoke.PATHS + smoke.PRIVATE_PATHS))
+
+    def test_sensitive_paths_fail_closed_for_access_redirect_errors_or_unreachable_host(self):
+        for invalid in (200, 301, 302, 500, None):
+            with self.subTest(status=invalid):
+                data = self.responses()
+                data["/vendor/autoload.php"] = (invalid, b"secret must not appear in results")
+                result, visited = self.run_probe(data)
+                self.assertEqual(result["FINAI_API_PRIVATE_BOUNDARY"], "FAIL")
+                self.assertEqual(visited[-1], "/vendor/autoload.php")
+                self.assertNotIn("secret", str(result))
+
+    def test_expected_denial_statuses_pass_without_guessing_body_content(self):
+        for status in (401, 403, 404, 410):
+            data = self.responses()
+            data.update({path: (status, None) for path in smoke.PRIVATE_PATHS})
+            result, _ = self.run_probe(data)
+            self.assertEqual(result["FINAI_API_PRIVATE_BOUNDARY"], "PASS")
+
+    def test_sensitive_response_bodies_are_not_read_even_on_http_errors(self):
+        response = mock.MagicMock()
+        response.__enter__.return_value = response
+        response.status = 200
+        opener = mock.Mock()
+        opener.open.return_value = response
+        with mock.patch.object(smoke, "build_opener", return_value=opener):
+            self.assertEqual(smoke.fetch("/.env"), (200, b""))
+        response.read.assert_not_called()
+        error = HTTPError("https://api.e-integrator.si/.env", 403, "denied", {}, io.BytesIO(b"secret"))
+        error.read = mock.Mock(side_effect=AssertionError("response body was read"))
+        opener.open.side_effect = error
+        with mock.patch.object(smoke, "build_opener", return_value=opener):
+            self.assertEqual(smoke.fetch("/.env"), (403, b""))
 
     def test_wrong_or_unavailable_release_stops_before_database_requests(self):
         for marker in (b'{"application":"finai-ledger-api","commit":"wrong"}',
