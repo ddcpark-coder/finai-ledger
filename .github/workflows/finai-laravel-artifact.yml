@@ -5,6 +5,9 @@ on:
     paths:
       - "backend/**"
       - "ops/finai-laravel-release.py"
+      - "ops/finai-api-automation.py"
+      - "tests/test_finai_api_automation.py"
+      - "ops/finai-isolated-ssh-gate.py"
       - "tests/test_finai_laravel_release.py"
       - "ops/finai-api-host-readonly.py"
       - "tests/test_finai_api_host_readonly.py"
@@ -16,6 +19,9 @@ on:
     paths:
       - "backend/**"
       - "ops/finai-laravel-release.py"
+      - "ops/finai-api-automation.py"
+      - "tests/test_finai_api_automation.py"
+      - "ops/finai-isolated-ssh-gate.py"
       - "tests/test_finai_laravel_release.py"
       - "ops/finai-api-host-readonly.py"
       - "tests/test_finai_api_host_readonly.py"
@@ -23,6 +29,11 @@ on:
       - "tests/test_finai_api_smoke.py"
       - ".github/workflows/finai-laravel-artifact.yml"
   workflow_dispatch:
+    inputs:
+      promote_api:
+        description: 'Promote staged API on dedicated FinAI account'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -55,6 +66,8 @@ jobs:
           tools: composer:v2
       - name: Validate the private package boundary
         run: |
+          python3 -B -m unittest discover -s tests -p 'test_finai_api_automation.py' -v
+          python3 -B -m unittest discover -s tests -p 'test_finai_next45_api_switch.py' -v
           python3 -B -m unittest discover -s tests -p 'test_finai_laravel_release.py' -v
           python3 -B -m unittest discover -s tests -p 'test_finai_api_host_readonly.py' -v
           python3 -B -m unittest discover -s tests -p 'test_finai_api_smoke.py' -v
@@ -122,3 +135,71 @@ jobs:
             ${{ runner.temp }}/finai-laravel-manifest.json
           retention-days: 7
           if-no-files-found: error
+
+  api-deploy:
+    name: Controlled private API stage and promotion
+    needs: private-artifact
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.event_name != 'pull_request' &&
+      vars.FINAI_API_STAGE_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: finai-private-api-deploy
+      cancel-in-progress: false
+    environment: finai-staging
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: finai-private-laravel-release
+          path: ${{ runner.temp }}/api
+      - name: Stage and optionally promote only this verified API
+        shell: bash
+        env:
+          SSH_KEY: ${{ secrets.FINAI_DEPLOY_SSH_PRIVATE_KEY }}
+          KNOWN_HOSTS: ${{ secrets.FINAI_DEPLOY_SSH_KNOWN_HOSTS }}
+          SSH_HOST: ${{ vars.FINAI_DEPLOY_SSH_HOST }}
+          SSH_PORT: ${{ vars.FINAI_DEPLOY_SSH_PORT }}
+          SSH_USER: ${{ vars.FINAI_DEPLOY_SSH_USER }}
+          PROMOTE: ${{ (github.event_name == 'workflow_dispatch' && inputs.promote_api == true) || (github.event_name == 'push' && vars.FINAI_API_AUTO_PUBLISH_ENABLED == 'true') }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$SSH_USER" == einteg86 && "$SSH_HOST" =~ ^[a-zA-Z0-9.-]+$ && "$SSH_PORT" =~ ^[0-9]{1,5}$ && -n "$SSH_KEY" && -n "$KNOWN_HOSTS" ]]
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+          printf '%s\n' "$SSH_KEY" | tr -d '\r' > "$tmp/key"
+          printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' > "$tmp/known"
+          unset SSH_KEY KNOWN_HOSTS
+          opts=(-F /dev/null -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$tmp/known" -o ConnectTimeout=12 -i "$tmp/key" -p "$SSH_PORT")
+          remote="$SSH_USER@$SSH_HOST"
+          status="$(ssh "${opts[@]}" "$remote" finai:status:v1)"
+          grep -Fxq FINAI_ISOLATION=CAGEFS <<<"$status"
+          set +e
+          ssh "${opts[@]}" "$remote" id </dev/null >/dev/null 2>&1
+          denied=$?
+          set -e
+          [[ "$denied" == 64 ]]
+          status="$(ssh "${opts[@]}" "$remote" finai:api:status:v1)"
+          grep -Fxq FINAI_API_GATE=v1 <<<"$status"
+          old="$(sed -n 's/^active_commit=//p' <<<"$status")"
+          oldsha="$(sed -n 's/^active_archive=//p' <<<"$status")"
+          [[ "$old" =~ ^[0-9a-f]{40}$ && "$oldsha" =~ ^[0-9a-f]{64}$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          cd "$RUNNER_TEMP/api"
+          sha256sum -c finai-laravel-private.sha256
+          a="$(sha256sum finai-laravel-private.tar.gz | cut -d' ' -f1)"
+          m="$(sha256sum finai-laravel-manifest.json | cut -d' ' -f1)"
+          if [[ "$old" == "$GITHUB_SHA" ]]; then
+            echo "FINAI_API_ALREADY_ACTIVE=PASS"
+            exit 0
+          fi
+          python3 -c 'from pathlib import Path; import sys; m=Path("finai-laravel-manifest.json").read_bytes(); a=Path("finai-laravel-private.tar.gz").read_bytes(); sys.stdout.buffer.write(len(m).to_bytes(8,"big")+m+a)' |
+            ssh "${opts[@]}" "$remote" "finai:api:stage:v1:$GITHUB_SHA:$a:$m" > "$tmp/stage"
+          grep -Fxq FINAI_API_STAGE=PASS "$tmp/stage"
+          echo FINAI_API_STAGE=PASS
+          if [[ "$PROMOTE" == true ]]; then
+            ssh "${opts[@]}" "$remote" "finai:api:promote:v1:$old:$oldsha:$GITHUB_SHA:$a:$m" </dev/null > "$tmp/promote"
+            grep -Fxq FINAI_API_PROMOTE=PASS "$tmp/promote"
+            echo FINAI_API_PROMOTE=PASS
+          fi
