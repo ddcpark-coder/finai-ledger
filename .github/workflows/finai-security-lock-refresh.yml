@@ -1,0 +1,40 @@
+name: FinAI reviewed Symfony security lock candidate
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/finai-security-lock-refresh.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  security-lock-candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+          coverage: none
+      - name: Resolve security fixes with minimal dependency changes
+        run: |
+          composer update 'symfony/http-foundation:~8.1.12' \
+            'symfony/http-kernel:~8.1.12' 'symfony/mailer:~8.1.12' 'symfony/routing:~8.1.12' \
+            --with-all-dependencies --minimal-changes --no-install --no-scripts --no-interaction
+          composer audit --locked --no-interaction
+      - name: Save lock candidate for review and normal PR checks
+        uses: actions/upload-artifact@v4
+        with:
+          name: finai-reviewed-symfony-lock-candidate
+          path: backend/composer.lock
+          if-no-files-found: error
+          retention-days: 7
