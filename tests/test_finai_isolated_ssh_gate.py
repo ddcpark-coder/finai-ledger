@@ -44,6 +44,11 @@ def valid_archive():
 
 
 class GateTests(unittest.TestCase):
+    def test_git_blob_pins_use_nul_separator(self):
+        self.assertEqual(gate.git_blob_sha(b""), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391")
+        self.assertEqual(gate.git_blob_sha(b"hello\n"), "ce013625030ba8dba906f756967f9e9ca394464a")
+        self.assertNotEqual(gate.git_blob_sha(b"hello\n"), gate.git_blob_sha(b"hello"))
+
     def test_current_session_must_have_cagefs_token(self):
         with tempfile.TemporaryDirectory(prefix="finai-cagefs-qa-") as directory:
             token = Path(directory) / ".cagefs.token"

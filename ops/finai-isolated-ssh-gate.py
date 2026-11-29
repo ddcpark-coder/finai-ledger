@@ -141,6 +141,11 @@ def extract_verified_archive(archive_path, directory):
 
 
 
+def git_blob_sha(data):
+    """Git's blob object header ends with a single NUL byte."""
+    return hashlib.sha1(b"blob " + str(len(data)).encode("ascii") + bytes(1) + data).hexdigest()
+
+
 def sha256_file(path):
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -584,7 +589,7 @@ def main():
                         or meta.st_nlink != 1 or meta.st_mode & 0o077 or meta.st_size > 1000000):
                     raise Denied("unsafe API automation module")
                 data = stream.read(1000001)
-            if hashlib.sha1(b"blob " + str(len(data)).encode() + b"\\0" + data).hexdigest() != pin:
+            if git_blob_sha(data) != pin:
                 raise Denied("API automation module checksum differs")
         with mutation_lock(root):
             return subprocess.run([sys.executable, "-I", "-B", str(tools / "finai-api-automation.py")],
