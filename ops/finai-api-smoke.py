@@ -14,6 +14,14 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 BASE_URL = "https://api.e-integrator.si"
 PATHS = ("/up", "/finai-api-build.json", "/api/readiness", "/api/me")
+# These paths are fixed and contain no credentials. Only response status is
+# inspected: a misconfigured server must never send secret contents to logs.
+PRIVATE_PATHS = (
+    "/.env", "/.env.production", "/.git/config", "/artisan", "/composer.json",
+    "/vendor/autoload.php", "/bootstrap/app.php", "/config/app.php",
+    "/database/database.sqlite", "/storage/logs/laravel.log",
+)
+PRIVATE_DENIAL_STATUSES = frozenset((401, 403, 404, 410))
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
 MAX_BODY = 16384
 
@@ -25,7 +33,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 def fetch(path):
     """Fetch only a fixed public endpoint; reject redirects and never log bodies."""
-    if path not in PATHS:
+    if path not in PATHS and path not in PRIVATE_PATHS:
         raise ValueError("Unexpected API path")
     request = Request(BASE_URL + path, headers={
         "Accept": "application/json",
@@ -34,10 +42,14 @@ def fetch(path):
     }, method="GET")
     try:
         with build_opener(NoRedirect()).open(request, timeout=10) as response:
+            if path in PRIVATE_PATHS:
+                return response.status, b""
             body = response.read(MAX_BODY + 1)
             return response.status, body if len(body) <= MAX_BODY else None
     except HTTPError as error:
         try:
+            if path in PRIVATE_PATHS:
+                return error.code, b""
             body = error.read(MAX_BODY + 1)
             return error.code, body if len(body) <= MAX_BODY else None
         except (OSError, HTTPException):
@@ -66,6 +78,7 @@ def check(fetcher, commit):
         "FINAI_API_RELEASE": "SKIPPED",
         "FINAI_API_DATABASE_READINESS": "SKIPPED",
         "FINAI_API_UNAUTHORIZED": "SKIPPED",
+        "FINAI_API_PRIVATE_BOUNDARY": "SKIPPED",
     }
     steps = (
         ("FINAI_API_UP", "/up", lambda status, body: status == 200 and body is not None),
@@ -79,7 +92,13 @@ def check(fetcher, commit):
         status, body = fetcher(path)
         results[name] = "PASS" if valid(status, body) else "FAIL"
         if results[name] != "PASS":
-            break
+            return results
+    for path in PRIVATE_PATHS:
+        status, _ = fetcher(path)
+        if status not in PRIVATE_DENIAL_STATUSES:
+            results["FINAI_API_PRIVATE_BOUNDARY"] = "FAIL"
+            return results
+    results["FINAI_API_PRIVATE_BOUNDARY"] = "PASS"
     return results
 
 

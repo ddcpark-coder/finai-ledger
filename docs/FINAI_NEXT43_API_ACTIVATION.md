@@ -177,7 +177,12 @@ Po namestitvi se javni, anonimni del koraka 6 lahko opravi z
 `python3 -B ops/finai-api-smoke.py --commit <40-znakovni-Git-SHA>`. Skript
 uporablja izključno `https://api.e-integrator.si`, HTTPS preverjanje
 certifikata, ne sledi preusmeritvam in ne pošilja prijavnih podatkov. Pri prvi
-neuspešni kontroli ustavi nadaljnje zahtevke. Pozitivni `/api/readiness` pomeni
+neuspešni kontroli ustavi nadaljnje zahtevke. Po uspešnih štirih funkcionalnih
+preverjanjih dodatno preveri, da so izbrane zasebne poti (`.env`, `.git`,
+`vendor`, `bootstrap`, `config`, `database`, `storage` in Composer) za
+anonimnega uporabnika zavrnjene. Pri teh zahtevkih preverja samo status in
+vsebine odgovora ne prebere ali izpiše. Uspeh pomeni samo preveritev izbranih
+poti in ne izključuje drugih izpostavljenosti. Pozitivni `/api/readiness` pomeni
 le povezljivost baze; ta preizkus **ne** potrjuje DB pravic, obnove, prijave,
 CSRF, 2FA, izolacije podjetij ali dovoljenja za produkcijo.
 
