@@ -30,6 +30,7 @@ if ($mode === 'seed') {
         throw new RuntimeException('Synthetic QA database must be initially empty.');
     }
     $company = Company::create(['name'=>'SYNTHETIC-NEXT17D-COMPANY','active'=>true]);
+    $otherCompany = Company::create(['name'=>'SYNTHETIC-NEXT17D-OTHER','active'=>true]);
     $permission = DB::table('permissions')->insertGetId([
         'key'=>'documents.write','name'=>'Synthetic receipt write',
     ]);
@@ -67,6 +68,19 @@ if ($mode === 'seed') {
             chmod($file, 0600);
         }
     }
+    // A distinct tenant and member prove that an authenticated session cannot
+    // retrieve or overwrite another company's settings over a real HTTP session.
+    $outsider = User::create([
+        'name'=>'Synthetic Other Tenant',
+        'email'=>'other@example.test',
+        'password'=>'synthetic-ci-login-not-real-2026',
+        'active'=>true,
+    ]);
+    $outsider->forceFill(['email_verified_at'=>now()])->save();
+    $outsider->companies()->attach($otherCompany->id, [
+        'role_id'=>DB::table('roles')->where('key','writer')->value('id'),
+        'status'=>'active','joined_at'=>now(),
+    ]);
     echo "FINAI_SYNTHETIC_HTTP_FIXTURE_READY\n";
     exit(0);
 }

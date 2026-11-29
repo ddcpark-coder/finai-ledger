@@ -77,7 +77,15 @@ def totp(secret):
 
 
 def main():
-    writer, owner = Browser(), Browser()
+    writer, owner, outsider = Browser(), Browser(), Browser()
+    prefs = "/api/companies/1/my/workspace-preferences"
+    other_prefs = "/api/companies/2/my/workspace-preferences"
+    preference_payload = {
+        "expected_version": 0,
+        "last_route": {"module": "vat", "view": "DDV-O", "subview": "Izračun"},
+        "favorites": [{"module": "vat", "view": "DDV-O", "subview": "Izračun"}],
+        "appearance": {"theme": "dark", "density": "compact"},
+    }
     envelope = {
         "format": "finai-mobile-synthetic-vault-v1",
         "companyId": 1, "documentId": "SYNTH-DOB-2026-0048",
@@ -92,6 +100,7 @@ def main():
     }
 
     checked(writer, "GET", "/api/me", 401)
+    checked(writer, "GET", prefs, 401)
     writer.csrf()
     checked(writer, "POST", "/login", 419, {
         "email": "writer@example.test", "password": phrase,
@@ -100,6 +109,13 @@ def main():
         "email": "writer@example.test", "password": phrase,
     })
     assert checked(writer, "GET", "/api/me", 200)["data"]["email"] == "writer@example.test"
+    assert checked(writer, "GET", prefs, 200)["data"]["version"] == 0
+    checked(writer, "PUT", prefs, 419, preference_payload, token=False)
+    assert checked(writer, "PUT", prefs, 200, preference_payload)["data"]["version"] == 1
+    checked(writer, "PUT", prefs, 409, preference_payload)
+    assert checked(writer, "GET", prefs, 200)["data"]["appearance"]["theme"] == "dark"
+    checked(writer, "GET", other_prefs, 403)
+    checked(writer, "PUT", other_prefs, 403, preference_payload)
     checked(writer, "POST", doc, 419, record, token=False)
     uploaded = checked(writer, "POST", doc, 200, record)
     assert uploaded["data"]["version"] == 1
@@ -119,10 +135,24 @@ def main():
     secret = (root / ".finai-next17d-totp-synthetic").read_text().strip()
     checked(owner, "POST", "/two-factor-challenge", 204, {"code": totp(secret)})
     assert checked(owner, "GET", "/api/me", 200)["data"]["email"] == "owner@example.test"
+    assert checked(owner, "GET", prefs, 200)["data"]["version"] == 0
+    owner_payload = {**preference_payload, "appearance": {"theme": "light", "density": "comfortable"}}
+    assert checked(owner, "PUT", prefs, 200, owner_payload)["data"]["version"] == 1
+    assert checked(writer, "GET", prefs, 200)["data"]["appearance"]["theme"] == "dark"
     # Even the owner of the same company cannot read the OTHER member's proof.
     own = checked(owner, "GET", doc + "/latest", 200)["data"]
     assert own["version"] == 0 and own["envelope"] is None
     print("PASS: independent mobile session and Fortify 2FA challenge")
+
+    outsider.csrf()
+    checked(outsider, "POST", "/login", 200, {
+        "email": "other@example.test", "password": phrase,
+    })
+    assert checked(outsider, "GET", other_prefs, 200)["data"]["version"] == 0
+    assert checked(outsider, "PUT", other_prefs, 200, owner_payload)["data"]["version"] == 1
+    checked(outsider, "GET", prefs, 403)
+    checked(outsider, "PUT", prefs, 403, preference_payload)
+    print("PASS: CSRF, version conflicts and independent user/company preferences")
 
     # Revoke the tenant membership outside the two existing sessions,
     # through a CI-guarded SQLite fixture process. Never use web endpoints.
@@ -131,6 +161,8 @@ def main():
     subprocess.run(["php", "tests/fixtures/Next17dHttpSeed.php", "revoke-owner"],
                    env=env, check=True, capture_output=True)
     checked(owner, "GET", doc + "/latest", 403)
+    checked(owner, "GET", prefs, 403)
+    checked(owner, "PUT", prefs, 403, owner_payload)
     checked(owner, "POST", doc, 403, {**record,
         "client_event_id": "1069a8cb-93c6-4a6f-8a8c-5fb138f7a802"})
     checked(writer, "GET", doc, 200)
@@ -143,6 +175,9 @@ def main():
     checked(writer, "POST", "/logout", 204, {})
     checked(writer, "GET", "/api/me", 401)
     checked(writer, "POST", doc, 401, record)
+    outsider.csrf()
+    checked(outsider, "POST", "/logout", 204, {})
+    checked(outsider, "GET", other_prefs, 401)
     print("PASS: session logout denies further synthetic API writes")
 
 
