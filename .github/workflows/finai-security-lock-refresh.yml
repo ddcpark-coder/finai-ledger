@@ -27,7 +27,8 @@ jobs:
           coverage: none
       - name: Resolve security fixes with minimal dependency changes
         run: |
-          composer update symfony/http-kernel symfony/mailer symfony/routing \
+          composer update 'symfony/http-foundation:~8.1.12' \
+            'symfony/http-kernel:~8.1.12' 'symfony/mailer:~8.1.12' 'symfony/routing:~8.1.12' \
             --with-all-dependencies --minimal-changes --no-install --no-scripts --no-interaction
           composer audit --locked --no-interaction
       - name: Save lock candidate for review and normal PR checks
