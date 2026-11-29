@@ -13,6 +13,7 @@ on:
       - "ops/finai-release-readiness.py"
       - "ops/finai-dedicated-docroot-readonly.py"
       - "tests/test_finai_release_readiness.py"
+      - "tests/finaiApiReadiness.test.mjs"
       - "tests/demoPartners.test.mjs"
       - "tests/demoUiActions.test.mjs"
       - "tests/demoProcurement.test.mjs"
@@ -39,6 +40,7 @@ on:
       - "ops/finai-release-readiness.py"
       - "ops/finai-dedicated-docroot-readonly.py"
       - "tests/test_finai_release_readiness.py"
+      - "tests/finaiApiReadiness.test.mjs"
       - "tests/demoPartners.test.mjs"
       - "tests/demoUiActions.test.mjs"
       - "tests/demoProcurement.test.mjs"
@@ -90,6 +92,7 @@ jobs:
           python3 -B -m unittest discover -s tests -p 'test_finai_ftps_offline_release_plan.py' -v
           python3 -B -m unittest discover -s tests -p 'test_finai_release_readiness.py' -v
           node --test tests/demoPartners.test.mjs tests/demoUiActions.test.mjs tests/demoProcurement.test.mjs tests/demoInventoryActions.test.mjs tests/demoProjects.test.mjs
+          node --test tests/finaiApiReadiness.test.mjs
           echo "FINAI_RESTRICTED_SSH_GATE_TESTS=PASS"
           echo "FINAI_STATIC_INTEGRITY_TESTS=PASS"
 

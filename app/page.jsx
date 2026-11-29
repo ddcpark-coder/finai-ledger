@@ -8,6 +8,7 @@ import useContextNavigation from "./hooks/useContextNavigation";
 import useWorkspacePreferenceSync,{useLocalWorkspaceAppearance} from "./hooks/useWorkspacePreferenceSync";
 import {DEMO_INVOICE_JOURNAL_LINES,reviewDemoInvoiceJournal} from "./next11/syntheticJournalDemo.mjs";
 import {findDemoModules,filterDemoRows,demoRowsToCsv} from "./lib/demoUiActions.mjs";
+import {checkFinaiApiReadiness} from "./lib/finaiApiReadiness.mjs";
 
 const loading=()=> <div style={{padding:16,border:"1px solid var(--line)",borderRadius:14,background:"var(--panel)",color:"var(--muted)",fontSize:11}}>Nalaganje modula …</div>;
 const PartnerWorkspace=dynamic(()=>import("./partners/PartnerWorkspace"),{loading});
@@ -126,6 +127,7 @@ rows:[
 const css=`
 .demoBanner{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:13px 16px;margin:0 0 19px;border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line));border-radius:13px;background:linear-gradient(100deg,color-mix(in srgb,var(--accent) 10%,var(--panel)),var(--panel2))}
 .demoBanner strong{display:block;color:var(--accent);font-size:11px;letter-spacing:.045em;margin-bottom:3px}.demoBanner p{margin:0;color:var(--muted);font-size:11px;line-height:1.55}
+.demoBanner .apiStatus{margin-top:5px;color:var(--text)}
 .demoBanner button{white-space:nowrap;border:1px solid var(--accent);color:var(--accent);background:transparent;padding:10px 13px;border-radius:10px;font-size:11px;font-weight:800}
 .demoBanner button:hover,.qaActions button:hover{filter:brightness(1.12)}
 .qaBackdrop{position:fixed;inset:0;z-index:110;background:#030914c7;display:flex;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(5px)}
@@ -361,6 +363,15 @@ function DashboardWidget({item,onDragStart,onDrop}){
 }
 
 export default function Page(){
+ const [apiStatus,setApiStatus]=useState("checking");
+ useEffect(()=>{
+   const controller=new AbortController();
+   let active=true;
+   const timeout=window.setTimeout(()=>controller.abort(),8000);
+   checkFinaiApiReadiness({origin:window.location.origin,fetchImpl:window.fetch.bind(window),signal:controller.signal})
+     .then(status=>{window.clearTimeout(timeout);if(active)setApiStatus(status);});
+   return ()=>{active=false;window.clearTimeout(timeout);controller.abort();};
+ },[]);
  const [company,setCompany]=useState(1);
  const {
    section,contextLevel2,contextLevel3,activeRoute,
@@ -507,7 +518,9 @@ export default function Page(){
 
      <main className="content">
        <div className="demoBanner" role="note" aria-label="Status demonstracijske izdaje">
-         <div><strong>● FINAI · DEMONSTRACIJSKA IZDAJA</strong><p>Vsi prikazani zneski in poslovni zapisi so sintetični. Gumbi so namenjeni vizualnemu in funkcionalnemu preizkusu; resnično knjiženje, FURS in pošiljanje računov niso aktivirani.</p></div>
+         <div><strong>● FINAI · DEMONSTRACIJSKA IZDAJA</strong><p>Vsi prikazani zneski in poslovni zapisi so sintetični. Gumbi so namenjeni vizualnemu in funkcionalnemu preizkusu; resnično knjiženje, FURS in pošiljanje računov niso aktivirani.</p>
+           {apiStatus!=="disabled"&&<p className="apiStatus" role="status">{apiStatus==="checking"?"Preverjam povezavo s strežnikom API …":apiStatus==="online"?"Strežnik API je dosegljiv; prijava in poslovni podatki še niso povezani.":"Povezave s strežnikom API trenutno ni mogoče preveriti. Demo ostaja lokalen."}</p>}
+         </div>
          <button type="button" onClick={()=>{setQaOpen(true);setQaStatus("");}}>✎ Pripomba o zaslonu</button>
        </div>
        <div className="hero">
