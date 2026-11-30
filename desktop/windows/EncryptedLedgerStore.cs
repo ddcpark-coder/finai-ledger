@@ -968,8 +968,31 @@ internal sealed partial class EncryptedLedgerStore : IDisposable
                     store.ReadTrialBalance(admin, b).DebitCents != 789 ||
                     !Rejected(() => store.ReadTrialBalance(viewer, b)))
                     return false;
+                // NEXT49C2: reuse the existing synthetic encrypted fixture.
+                var card = store.ReadAccountCard(viewer, a, "1200");
+                var creditCard = store.ReadAccountCard(viewer, a, "2600");
+                var emptyCard = store.ReadAccountCard(viewer, a, "9999");
+                if (card.Lines.Count != 2 || card.DebitCents != 12445 ||
+                    card.CreditCents != 0 || card.BalanceCents != 12445 ||
+                    card.Lines[^1].RunningBalanceCents != 12445 ||
+                    card.Lines.Any(line => line.CreditCents != 0) ||
+                    creditCard.DebitCents != 0 || creditCard.CreditCents != 12445 ||
+                    creditCard.BalanceCents != -12445 || creditCard.Lines.Count != 2 ||
+                    creditCard.Lines[^1].RunningBalanceCents != -12445 ||
+                    emptyCard.Lines.Count != 0 || emptyCard.BalanceCents != 0 ||
+                    store.ReadAccountCard(admin, b, "1200").BalanceCents != 789 ||
+                    !Rejected(() => store.ReadAccountCard(viewer, b, "1200")) ||
+                    !Rejected(() => store.ReadAccountCard(viewer, a, "4300")))
+                    return false;
+                long running = 0;
+                foreach (var line in card.Lines)
+                {
+                    running = checked(running + line.DebitCents - line.CreditCents);
+                    if (line.RunningBalanceCents != running) return false;
+                }
                 viewer.Revoke();
-                if (!Rejected(() => store.ReadTrialBalance(viewer, a))) return false;
+                if (!Rejected(() => store.ReadTrialBalance(viewer, a)) ||
+                    !Rejected(() => store.ReadAccountCard(viewer, a, "1200"))) return false;
                 if (!store.VerifyAudit(admin, a) || !store.VerifyAudit(admin, b))
                     return false;
             }

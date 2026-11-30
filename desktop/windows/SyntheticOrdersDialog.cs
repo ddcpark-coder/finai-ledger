@@ -473,8 +473,18 @@ internal sealed class SyntheticOrdersDialog : Form
     {
         var (store, localSession, companyId) = ActiveCompany();
         var balance = store.ReadTrialBalance(localSession, companyId);
-        using var dialog = new SyntheticTrialBalanceDialog(balance);
-        ShowProtectedDialog(dialog);
+        string? selected;
+        using (var dialog = new SyntheticTrialBalanceDialog(balance))
+        {
+            ShowProtectedDialog(dialog);
+            selected = dialog.SelectedAccount;
+        }
+        if (selected is null) return;
+        var (currentStore, currentSession, currentCompany) = ActiveCompany();
+        if (!ReferenceEquals(store, currentStore) || !ReferenceEquals(localSession, currentSession) ||
+            companyId != currentCompany) throw new UnauthorizedAccessException("Local context changed");
+        using var card = new SyntheticAccountCardDialog(currentStore.ReadAccountCard(currentSession,currentCompany,selected));
+        ShowProtectedDialog(card);
     }
 
     private void ExportBackup()

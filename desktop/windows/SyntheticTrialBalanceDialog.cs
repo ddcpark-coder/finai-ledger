@@ -7,6 +7,8 @@ namespace EIntegrator.Desktop;
 
 internal sealed class SyntheticTrialBalanceDialog : Form
 {
+    internal string? SelectedAccount { get; private set; }
+
     internal SyntheticTrialBalanceDialog(EncryptedLedgerStore.TrialBalance balance)
     {
         Text = "FinAI – bruto bilanca (sintetični podatki)";
@@ -49,6 +51,17 @@ internal sealed class SyntheticTrialBalanceDialog : Form
         var bottom = new Panel { Dock = DockStyle.Fill };
         bottom.Controls.Add(totals);
         bottom.Controls.Add(close);
+        var openCard = new Button { Text = "Kartica konta", Dock = DockStyle.Right, Width = 140 };
+        openCard.Click += (_, _) =>
+        {
+            if (grid.CurrentRow?.Cells[0].Value is string account)
+            {
+                SelectedAccount = account;
+                DialogResult = DialogResult.OK;
+                Close();
+            }
+        };
+        bottom.Controls.Add(openCard);
         var layout = new TableLayoutPanel {Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(16)};
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
