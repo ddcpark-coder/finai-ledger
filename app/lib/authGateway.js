@@ -15,7 +15,7 @@ function xsrfToken(){
 
 export async function authRequest(method,path,payload=null){
   if(!authApiConfigured())throw new Error("API ni konfiguriran.");
-  if(!/^\/(api\/me(?:\/active-company)?|login|logout|two-factor-challenge|user\/[a-z-]+)$/.test(path)){
+  if(!(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/admin\/members\?page=[1-9][0-9]*$/.test(path))&&!/^\/(api\/me(?:\/active-company)?|login|logout|two-factor-challenge|user\/[a-z-]+)$/.test(path)){
     throw new Error("Nepodprta prijavna pot.");
   }
   let token;
@@ -55,4 +55,9 @@ export function fetchActiveCompany(){return authRequest("GET","/api/me/active-co
 export function selectActiveCompany(companyId){
   if(!Number.isSafeInteger(companyId)||companyId<1)throw new Error("Neveljavno podjetje.");
   return authRequest("PUT","/api/me/active-company",{company_id:companyId});
+}
+
+export function fetchCompanyMembers(companyId,page=1){
+  if(!Number.isSafeInteger(companyId)||companyId<1||!Number.isSafeInteger(page)||page<1)throw new Error("Neveljavna izbira.");
+  return authRequest("GET",`/api/companies/${companyId}/admin/members?page=${page}`);
 }
