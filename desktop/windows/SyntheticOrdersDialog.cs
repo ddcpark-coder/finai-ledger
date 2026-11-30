@@ -484,6 +484,12 @@ internal sealed class SyntheticOrdersDialog : Form
             return currentStore.ReadJournalHistory(currentSession,currentCompany,from,until);
         });
         ShowProtectedDialog(dialog);
+        if (dialog.SelectedJournalId is not string id) return;
+        var (detailStore, detailSession, detailCompany) = ActiveCompany();
+        if (!ReferenceEquals(store,detailStore) || !ReferenceEquals(localSession,detailSession) || companyId != detailCompany)
+            throw new UnauthorizedAccessException("Local context changed");
+        using var detail = new SyntheticJournalDetailDialog(detailStore.ReadJournalDetail(detailSession,detailCompany,id));
+        ShowProtectedDialog(detail);
     }
 
     private void ShowTrialBalance()
