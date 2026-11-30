@@ -40,9 +40,13 @@ final class CompanyMemberDirectoryTest extends TestCase
             ->assertJsonPath('total',2)->assertJsonMissing(['email'=>$foreign->email])
             ->assertJsonMissingPath('data.0.password')->assertJsonMissingPath('data.0.two_factor_secret');
         $this->getJson("/api/companies/{$b->id}/admin/members")->assertForbidden();
-        $this->actingAs($member,'web')->getJson($url)->assertForbidden();
-        $this->actingAs($actor,'web');
         DB::table('permission_role')->where('role_id',$admin)->delete();
+        $this->getJson($url)->assertForbidden();
+        // Keep the authenticated session stable: downgrade this actor's membership
+        // and grant the viewer role the permission to isolate the role restriction.
+        DB::table('permission_role')->insert(['role_id'=>$viewer,'permission_id'=>$permission]);
+        DB::table('company_user')->where('company_id',$a->id)->where('user_id',$actor->id)
+            ->update(['role_id'=>$viewer]);
         $this->getJson($url)->assertForbidden();
     }
 }
