@@ -25,7 +25,8 @@ final class ActiveCompanyTest extends TestCase
         $url = '/api/me/active-company';
         $this->getJson($url)->assertUnauthorized();
         $this->actingAs($user,'web')->withSession([]);
-        $this->withHeader('Origin',config('app.url'));
+        config(['sanctum.stateful' => ['localhost']]);
+        $this->withHeader('Origin', 'http://localhost');
         $this->getJson($url)->assertOk()->assertJsonPath('data',null);
         $this->putJson($url,['company_id'=>$a->id])->assertOk()->assertJsonPath('data.permissions',['ledger.read'])->assertSessionHas('active_company_id',$a->id);
         $this->putJson($url,['company_id'=>$a->id])->assertOk();
