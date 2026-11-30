@@ -8,6 +8,8 @@ namespace EIntegrator.Desktop;
 
 internal sealed class SyntheticJournalHistoryDialog : Form
 {
+    internal string? SelectedJournalId { get; private set; }
+
     internal SyntheticJournalHistoryDialog(Func<DateTimeOffset?, DateTimeOffset?,
         IReadOnlyList<EncryptedLedgerStore.JournalHistoryRow>> load)
     {
@@ -30,6 +32,8 @@ internal sealed class SyntheticJournalHistoryDialog : Form
         filters.Controls.Add(new Label { Text = "Do vključno (UTC)", AutoSize = true });
         filters.Controls.Add(until);
         filters.Controls.Add(refresh);
+        var detail = new Button { Text = "Odpri temeljnico", AutoSize = true };
+        filters.Controls.Add(detail);
         var grid = new DataGridView { Dock = DockStyle.Fill, ReadOnly = true,
             AllowUserToAddRows = false, AllowUserToDeleteRows = false, RowHeadersVisible = false,
             AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill };
@@ -64,6 +68,15 @@ internal sealed class SyntheticJournalHistoryDialog : Form
                 status.Text = "Pregled ni na voljo. Preveri interval, veljavnost seje ali omejitev števila zapisov.";
             }
         }
+        detail.Click += (_,_) =>
+        {
+            if (grid.CurrentRow?.Cells[1].Value is string id)
+            {
+                SelectedJournalId = id;
+                DialogResult = DialogResult.OK;
+                Close();
+            }
+        };
         refresh.Click += (_,_) => Reload();
         Shown += (_,_) => Reload();
         var heading = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
