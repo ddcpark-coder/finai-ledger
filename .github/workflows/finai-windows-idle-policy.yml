@@ -1,0 +1,22 @@
+name: FinAI Windows idle policy QA
+on:
+  pull_request:
+    paths:
+      - 'desktop/windows/LocalSessionIdlePolicy.cs'
+      - 'desktop/windows/SyntheticOrdersDialog.cs'
+      - 'tests/windows-idle-policy/**'
+      - '.github/workflows/finai-windows-idle-policy.yml'
+permissions:
+  contents: read
+jobs:
+  idle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet run --project tests/windows-idle-policy/IdlePolicyTest.csproj --configuration Release

@@ -76,6 +76,9 @@ internal sealed class SyntheticOrdersDialog : Form
         AccessibleName = "Znesek sintetične temeljnice v centih"
     };
 
+    private readonly System.Windows.Forms.Timer idleTimer = new() { Interval = 1000 };
+    private readonly LocalSessionIdlePolicy idlePolicy = new();
+    private Form? protectedDialog;
     private EncryptedLedgerStore? ledger;
     private EncryptedLedgerStore.Session? session;
 
@@ -182,14 +185,45 @@ internal sealed class SyntheticOrdersDialog : Form
         {
             _ = ActiveCompany(); // Current native login is required.
             using var dialog = new SyntheticWindowsTransferDialog();
-            dialog.ShowDialog(this);
+            ShowProtectedDialog(dialog);
         }, "Sintetičnega prenosa ni mogoče odpreti.");
         companies.SelectedIndexChanged += (_, _) =>
         {
             if (session is not null) Guard(RefreshOrders, "Pregleda osnutkov ni mogoče osvežiti.");
         };
-        FormClosed += (_, _) => Logout();
+        idleTimer.Tick += (_, _) =>
+        {
+            if (session is not null && idlePolicy.IsExpired(Environment.TickCount64))
+            {
+                Logout();
+                message.Text = "Lokalna seja je bila zaklenjena po petih minutah neaktivnosti.";
+            }
+        };
+        RegisterActivity(this);
+        FormClosed += (_, _) => { Logout(); idleTimer.Dispose(); };
         UpdateControls();
+    }
+
+    private void RegisterActivity(Control control)
+    {
+        control.MouseDown += (_, _) => RecordActivity();
+        control.KeyDown += (_, _) => RecordActivity();
+        foreach (Control child in control.Controls) RegisterActivity(child);
+    }
+
+    private void RecordActivity()
+    {
+        if (session is null) return;
+        if (!idlePolicy.TryRecordActivity(Environment.TickCount64)) Logout();
+    }
+
+    private DialogResult ShowProtectedDialog(Form dialog)
+    {
+        _ = ActiveCompany();
+        protectedDialog = dialog;
+        RegisterActivity(dialog);
+        try { return dialog.ShowDialog(this); }
+        finally { protectedDialog = null; }
     }
 
     private static Button ActionButton(string title) => new()
@@ -294,6 +328,8 @@ internal sealed class SyntheticOrdersDialog : Form
         ledger?.Dispose();
         ledger = opened;
         session = authenticated;
+        idlePolicy.Start(Environment.TickCount64);
+        idleTimer.Start();
         companies.Items.Clear();
         foreach (var company in opened.ListSyntheticCompanies(authenticated))
             companies.Items.Add(company);
@@ -351,10 +387,13 @@ internal sealed class SyntheticOrdersDialog : Form
 
     private void Logout()
     {
+        idleTimer.Stop();
+        idlePolicy.Stop();
         session?.Revoke();
         session = null;
         ledger?.Dispose();
         ledger = null;
+        if (protectedDialog is { IsDisposed: false } child) child.Close();
         companies.Items.Clear();
         orders.Items.Clear();
         phrase.Clear();
@@ -365,6 +404,11 @@ internal sealed class SyntheticOrdersDialog : Form
     private (EncryptedLedgerStore Store, EncryptedLedgerStore.Session Session,
         string CompanyId) ActiveCompany()
     {
+        if (session is not null && idlePolicy.IsExpired(Environment.TickCount64))
+        {
+            Logout();
+            throw new UnauthorizedAccessException("Local session expired");
+        }
         if (ledger is null || session is null || !session.IsActive ||
             companies.SelectedItem is not EncryptedLedgerStore.SyntheticCompany selected)
             throw new UnauthorizedAccessException("No valid synthetic local company session");
@@ -433,10 +477,13 @@ internal sealed class SyntheticOrdersDialog : Form
             FileName = "FinAI-sinteticni-trezor-" + DateTime.Now.ToString("yyyyMMdd-HHmm") + ".finai"
         };
         if (picker.ShowDialog(this) != DialogResult.OK) return;
+        _ = ActiveCompany();
         // Strong native-only recovery phrase; never delivered to WebView2.
         using var recovery = new RecoveryPhraseDialog(confirm: true);
-        if (recovery.ShowDialog(this) != DialogResult.OK) return;
-        PortableEncryptedLedgerBackup.Export(store, picker.FileName, recovery.Passphrase);
+        if (ShowProtectedDialog(recovery) != DialogResult.OK) return;
+        var (currentStore, _, _) = ActiveCompany();
+        if (!ReferenceEquals(store, currentStore)) throw new UnauthorizedAccessException("Local session changed");
+        PortableEncryptedLedgerBackup.Export(currentStore, picker.FileName, recovery.Passphrase);
         message.Text = "Šifrirana prenosna kopija ustvarjena. Obnovitveno frazo hrani ločeno.";
     }
 
