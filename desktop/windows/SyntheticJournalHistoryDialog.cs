@@ -44,8 +44,8 @@ internal sealed class SyntheticJournalHistoryDialog : Form
             status.Text = "";
             try
             {
-                DateTimeOffset? start = from.Checked ? new DateTimeOffset(from.Value.Date,TimeSpan.Zero) : null;
-                DateTimeOffset? end = until.Checked ? new DateTimeOffset(until.Value.Date.AddDays(1),TimeSpan.Zero) : null;
+                DateTimeOffset? start = from.Checked ? new DateTimeOffset(DateTime.SpecifyKind(from.Value.Date,DateTimeKind.Unspecified),TimeSpan.Zero) : null;
+                DateTimeOffset? end = until.Checked ? new DateTimeOffset(DateTime.SpecifyKind(until.Value.Date.AddDays(1),DateTimeKind.Unspecified),TimeSpan.Zero) : null;
                 var rows = load(start,end);
                 if (IsDisposed || !Visible) return;
                 long debit = 0, credit = 0;
