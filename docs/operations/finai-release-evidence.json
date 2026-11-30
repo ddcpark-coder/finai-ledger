@@ -1,0 +1,20 @@
+{
+  "web": {
+    "state": "verified",
+    "commit": "a2597640a6cb3b175345c1ac8a8a80219c800104",
+    "run_id": "46494458764"
+  },
+  "api": {
+    "state": "verified",
+    "commit": "145d3d5d95f72e4234dcb380e6cd06ec9e77625c",
+    "run_id": "46439570454"
+  },
+  "windows": {
+    "state": "built",
+    "commit": "046fe47b8233abf2c730ff829d37f53b841c6f97",
+    "run_id": "46432538427"
+  },
+  "mobile": {
+    "state": "unknown"
+  }
+}
