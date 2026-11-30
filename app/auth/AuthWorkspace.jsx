@@ -1,7 +1,7 @@
 "use client";
 
 import {useEffect,useState} from "react";
-import {authApiConfigured,authRequest,fetchAuthMe} from "../lib/authGateway";
+import {authApiConfigured,authRequest,fetchAuthMe,fetchActiveCompany,selectActiveCompany} from "../lib/authGateway";
 
 export default function AuthWorkspace(){
   const enabled=authApiConfigured();
@@ -13,6 +13,8 @@ export default function AuthWorkspace(){
   const [secret,setSecret]=useState("");
   const [recoveryCodes,setRecoveryCodes]=useState([]);
   const [me,setMe]=useState(null);
+  const [activeCompany,setActiveCompany]=useState(null);
+  const [companyStatus,setCompanyStatus]=useState("idle");
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
 
@@ -55,6 +57,28 @@ export default function AuthWorkspace(){
         e.message||"Dejanje ni uspelo.");
     }finally{setBusy(false);}
   };
+
+  useEffect(()=>{
+    if(step!=="authenticated"){
+      setActiveCompany(null);setCompanyStatus("idle");return;
+    }
+    let cancelled=false;
+    setCompanyStatus("loading");
+    fetchActiveCompany().then(reply=>{
+      if(!cancelled){setActiveCompany(reply?.data??null);setCompanyStatus("ready");}
+    }).catch(()=>{
+      if(!cancelled){setActiveCompany(null);setCompanyStatus("unavailable");}
+    });
+    return()=>{cancelled=true;};
+  },[step,me]);
+
+  const chooseCompany=id=>run(async()=>{
+    setCompanyStatus("loading");setActiveCompany(null);
+    try{
+      const reply=await selectActiveCompany(id);
+      setActiveCompany(reply?.data??null);setCompanyStatus("ready");
+    }catch(e){setCompanyStatus("unavailable");throw e;}
+  });
 
   const login=e=>{e.preventDefault();run(async()=>{
     const reply=await authRequest("POST","/login",{email,password});
@@ -113,7 +137,7 @@ export default function AuthWorkspace(){
       .finaiAuth .error{padding:11px;margin:13px 0;border-radius:10px;background:#5f263a;color:#ffe5ec;font-size:12px}
       .finaiAuth .secret,.finaiAuth pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#101321;padding:13px;border-radius:11px;border:1px solid #43455f;font-size:13px;user-select:text}
       .finaiAuth .companyLine{padding:10px;border-bottom:1px solid #41445b}.finaiAuth .supportNote{font-size:11px;color:#b1b5c6;margin-top:16px}
-      .finaiAuth .codeGrid{max-height:215px;overflow:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+      .finaiAuth .companyChoices{display:grid;gap:8px;margin:12px 0}.finaiAuth .companyChoices button{text-align:left}.finaiAuth .companyChoices button[aria-pressed="true"]{border-color:#b7a4ff;background:#3f366d}.finaiAuth .companyContext{border:1px solid #50536b;border-radius:10px;padding:12px;margin:12px 0;overflow-wrap:anywhere}.finaiAuth .companyContext ul{padding-left:20px;margin:6px 0}.finaiAuth .codeGrid{max-height:215px;overflow:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
       .finaiAuth .codeGrid code{padding:10px 6px;background:#121524;border-radius:8px;text-align:center;font-size:11px;overflow-wrap:anywhere}
       @media(max-width:480px){.finaiAuth{padding:14px}.finaiAuth .codeGrid{grid-template-columns:1fr}.finaiAuth h1{font-size:23px}}
     `}</style>
@@ -170,7 +194,26 @@ export default function AuthWorkspace(){
         <h1>Prijava uspešna</h1>
         <p>Identiteta je potrjena na strežniku. Ta stran še ni povezana z dejanskimi poslovnimi moduli.</p>
         <div className="companyLine"><b>{me?.name}</b> · {me?.email}</div>
-        {(me?.companies??[]).map(x=><div className="companyLine" key={x.id}>{x.name}</div>)}
+        <h2>Izberi podjetje</h2>
+        {!(me?.companies??[]).length&&<p>Trenutno nimaš aktivnega članstva v podjetju.</p>}
+        <div className="companyChoices" aria-label="Dostopna podjetja">
+          {(me?.companies??[]).map(x=><button type="button" key={x.id}
+            disabled={busy||companyStatus==="loading"}
+            aria-pressed={activeCompany?.id===x.id}
+            onClick={()=>chooseCompany(Number(x.id))}>{x.name}</button>)}
+        </div>
+        <div aria-live="polite">
+          {companyStatus==="loading"&&<p>Preverjam podjetje in dovoljenja …</p>}
+          {companyStatus==="unavailable"&&<p>Aktivnega podjetja ni mogoče potrditi. Izberi podjetje znova ali se ponovno prijavi.</p>}
+          {companyStatus==="ready"&&!activeCompany&&<p>Podjetje še ni izbrano.</p>}
+          {companyStatus==="ready"&&activeCompany&&<div className="companyContext">
+            <b>Aktivno podjetje: {activeCompany.name}</b>
+            <div>Vloga: {activeCompany.role}</div>
+            <details><summary>Dovoljenja ({activeCompany.permissions?.length??0})</summary>
+              <ul>{(activeCompany.permissions??[]).map(p=><li key={p}>{p}</li>)}</ul>
+            </details>
+          </div>}
+        </div>
         <button className="primary" disabled={busy} onClick={logout}>Varna odjava</button>
       </>}
       {error&&<div className="error" role="alert">{error}</div>}
