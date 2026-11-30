@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\ApiReadinessController;
 use App\Http\Controllers\Api\ActiveCompanyController;
 use App\Http\Controllers\Api\CompanyMemberDirectoryController;
+use App\Http\Controllers\Api\CompanyMemberManagementController;
 use App\Http\Controllers\Api\WorkspacePreferencesController;
 use App\Http\Controllers\Api\AdaptiveWindowPreferencesController;
 use App\Http\Controllers\Api\DemoIncomingInvoicesController;
@@ -45,6 +46,7 @@ Route::middleware(['auth:web','verified',RequirePrivilegedTwoFactor::class,'thro
     Route::put('/me/active-company', [ActiveCompanyController::class, 'update']);
 
     Route::get('/companies/{companyId}/admin/members', [CompanyMemberDirectoryController::class, 'index'])->whereNumber('companyId');
+    Route::patch('/companies/{companyId}/admin/members/{memberId}', [CompanyMemberManagementController::class, 'update'])->whereNumber('companyId')->whereNumber('memberId');
 
     Route::get('/companies/{companyId}/my/workspace-preferences',
         [WorkspacePreferencesController::class, 'show'])
