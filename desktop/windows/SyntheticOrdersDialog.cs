@@ -68,6 +68,7 @@ internal sealed class SyntheticOrdersDialog : Form
     private readonly Button save = ActionButton("Shrani demo osnutek");
     private readonly Button prepareAccounts = ActionButton("Pripravi demo konta");
     private readonly Button reviewJournal = ActionButton("Preveri demo temeljnico");
+    private readonly Button trialBalance = ActionButton("Bruto bilanca");
     private readonly Button manualTransfer = ActionButton("Izvozi demo dogodek");
     private readonly NumericUpDown journalCents = new()
     {
@@ -150,6 +151,7 @@ internal sealed class SyntheticOrdersDialog : Form
         journalBar.Controls.Add(Labeled("Znesek demo temeljnice v centih", journalCents));
         journalBar.Controls.Add(prepareAccounts);
         journalBar.Controls.Add(reviewJournal);
+        journalBar.Controls.Add(trialBalance);
         journalBar.Controls.Add(manualTransfer);
 
         var listing = new GroupBox
@@ -181,6 +183,7 @@ internal sealed class SyntheticOrdersDialog : Form
             "Sintetičnih kontov ni mogoče pripraviti.");
         reviewJournal.Click += (_, _) => Guard(ReviewJournal,
             "Sintetične temeljnice ni mogoče varno preveriti.");
+        trialBalance.Click += (_, _) => Guard(ShowTrialBalance, "Bruto bilance ni mogoče varno prikazati.");
         manualTransfer.Click += (_, _) => Guard(() =>
         {
             _ = ActiveCompany(); // Current native login is required.
@@ -298,6 +301,7 @@ internal sealed class SyntheticOrdersDialog : Form
         save.Enabled = active && companies.SelectedItem is EncryptedLedgerStore.SyntheticCompany;
         prepareAccounts.Enabled = save.Enabled;
         reviewJournal.Enabled = save.Enabled;
+        trialBalance.Enabled = active && companies.SelectedItem is EncryptedLedgerStore.SyntheticCompany;
         manualTransfer.Enabled = save.Enabled;
         journalCents.Enabled = save.Enabled;
         login.Enabled = !active;
@@ -463,6 +467,14 @@ internal sealed class SyntheticOrdersDialog : Form
         var euros = (result.DebitCents / 100m).ToString("N2",
             CultureInfo.GetCultureInfo("sl-SI"));
         message.Text = $"Preverjeno {result.LineCount} demo postavki: breme = dobro = {euros} EUR. NI KNJIŽENO.";
+    }
+
+    private void ShowTrialBalance()
+    {
+        var (store, localSession, companyId) = ActiveCompany();
+        var balance = store.ReadTrialBalance(localSession, companyId);
+        using var dialog = new SyntheticTrialBalanceDialog(balance);
+        ShowProtectedDialog(dialog);
     }
 
     private void ExportBackup()

@@ -955,6 +955,21 @@ internal sealed partial class EncryptedLedgerStore : IDisposable
                 if (!Rejected(() => store.Post(staff, a, duplicateKey, "Duplicate",
                     [new Line("1200", 100, 0), new Line("2600", 0, 100)])))
                     return false;
+                // NEXT49C: targeted trial balance checks using the existing encrypted fixture.
+                store.RegisterAccount(admin, a, "9999");
+                store.Post(admin, b, Guid.NewGuid().ToString("D"), "Other tenant",
+                    [new Line("1200", 789, 0), new Line("4300", 0, 789)]);
+                var balance = store.ReadTrialBalance(viewer, a);
+                if (!balance.Balanced || balance.DebitCents != 12445 || balance.CreditCents != 12445 ||
+                    balance.Accounts.Count != 3 ||
+                    balance.Accounts.Single(row => row.Account == "1200").NetCents != 12445 ||
+                    balance.Accounts.Single(row => row.Account == "2600").NetCents != -12445 ||
+                    balance.Accounts.Single(row => row.Account == "9999").NetCents != 0 ||
+                    store.ReadTrialBalance(admin, b).DebitCents != 789 ||
+                    !Rejected(() => store.ReadTrialBalance(viewer, b)))
+                    return false;
+                viewer.Revoke();
+                if (!Rejected(() => store.ReadTrialBalance(viewer, a))) return false;
                 if (!store.VerifyAudit(admin, a) || !store.VerifyAudit(admin, b))
                     return false;
             }
