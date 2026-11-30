@@ -24,7 +24,7 @@ internal sealed class MainWindow : Form
     private readonly LocalDraftStore drafts = new();
     private readonly SyntheticDeliveryQueue deliveryQueue = new();
     private readonly SyntheticMobileOutboxImport mobileImports = new();
-    private double displayZoom = 1.0;
+    private double displayZoom = DesktopDisplayPreferences.LoadZoom();
     private readonly Button zoomReset = new()
     {
         Text = "100 %", Dock = DockStyle.Fill, FlatStyle = FlatStyle.Flat,
@@ -103,9 +103,9 @@ internal sealed class MainWindow : Form
             BackColor = Color.FromArgb(29, 55, 72), ForeColor = Color.White,
             AccessibleName = "Povečaj velikost prikaza"
         };
-        zoomOut.Click += (_, _) => SetDisplayZoom(displayZoom - 0.1);
-        zoomIn.Click += (_, _) => SetDisplayZoom(displayZoom + 0.1);
-        zoomReset.Click += (_, _) => SetDisplayZoom(1.0);
+        zoomOut.Click += (_, _) => SetDisplayZoom(displayZoom - 0.1, persist: true);
+        zoomIn.Click += (_, _) => SetDisplayZoom(displayZoom + 0.1, persist: true);
+        zoomReset.Click += (_, _) => SetDisplayZoom(1.0, persist: true);
         top.Controls.Add(brand, 0, 0);
         top.Controls.Add(status, 1, 0);
         top.Controls.Add(secureOrders, 2, 0);
@@ -125,7 +125,7 @@ internal sealed class MainWindow : Form
         Shown += async (_, _) => await InitializeAsync();
     }
 
-    private void SetDisplayZoom(double requested)
+    private void SetDisplayZoom(double requested, bool persist = false)
     {
         // Native viewing preference only: never modifies accounting values,
         // OS display settings, stored data or any other project.
@@ -133,6 +133,7 @@ internal sealed class MainWindow : Form
         zoomReset.Text = $"{(int)Math.Round(displayZoom * 100)} %";
         if (browser.CoreWebView2 is not null)
             browser.ZoomFactor = displayZoom;
+        if (persist) DesktopDisplayPreferences.SaveZoom(displayZoom);
     }
 
     // Native-only operations: the passphrase and filesystem picker are never
