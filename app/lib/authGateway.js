@@ -15,7 +15,7 @@ function xsrfToken(){
 
 export async function authRequest(method,path,payload=null){
   if(!authApiConfigured())throw new Error("API ni konfiguriran.");
-  if(!/^\/(api\/me|login|logout|two-factor-challenge|user\/[a-z-]+)$/.test(path)){
+  if(!/^\/(api\/me(?:\/active-company)?|login|logout|two-factor-challenge|user\/[a-z-]+)$/.test(path)){
     throw new Error("Nepodprta prijavna pot.");
   }
   let token;
@@ -50,3 +50,9 @@ export async function authRequest(method,path,payload=null){
 }
 
 export function fetchAuthMe(){return authRequest("GET","/api/me");}
+
+export function fetchActiveCompany(){return authRequest("GET","/api/me/active-company");}
+export function selectActiveCompany(companyId){
+  if(!Number.isSafeInteger(companyId)||companyId<1)throw new Error("Neveljavno podjetje.");
+  return authRequest("PUT","/api/me/active-company",{company_id:companyId});
+}
