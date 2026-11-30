@@ -1,0 +1,18 @@
+name: FinAI Master release report QA
+on:
+  pull_request:
+    paths:
+      - 'ops/finai-master-release-report.py'
+      - 'tests/test_finai_master_release_report.py'
+      - '.github/workflows/finai-master-release-report.yml'
+permissions:
+  contents: read
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s tests -p test_finai_master_release_report.py -v
