@@ -13,10 +13,11 @@ class EnsureCompanyAccess
         $user = $request->user();
         $companyId = $request->session()->get('active_company_id');
 
-        abort_unless($user && $companyId, 403);
+        abort_unless($user && $user->active && $companyId, 403);
 
         $membership = $user->companies()
             ->whereKey($companyId)
+            ->where('companies.active', true)
             ->wherePivot('status', 'active')
             ->first();
 
