@@ -11,7 +11,7 @@ def git(*args):
     return subprocess.check_output(["git", *args])
 
 def fingerprint(revision, suite, scopes, runtime):
-    commit = git("rev-parse", "--verify", revision + "^{commit}").decode().strip()
+    commit = git("rev-parse", "--verify", "--end-of-options", revision + "^{commit}").decode().strip()
     paths = sorted(set(scopes))
     if not paths or not suite or not runtime:
         raise ValueError("suite, dependency paths and runtime required")
@@ -20,7 +20,7 @@ def fingerprint(revision, suite, scopes, runtime):
         if path.startswith(("/", "-", ":")) or ".." in path.split("/") or not path:
             raise ValueError("unsafe dependency path")
         # Literal tracked pathspec; no checkout, filesystem write or untracked input.
-        tree = git("ls-tree", "-r", "-z", commit, "--", path)
+        tree = git("--literal-pathspecs", "ls-tree", "-r", "-z", commit, "--", path)
         if not tree:
             raise ValueError("missing dependency: " + path)
         entries[path] = hashlib.sha256(tree).hexdigest()
