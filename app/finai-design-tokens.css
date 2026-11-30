@@ -1,0 +1,24 @@
+/* Central FinAI palette. Existing colors preserved during initial extraction. */
+.app {
+--bg:#07111d;--bg2:#0a1624;--panel:#0d1b2b;--panel2:#0a1724;--text:#f4f8ff;--muted:#8fa2b8;--line:#1c3147;
+--accent:#17dfbe;--accent2:#2f7cff;--violet:#9a6cff;--warn:#ffae57;--danger:#ff657a;--ok:#4fd18b;
+}
+.app.light {
+--bg:#f4f7fb;--bg2:#eef2f8;--panel:#ffffff;--panel2:#f9fbff;--text:#0c1730;--muted:#687891;--line:#dce4ef;
+--accent:#6558ff;--accent2:#2775ff;--violet:#8157ff;--warn:#bb6d00;--danger:#d83a56;--ok:#147a51;
+}
+.offline {
+  --finai-offline-text: #edf8ff;
+  --finai-offline-bg: #081522;
+  --finai-offline-accent: #83e7d4;
+  --finai-offline-brand: #80e8d5;
+  --finai-offline-intro: #9eb7c9;
+  --finai-offline-panel-start: #172d42;
+  --finai-offline-panel-end: #0c1c2d;
+  --finai-offline-line: #294a5c;
+  --finai-offline-input: #091725;
+  --finai-offline-input-line: #375367;
+  --finai-offline-button: #8cebd8;
+  --finai-offline-button-text: #102630;
+  --finai-offline-muted: #91abba;
+}
