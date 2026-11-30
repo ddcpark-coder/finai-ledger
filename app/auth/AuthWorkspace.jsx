@@ -1,6 +1,7 @@
 "use client";
 
 import {useEffect,useState} from "react";
+import CompanyMemberDirectory from "./CompanyMemberDirectory";
 import {authApiConfigured,authRequest,fetchAuthMe,fetchActiveCompany,selectActiveCompany} from "../lib/authGateway";
 
 export default function AuthWorkspace(){
@@ -214,6 +215,8 @@ export default function AuthWorkspace(){
             </details>
           </div>}
         </div>
+        {companyStatus==="ready"&&activeCompany&&["owner","admin"].includes(activeCompany.role)&&activeCompany.permissions?.includes("users.manage")&&
+          <CompanyMemberDirectory key={activeCompany.id} companyId={Number(activeCompany.id)}/>}
         <button className="primary" disabled={busy} onClick={logout}>Varna odjava</button>
       </>}
       {error&&<div className="error" role="alert">{error}</div>}
