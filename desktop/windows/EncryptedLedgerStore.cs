@@ -1006,7 +1006,19 @@ internal sealed partial class EncryptedLedgerStore : IDisposable
                     !Rejected(() => store.ReadJournalHistory(viewer, a, first, first)) ||
                     !Rejected(() => store.ReadJournalHistory(viewer, a, last.AddTicks(1), first)))
                     return false;
+                // NEXT49C5: inspect sealed journal detail using existing fixtures.
+                var detail = store.ReadJournalDetail(viewer, a, journal);
+                var foreignJournal = store.ReadJournalHistory(admin, b)[0].JournalId;
+                if (detail.Id != journal || detail.Memo != marker || detail.Lines.Count != 2 ||
+                    detail.DebitCents != 12345 || detail.CreditCents != 12345 ||
+                    detail.Lines[0] != new JournalDetailLine(1,"1200",12345,0) ||
+                    detail.Lines[1] != new JournalDetailLine(2,"2600",0,12345) ||
+                    !Rejected(() => store.ReadJournalDetail(viewer, b, foreignJournal)) ||
+                    !Rejected(() => store.ReadJournalDetail(admin, a, foreignJournal)) ||
+                    !Rejected(() => store.ReadJournalDetail(viewer, a, Guid.NewGuid().ToString("D"))))
+                    return false;
                 viewer.Revoke();
+                if (!Rejected(() => store.ReadJournalDetail(viewer, a, journal))) return false;
                 if (!Rejected(() => store.ReadTrialBalance(viewer, a)) ||
                     !Rejected(() => store.ReadAccountCard(viewer, a, "1200")) ||
                     !Rejected(() => store.ReadJournalHistory(viewer, a))) return false;
