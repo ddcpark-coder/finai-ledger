@@ -42,6 +42,11 @@ Route::middleware(['auth:web','verified',RequirePrivilegedTwoFactor::class,'thro
         ]])->header('Cache-Control','private, no-store');
     });
 
+    Route::get('/companies/{companyId}/settings/document-approvals',
+        [\App\Http\Controllers\Api\CompanyDocumentApprovalPolicyController::class,'show'])->whereNumber('companyId');
+    Route::put('/companies/{companyId}/settings/document-approvals',
+        [\App\Http\Controllers\Api\CompanyDocumentApprovalPolicyController::class,'update'])->whereNumber('companyId');
+
     Route::get('/me/active-company', [ActiveCompanyController::class, 'show']);
     Route::put('/me/active-company', [ActiveCompanyController::class, 'update']);
 
