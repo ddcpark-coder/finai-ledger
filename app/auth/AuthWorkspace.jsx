@@ -2,6 +2,7 @@
 
 import {useEffect,useState} from "react";
 import CompanyMemberDirectory from "./CompanyMemberDirectory";
+import DocumentApprovalSettings from "./DocumentApprovalSettings";
 import ApprovedInvoiceReview from "./ApprovedInvoiceReview";
 import {authApiConfigured,authRequest,fetchAuthMe,fetchActiveCompany,selectActiveCompany} from "../lib/authGateway";
 
@@ -221,6 +222,9 @@ export default function AuthWorkspace(){
         {process.env.NEXT_PUBLIC_FINAI_SYNTHETIC_REVIEW_ENABLED==="true"&&companyStatus==="ready"&&activeCompany&&
           activeCompany.permissions?.includes("invoices.approve")&&activeCompany.permissions?.includes("ledger.post")&&
           <ApprovedInvoiceReview key={activeCompany.id} companyId={Number(activeCompany.id)}/>}
+        {process.env.NEXT_PUBLIC_FINAI_DOCUMENT_APPROVAL_SETTINGS_ENABLED==="true"&&companyStatus==="ready"&&activeCompany&&
+          ["owner","admin"].includes(activeCompany.role)&&activeCompany.permissions?.includes("settings.manage")&&
+          <DocumentApprovalSettings key={activeCompany.id} companyId={Number(activeCompany.id)}/>}
         <button className="primary" disabled={busy} onClick={logout}>Varna odjava</button>
       </>}
       {error&&<div className="error" role="alert">{error}</div>}
