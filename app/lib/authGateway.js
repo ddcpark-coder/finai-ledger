@@ -17,7 +17,8 @@ export async function authRequest(method,path,payload=null){
   if(!authApiConfigured())throw new Error("API ni konfiguriran.");
   const invoiceReview=method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/approved-invoices\/[1-9][0-9]*\/review$/.test(path);
   const invoiceList=method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/approved-invoices\?after_id=(0|[1-9][0-9]*)$/.test(path);
-  if(!invoiceList&&!invoiceReview&&!(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/admin\/members\?page=[1-9][0-9]*$/.test(path))&&!/^\/(api\/me(?:\/active-company)?|login|logout|two-factor-challenge|user\/[a-z-]+)$/.test(path)){
+  const approvalSettings=["GET","PUT"].includes(method)&&/^\/api\/companies\/[1-9][0-9]*\/settings\/document-approvals$/.test(path);
+  if(!approvalSettings&&!invoiceList&&!invoiceReview&&!(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/admin\/members\?page=[1-9][0-9]*$/.test(path))&&!/^\/(api\/me(?:\/active-company)?|login|logout|two-factor-challenge|user\/[a-z-]+)$/.test(path)){
     throw new Error("Nepodprta prijavna pot.");
   }
   let token;
@@ -73,3 +74,10 @@ export function fetchApprovedInvoiceCandidates(companyId,afterId=0){
   if(!Number.isSafeInteger(companyId)||companyId<1||!Number.isSafeInteger(afterId)||afterId<0)throw new Error("Neveljavna izbira.");
   return authRequest("GET",`/api/companies/${companyId}/demo/approved-invoices?after_id=${afterId}`);
 }
+
+function approvalSettingsPath(companyId){
+  if(!Number.isSafeInteger(companyId)||companyId<1)throw new Error("Neveljavna izbira podjetja.");
+  return `/api/companies/${companyId}/settings/document-approvals`;
+}
+export function fetchDocumentApprovalSettings(companyId){return authRequest("GET",approvalSettingsPath(companyId));}
+export function saveDocumentApprovalSettings(companyId,policy){return authRequest("PUT",approvalSettingsPath(companyId),policy);}
