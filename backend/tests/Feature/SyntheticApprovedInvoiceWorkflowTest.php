@@ -299,6 +299,46 @@ final class SyntheticApprovedInvoiceWorkflowTest extends TestCase
         $this->assertDatabaseCount('audit_logs', 2);
     }
 
+    public function test_r31_candidate_list_requires_review_and_active_company(): void
+    {
+        $company = $this->company('Synthetic R31');
+        $foreign = $this->company('Synthetic Foreign');
+        $actor = $this->actor($company, 'r31list');
+        $other = $this->actor($foreign, 'r31other');
+        [$invoice, $proposal, $journal] = $this->fixture($company, $actor);
+        [$otherInvoice, $otherProposal] = $this->fixture($foreign, $other);
+        app(ApproveIncomingInvoice::class)->execute($foreign->id, $otherInvoice, $other->id);
+        $this->service()->acceptProposal($foreign->id, $otherInvoice, $otherProposal, $other->id, $this->drafts());
+        $url = "/api/companies/{$company->id}/demo/approved-invoices";
+        $this->getJson($url)->assertUnauthorized();
+        config(['sanctum.stateful' => ['localhost']]);
+        $this->actingAs($actor, 'web')->withHeader('Origin','http://localhost')->withSession([]);
+        $this->getJson($url)->assertForbidden();
+        $this->withSession(['active_company_id'=>$company->id])->getJson($url)
+            ->assertOk()->assertExactJson(['data'=>[], 'nextAfterId'=>null]);
+        app(ApproveIncomingInvoice::class)->execute($company->id, $invoice, $actor->id);
+        $this->getJson($url)->assertOk()->assertJsonCount(0, 'data');
+        $this->service()->acceptProposal($company->id, $invoice, $proposal, $actor->id, $this->drafts());
+        $reference = DB::table('incoming_invoices')->where('id',$invoice)->value('invoice_number');
+        $response = $this->getJson($url.'?after_id=0')->assertOk()
+            ->assertExactJson(['data'=>[['invoiceId'=>$invoice,'reference'=>$reference]],'nextAfterId'=>null]);
+        $this->assertStringContainsString('no-store',$response->headers->get('Cache-Control',''));
+        $this->getJson($url.'?after_id='.$invoice)->assertOk()->assertJsonCount(0,'data');
+        $this->getJson($url.'?after_id=-1')->assertUnprocessable();
+        $this->getJson("/api/companies/{$foreign->id}/demo/approved-invoices")->assertForbidden();
+        DB::table('journals')->where('id',$journal)->update(['status'=>'posted']);
+        $this->getJson($url)->assertOk()->assertJsonCount(0,'data');
+        DB::table('journals')->where('id',$journal)->update(['status'=>'draft']);
+        config()->set('finai.synthetic_approved_invoice_workflow_enabled',false);
+        $this->getJson($url)->assertNotFound();
+        config()->set('finai.synthetic_approved_invoice_workflow_enabled',true);
+        $previous = app()->environment();
+        app()->instance('env','production');
+        try { $this->getJson($url)->assertNotFound(); }
+        finally { app()->instance('env',$previous); }
+        $this->assertDatabaseCount('audit_logs',4);
+    }
+
     public function test_wrong_tenant_permissions_and_modified_proposal_fail_closed(): void
     {
         $a = $this->company('Synthetic A');
