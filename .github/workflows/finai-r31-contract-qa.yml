@@ -4,6 +4,8 @@ on:
     paths:
       - 'tests/fixtures/r31-incoming-invoice.json'
       - 'tests/r31IncomingInvoice.test.mjs'
+      - 'tests/r31AuthReviewGateway.test.mjs'
+      - 'app/lib/authGateway.js'
       - 'app/incoming/syntheticInvoiceJournalReview.mjs'
       - '.github/workflows/finai-r31-contract-qa.yml'
 permissions:
@@ -19,4 +21,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tests/r31IncomingInvoice.test.mjs
+      - run: node --test tests/r31IncomingInvoice.test.mjs tests/r31AuthReviewGateway.test.mjs
