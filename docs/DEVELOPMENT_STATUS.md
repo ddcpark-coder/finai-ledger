@@ -1,0 +1,35 @@
+# FinAI — DEVELOPMENT STATUS
+
+Baseline 2026-12-01; inspected main after PR #234, c36d044a62e0f58046fd9149a396ebfd2a384973. This is a conservative inventory, not a new end-to-end certification. Status: implemented = source exists; tested = identified test passed; merged = main; deployed = verified deployment log; production-ready requires separate GO. No percentages without measurable acceptance criteria.
+
+## Verified release evidence
+- WEB: commit 48c380a749a6b0e5adee777fb0bcfea39fda3b1d; [run 46498454158](https://github.com/ddcpark-coder/finai-ledger/actions/runs/46498454158), FINAI_LIVE_SMOKE=PASS and FINAI_HIPERM_PUBLISH=PASS. Historical evidence, not current live probe.
+- API: commit ef678729496c9ab6262a472736b23f15a8535175; [run 46499745549](https://github.com/ddcpark-coder/finai-ledger/actions/runs/46499745549), FINAI_API_STAGE/PROMOTE=PASS. Public login remains gated; membership mutation local/testing only.
+- Windows: [PR #234](https://github.com/ddcpark-coder/finai-ledger/pull/234) merged c36d044a62e0f58046fd9149a396ebfd2a384973; [build run 46527440976](https://github.com/ddcpark-coder/finai-ledger/actions/runs/46527440976), [crypto QA 46527440967](https://github.com/ddcpark-coder/finai-ledger/actions/runs/46527440967), [idle QA 46527440358](https://github.com/ddcpark-coder/finai-ledger/actions/runs/46527440358) PASS at PR head 4119e1797fce259e0f67a9702b78d0a012f84386. Unsigned candidate, not independently verified installed release or interactive UI test.
+- Mobile: field PWA and encrypted synthetic outbox source exist; independent native release not established.
+
+## Module inventory (source inspection; earlier QA not repeated)
+| Domain | WEB/API | Windows/Mobile | Gap |
+|---|---|---|---|
+| Identity | AuthWorkspace and company/member API; membership write local/test | Encrypted native test vault | Real app workspace not bound end-to-end to authenticated context; public auth gated |
+| Incoming invoice | IncomingInvoicesWorkspace, demo controller, NEXT29 approved synthetic workflow and journal preview | Native order drafts, journal read views | Demo table differs from real schema; NEXT29 is service-only, no full document-to-posting flow |
+| Accounting | Real schema and isolated synthetic services; journal preview API | Sealed synthetic Post core, trial balance, account cards, history, journal detail | No real posting permission; shared accounting-date/period contract, source linkage, reversals, reconciliation needed |
+| Sales/CRM | Quotes, Orders, Issued, CRM workspaces; synthetic pipeline/graph | Synthetic order drafts; field PWA | Shared demo model in memory, separate static examples, no verified durable cross-platform commercial chain |
+| Inventory/production | Inventory, Procurement, Projects, commerce synthetic QA | No confirmed complete native workflow | Multiwarehouse transaction continuity, production costing, work orders and valuation not certified |
+| Documents/partners/catalog | Workspaces present | Local draft/queue proofs | Document-to-ledger linkage and shared master data not certified |
+| Bank/VAT/FURS | Banking, Vat, Edavki workspaces; readiness/demo docs | No confirmed complete native workflow | Provider sandbox, tax/legal validation, accounting reconciliation |
+| Mobile | Field PWA, synthetic receipt sync API | Encrypted transfer and signed acknowledgment proofs | Full device QA and bidirectional sync not verified |
+| Control | QA fingerprints + impact report, central palette, local release report | Windows palette partly centralized | No trusted PASS reuse yet; live authenticated master not built; differential update not active |
+| Academy/Marketing/Commercial | Draft help and plans | No final signed installer or published academy | Actual recordings, complete manuals, claims validation, licenses/packages/support |
+
+## R3.1 next execution
+Use existing real-schema synthetic approval and preview service, not a second accounting engine. First inspect contract and fixture for ApproveIncomingInvoice, PreviewSyntheticDraftJournal, PostJournal and the NEXT29 workflow; distinguish demo UI data from real-schema fixtures. Build a deterministic shared acceptance case for EUR integer cents, source identity, tax assumptions, approved proposal, accounting date and balanced entries. Link authenticated active company to isolated pilot; no public write endpoints. Verify matching WEB/Laravel and Windows outputs with explicit boundary checks, audit/idempotency and negative cases; document any platform gap. Do not equate preview and posting. Separate accounting date/period migration from deployment. No real data.
+
+## Open safety/quality work
+- The inspected DemoIncomingInvoicesController uses an explicit flag but lacks an environment check in companyAccess; verify intended staging behavior and harden before any broader activation. No change to that flag authorized here.
+- Existing QA registry paths include a real navigation test, but broad dependency coverage and trusted evidence reuse are not demonstrated. Preserve mandatory CI; avoid manual repeats. Windows build path filters need review for shared UI dependencies.
+- Web deployment readiness diagnostic previously reported auto publish NO while actual publish marker was PASS; reconcile diagnostic before relying on it.
+- Public login, real-data processing, legal/accounting certification, signed Windows installer and clean offline device QA remain blocked pending evidence and approval.
+
+## Next session handoff
+Read MASTER_PLAN.md and this register. Complete any open PR after reviewing actual CI. Prioritize R3.1 vertical process over unrelated small UI features; retain Windows and Mobile in acceptance criteria. Record new commits and CI evidence here. No manual action currently required.
