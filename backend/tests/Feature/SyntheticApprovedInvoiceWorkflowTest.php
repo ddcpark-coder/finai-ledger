@@ -381,7 +381,12 @@ final class SyntheticApprovedInvoiceWorkflowTest extends TestCase
         app()->instance('env','production');
         try {
             $this->getJson($url)->assertNotFound();
-            $this->postJson($confirm,['action'=>'accept','snapshot'=>$second,'confirmed'=>true])->assertNotFound();
+            // Switching out of testing also enables the actual CSRF middleware.
+            $this->postJson($confirm,['action'=>'accept','snapshot'=>$second,'confirmed'=>true])->assertStatus(419);
+            $csrf = str_repeat('a',40);
+            $this->withSession(['active_company_id'=>$company->id,'_token'=>$csrf])
+                ->withHeader('X-CSRF-TOKEN',$csrf)
+                ->postJson($confirm,['action'=>'accept','snapshot'=>$second,'confirmed'=>true])->assertNotFound();
         } finally { app()->instance('env',$previous); }
     }
 
