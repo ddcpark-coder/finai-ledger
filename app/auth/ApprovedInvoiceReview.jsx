@@ -1,7 +1,7 @@
 "use client";
 
 import {useEffect,useRef,useState} from "react";
-import {fetchApprovedInvoiceReview} from "../lib/authGateway";
+import {fetchApprovedInvoiceReview,fetchApprovedInvoiceCandidates} from "../lib/authGateway";
 
 const money=cents=>(cents/100).toLocaleString("sl-SI",{minimumFractionDigits:2,maximumFractionDigits:2})+" EUR";
 
@@ -10,11 +10,37 @@ export default function ApprovedInvoiceReview({companyId}){
   const [state,setState]=useState("idle");
   const [data,setData]=useState(null);
   const generation=useRef(0);
-  useEffect(()=>()=>{generation.current++;},[]);
+  const listGeneration=useRef(0);
+  const [candidates,setCandidates]=useState([]);
+  const [nextAfter,setNextAfter]=useState(null);
+  const [listState,setListState]=useState("loading");
+  const loadCandidates=async (after=0)=>{
+    const token=++listGeneration.current;
+    generation.current++;
+    setData(null);setState("idle");setInvoiceId("");
+    setCandidates([]);setNextAfter(null);setListState("loading");
+    try{
+      const reply=await fetchApprovedInvoiceCandidates(companyId,after);
+      if(token!==listGeneration.current)return;
+      if(!Array.isArray(reply?.data)||reply.data.length>50||
+        !reply.data.every(row=>Number.isSafeInteger(row.invoiceId)&&row.invoiceId>after&&
+          typeof row.reference==="string"&&/^SYN-INV-[0-9]{1,12}$/.test(row.reference))||
+        (reply.nextAfterId!==null&&(!Number.isSafeInteger(reply.nextAfterId)||reply.nextAfterId<=after)))
+        throw new Error("Invalid candidate response");
+      setCandidates(reply.data);setNextAfter(reply.nextAfterId);setListState("ready");
+    }catch(error){
+      if(token!==listGeneration.current)return;
+      setListState(error.status===401||error.status===403?"denied":"unavailable");
+    }
+  };
+  useEffect(()=>{
+    loadCandidates();
+    return()=>{generation.current++;listGeneration.current++;};
+  },[companyId]);
   const submit=async event=>{
     event.preventDefault();
     const id=Number(invoiceId);
-    if(!Number.isSafeInteger(id)||id<1||!/^[1-9][0-9]*$/.test(invoiceId))return;
+    if(!Number.isSafeInteger(id)||id<1||!candidates.some(row=>row.invoiceId===id))return;
     const token=++generation.current;
     setData(null);setState("loading");
     try{
@@ -42,10 +68,24 @@ export default function ApprovedInvoiceReview({companyId}){
   return <section className="companyContext" aria-label="Sintetični pregled prejetega računa">
     <h2>Prejeti račun – pilot R3.1</h2>
     <p>Le že odobreni sintetični računi s potrjenim predlogom. Brez knjiženja.</p>
+    <div aria-live="polite">
+      {listState==="loading"&&<p>Nalagam seznam …</p>}
+      {listState==="denied"&&<p>Dostop do seznama ni dovoljen.</p>}
+      {listState==="unavailable"&&<p>Seznam ni na voljo v tem okolju.</p>}
+      {listState==="ready"&&candidates.length===0&&<p>Na tej strani ni pripravljenih sintetičnih računov.</p>}
+    </div>
+    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+      <button type="button" disabled={listState==="loading"} onClick={()=>loadCandidates()}>Osveži seznam</button>
+      {nextAfter!==null&&<button type="button" onClick={()=>loadCandidates(nextAfter)}>Naslednjih 50</button>}
+    </div>
     <form onSubmit={submit}>
-      <label>ID testnega računa<input inputMode="numeric" pattern="[1-9][0-9]*" maxLength={15} required
-        value={invoiceId} onChange={event=>{generation.current++;setInvoiceId(event.target.value);setData(null);setState("idle");}}/></label>
-      <button type="submit" disabled={state==="loading"}>Preveri predlog</button>
+      <label>Izberi sintetični račun<select style={{width:"100%",minHeight:44,color:"inherit",background:"#121524"}} required
+        disabled={listState!=="ready"} value={invoiceId}
+        onChange={event=>{generation.current++;setInvoiceId(event.target.value);setData(null);setState("idle");}}>
+        <option value="">Izberi račun …</option>
+        {candidates.map(row=><option key={row.invoiceId} value={row.invoiceId}>{row.reference}</option>)}
+      </select></label>
+      <button type="submit" disabled={state==="loading"||!invoiceId||listState!=="ready"}>Preveri predlog</button>
     </form>
     <div aria-live="polite">
       {state==="loading"&&<p>Preverjam odobritev in temeljnico …</p>}
