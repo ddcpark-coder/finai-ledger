@@ -215,6 +215,51 @@ final class SyntheticApprovedInvoiceWorkflowTest extends TestCase
         $this->assertDatabaseCount('audit_logs', 2);
     }
 
+    public function test_r31_shared_case_explicit_synthetic_posting_and_duplicate_guard(): void
+    {
+        $case = json_decode(file_get_contents(dirname(__DIR__, 3).'/tests/fixtures/r31-incoming-invoice.json'),
+            true, 16, JSON_THROW_ON_ERROR);
+        $this->assertTrue($case['syntheticOnly']);
+        $this->assertSame('EUR', $case['currency']);
+        $company = $this->company('Synthetic R31');
+        $actor = $this->actor($company, 'r31');
+        [$invoice, $proposal, $journal, $period] = $this->fixture($company, $actor);
+        app(ApproveIncomingInvoice::class)->execute($company->id, $invoice, $actor->id);
+        $this->service()->acceptProposal($company->id, $invoice, $proposal, $actor->id, $this->drafts());
+        $review = $this->service()->preview($company->id, $invoice, $actor->id, $this->drafts());
+        $this->assertFalse($review['postingAllowed']);
+        $this->assertSame($case['grossCents'], $review['totalDebitCents']);
+        $this->assertSame($case['grossCents'], $review['totalCreditCents']);
+        $this->assertSame(array_map(static fn ($row) => [
+            'accountId' => 'SYN-ACC-'.$row['accountCode'],
+            'debitCents' => $row['debitCents'], 'creditCents' => $row['creditCents'],
+        ], $case['lines']), $review['lines']);
+        $this->assertDatabaseHas('journals', [
+            'id' => $journal, 'posting_date' => $case['postingDate'], 'status' => 'draft',
+        ]);
+
+        // Independent, explicit posting action ONLY in this disposable test.
+        // Preview is not an authorization; PostJournal performs its own guards.
+        $post = app(\\App\\Application\\Accounting\\PostJournal::class);
+        $other = $this->company('Synthetic foreign');
+        $foreign = $this->actor($other, 'r31foreign');
+        $this->denied(fn () => $post->execute($journal, $foreign->id));
+        DB::table('accounting_periods')->where('id', $period)->update(['status'=>'locked']);
+        $this->denied(fn () => $post->execute($journal, $actor->id));
+        DB::table('accounting_periods')->where('id', $period)->update(['status'=>'open']);
+        $post->execute($journal, $actor->id);
+        $this->assertDatabaseHas('journals', [
+            'id' => $journal, 'status' => 'posted', 'posted_by' => $actor->id,
+        ]);
+        $this->assertDatabaseHas('audit_logs', [
+            'company_id' => $company->id, 'actor_user_id' => $actor->id,
+            'event_type' => 'journal.posted', 'entity_id' => (string) $journal,
+        ]);
+        $this->denied(fn () => $post->execute($journal, $actor->id));
+        $this->assertSame(1, DB::table('audit_logs')->where('event_type','journal.posted')->count());
+        $this->assertSame(3, DB::table('journal_entries')->where('journal_id',$journal)->count());
+    }
+
     public function test_wrong_tenant_permissions_and_modified_proposal_fail_closed(): void
     {
         $a = $this->company('Synthetic A');
