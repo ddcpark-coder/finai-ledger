@@ -141,7 +141,7 @@ def check_restore_grants(grants):
         if target=='*.*':
             require(rights.upper()=='USAGE')
         else:
-            require(target.replace('\\_','_')==q+RESTORE_DB+q+'.*'
+            require(target==q+RESTORE_DB.replace('_','\\_')+q+'.*'
                     and rights.upper()!='USAGE')
             scoped=True
     require(scoped)
@@ -236,6 +236,7 @@ try {
     $manager->setDefaultConnection('mysql');
     $connection=$manager->connection('mysql');
     $container=$capsule->getContainer();
+    Illuminate\Container\Container::setInstance($container);
     $container->instance('db',$manager);
     $container->instance('db.schema',$connection->getSchemaBuilder());
     Illuminate\Support\Facades\Facade::setFacadeApplication($container);
