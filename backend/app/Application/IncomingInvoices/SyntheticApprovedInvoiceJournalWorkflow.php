@@ -177,6 +177,14 @@ final class SyntheticApprovedInvoiceJournalWorkflow
                 throw new \DomainException('Only isolated synthetic invoice review is allowed.');
             }
             if ($invoice->status === 'approved') self::approvedInvoice($companyId,$invoiceId);
+            $journal = DB::table('journals')->where('company_id',$companyId)
+                ->where('id',$invoice->journal_id)->where('status','draft')->lockForUpdate()->first();
+            if (! $journal) throw new \DomainException('Synthetic draft unavailable.');
+            // Hold the existing rows throughout the enclosing confirmation transaction.
+            $invoiceLines = DB::table('incoming_invoice_lines')->where('incoming_invoice_id',$invoiceId)
+                ->orderBy('line_no')->lockForUpdate()->get();
+            $journalLines = DB::table('journal_entries')->where('journal_id',$journal->id)
+                ->orderBy('line_no')->lockForUpdate()->get();
             $proposals = DB::table('accounting_proposals')->where('incoming_invoice_id',$invoiceId)
                 ->whereIn('status',['proposed','accepted'])->lockForUpdate()->get();
             if ($proposals->count() !== 1 || $proposals[0]->status !== 'proposed')
@@ -191,12 +199,12 @@ final class SyntheticApprovedInvoiceJournalWorkflow
                 throw new \DomainException('Invalid synthetic invoice totals.');
             $result = ['companyId'=>$companyId,'invoiceId'=>$invoiceId,
                 'proposalId'=>(int)$proposal->id,'reference'=>$invoice->invoice_number,
-                'issueDate'=>$invoice->issue_date,'currency'=>'EUR',
+                'issueDate'=>$invoice->issue_date,'postingDate'=>$journal->posting_date,'currency'=>'EUR',
                 'netCents'=>$net,'taxCents'=>$tax,'grossCents'=>$gross,
                 'lines'=>$preview['lines'],'action'=>$invoice->status === 'review' ? 'approve' : 'accept',
                 'postingAllowed'=>false];
             // Bind the confirmation to the displayed snapshot and actor. Not a credential.
-            $result['snapshot'] = hash('sha256',json_encode([$userId,$result],JSON_THROW_ON_ERROR));
+            $result['snapshot'] = hash('sha256',json_encode([$userId,$result,$invoice,$journal,$invoiceLines,$journalLines,$proposal],JSON_THROW_ON_ERROR));
             return $result;
         },1);
     }
