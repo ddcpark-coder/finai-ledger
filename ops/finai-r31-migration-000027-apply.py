@@ -182,10 +182,12 @@ def unchanged_digest(snapshot,password,tables,*,database,user):
 PHP_MIGRATE = r'''
 function checked(bool $ok): void { if (!$ok) throw new RuntimeException('Guard refused at runner line '.(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS,1)[0]['line']??0)); }
 function names(PDO $p): array {
-    return $p->query('SELECT migration FROM migrations ORDER BY migration')->fetchAll(PDO::FETCH_COLUMN);
+    $result=$p->query('SELECT migration FROM migrations ORDER BY migration')->fetchAll(PDO::FETCH_COLUMN);
+    sort($result,SORT_STRING); return $result;
 }
 function tables(PDO $p): array {
-    return $p->query("SELECT table_name FROM information_schema.tables WHERE table_schema=DATABASE() AND table_type='BASE TABLE' ORDER BY table_name")->fetchAll(PDO::FETCH_COLUMN);
+    $result=$p->query("SELECT table_name FROM information_schema.tables WHERE table_schema=DATABASE() AND table_type='BASE TABLE' ORDER BY table_name")->fetchAll(PDO::FETCH_COLUMN);
+    sort($result,SORT_STRING); return $result;
 }
 function schema(PDO $p): void {
     $t='company_document_approval_policies';
@@ -244,7 +246,7 @@ try {
     checked($pdo->query('SELECT DATABASE()')->fetchColumn()===$db);
     $principal=$pdo->query('SELECT CURRENT_USER()')->fetchColumn();
     checked($mode==='ci'? str_starts_with($principal,$user.'@') : $principal===$user.'@localhost');
-    sort($expected);
+    sort($expected,SORT_STRING);
     $before=tables($pdo);
     checked(names($pdo)===$expected && count($before)===122 && !in_array('company_document_approval_policies',$before,true)
         && (int)$pdo->query('SELECT @@FOREIGN_KEY_CHECKS')->fetchColumn()===1);
@@ -254,10 +256,11 @@ try {
         new Illuminate\Events\Dispatcher($container));
     $migrator->setConnection('mysql');
     $migrator->run([$path]);
-    $expected[]=$name; sort($expected);
-    $before[]='company_document_approval_policies';sort($before);
-    checked(names($pdo)===$expected && tables($pdo)===$before && count($before)===123
-        && (int)$pdo->query("SELECT batch FROM migrations WHERE migration='$name'")->fetchColumn()===$batch+1);
+    $expected[]=$name; sort($expected,SORT_STRING);
+    $before[]='company_document_approval_policies';sort($before,SORT_STRING);
+    checked(names($pdo)===$expected);
+    checked(tables($pdo)===$before && count($before)===123);
+    checked((int)$pdo->query("SELECT batch FROM migrations WHERE migration='$name'")->fetchColumn()===$batch+1);
     schema($pdo);
     echo 'PASS';
 } catch(Throwable $e) {
