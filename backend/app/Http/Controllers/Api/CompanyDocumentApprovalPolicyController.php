@@ -32,10 +32,8 @@ final class CompanyDocumentApprovalPolicyController
 
     private function read(int $companyId): array
     {
-        $row=DB::table('company_document_approval_policies')->where('company_id',$companyId)->first();
-        $policy=DocumentApprovalPolicy::normalize($row?->default_mode ?? 'approval_required',
-            $row ? json_decode($row->overrides,true,16,JSON_THROW_ON_ERROR) : []);
-        return ['companyId'=>$companyId,'version'=>(int)($row?->version ?? 0),
+        $policy=DocumentApprovalPolicy::forCompany($companyId);
+        return ['companyId'=>$companyId,'version'=>$policy['version'],
             'defaultMode'=>$policy['defaultMode'],'overrides'=>(object)$policy['overrides'],
             'documentTypes'=>DocumentApprovalPolicy::TYPES];
     }
@@ -64,10 +62,16 @@ final class CompanyDocumentApprovalPolicyController
             abort_unless($before['version']===(int)$input['expectedVersion'],409);
             if ($before['defaultMode']===$policy['defaultMode'] && (array)$before['overrides']===$policy['overrides'])
                 return $before;
-            DB::table('company_document_approval_policies')->updateOrInsert(['company_id'=>$companyId],[
-                'default_mode'=>$policy['defaultMode'],'overrides'=>json_encode((object)$policy['overrides'],JSON_THROW_ON_ERROR),
-                'version'=>$before['version']+1,'updated_at'=>now(),'created_at'=>now(),
-            ]);
+            $values=['default_mode'=>$policy['defaultMode'],
+                'overrides'=>json_encode((object)$policy['overrides'],JSON_THROW_ON_ERROR),
+                'version'=>$before['version']+1,'updated_at'=>now()];
+            if ($before['version']===0) {
+                DB::table('company_document_approval_policies')->insert($values+['company_id'=>$companyId,'created_at'=>now()]);
+            } else {
+                $changed=DB::table('company_document_approval_policies')->where('company_id',$companyId)
+                    ->where('version',$before['version'])->update($values);
+                abort_unless($changed===1,409);
+            }
             $after=$this->read($companyId);
             DB::table('audit_logs')->insert([
                 'company_id'=>$companyId,'actor_user_id'=>$actor,'event_type'=>'settings.document_approval_policy_changed',
