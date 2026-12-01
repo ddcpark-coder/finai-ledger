@@ -163,6 +163,12 @@ final class SyntheticApprovedInvoiceJournalWorkflow
         self::requireLocal();
         self::requireApprover($companyId, $userId);
         return DB::transaction(function () use ($companyId, $invoiceId, $userId, $drafts): array {
+            // Serialize policy changes and confirmation using the same company-row lock.
+            if (! DB::table('companies')->where('id',$companyId)->where('active',true)->lockForUpdate()->first())
+                throw new \DomainException('Inactive company.');
+            $policy = \App\Domain\Documents\DocumentApprovalPolicy::forCompany($companyId);
+            $requiresApproval = \App\Domain\Documents\DocumentApprovalPolicy::requiresApproval(
+                'incoming_invoice',$policy['defaultMode'],$policy['overrides']);
             $invoice = DB::table('incoming_invoices')->where('company_id',$companyId)
                 ->where('id',$invoiceId)->lockForUpdate()->first();
             if (! $invoice || ! in_array($invoice->status,['review','approved'],true)
@@ -201,7 +207,9 @@ final class SyntheticApprovedInvoiceJournalWorkflow
                 'proposalId'=>(int)$proposal->id,'reference'=>$invoice->invoice_number,
                 'issueDate'=>$invoice->issue_date,'postingDate'=>$journal->posting_date,'currency'=>'EUR',
                 'netCents'=>$net,'taxCents'=>$tax,'grossCents'=>$gross,
-                'lines'=>$preview['lines'],'action'=>$invoice->status === 'review' ? 'approve' : 'accept',
+                'lines'=>$preview['lines'],'action'=>$invoice->status === 'review'
+                    ? ($requiresApproval ? 'approve' : 'direct') : 'accept',
+                'policyVersion'=>$policy['version'],
                 'postingAllowed'=>false];
             // Bind the confirmation to the displayed snapshot and actor. Not a credential.
             $result['snapshot'] = hash('sha256',json_encode([$userId,$result,$invoice,$journal,$invoiceLines,$journalLines,$proposal],JSON_THROW_ON_ERROR));
@@ -218,7 +226,19 @@ final class SyntheticApprovedInvoiceJournalWorkflow
             $current = $this->pendingReview($companyId,$invoiceId,$userId,$drafts);
             if ($current['action'] !== $action || ! hash_equals($current['snapshot'],$snapshot))
                 throw new \DomainException('Review changed; refresh before confirming.');
-            if ($action === 'approve') {
+            if ($action === 'direct') {
+                // One human-reviewed completion action, never a posting or a sending operation.
+                // All existing approval/proposal validations and audit records remain atomic.
+                $approval->execute($companyId,$invoiceId,$userId);
+                $this->acceptProposal($companyId,$invoiceId,$current['proposalId'],$userId,$drafts);
+                DB::table('audit_logs')->insert([
+                    'company_id'=>$companyId,'actor_user_id'=>$userId,
+                    'event_type'=>'synthetic_invoice.direct_review_completed',
+                    'entity_type'=>'incoming_invoice','entity_id'=>(string)$invoiceId,
+                    'metadata'=>json_encode(['policy_version'=>$current['policyVersion'],'posting'=>false],JSON_THROW_ON_ERROR),
+                    'created_at'=>now(),
+                ]);
+            } elseif ($action === 'approve') {
                 $approval->execute($companyId,$invoiceId,$userId);
             } elseif ($action === 'accept') {
                 $this->acceptProposal($companyId,$invoiceId,$current['proposalId'],$userId,$drafts);
