@@ -39,3 +39,9 @@ PR #236 merged at 8d07bf876a59a96e65d3d344e329a1e25a583d2c. Seven successful CI 
 
 ## R3.1B — proposed authenticated review
 Read-only GET for reviewed synthetic invoices, local/testing only, both existing server flags, authenticated active-company session, existing approval/post permissions and workflow checks. Opt-in frontend build flag NEXT_PUBLIC_FINAI_SYNTHETIC_REVIEW_ENABLED defaults off; manual numeric synthetic invoice ID, no automatic listing or creation, no posting. UI clears old responses on company change/input change. CI and interactive UI acceptance required before claiming verified end-to-end behavior. Next: isolated fixture discovery and approval workflow, native fiscal period/source identity, Mobile capture. No deployment activation authorized.
+
+## R3.1B — completed 2026-12-01
+PR #237 merged at 23090c3a662aae5074524242b4f908f7e6864e36. All eight PR workflows succeeded: 46612531451, 46612531804, 46612531828, 46612531478, 46612531446, 46612531380, 46612531406, 46612531706. The authenticated review remains a local/testing-only pilot and default-off frontend; generic browser QA does not prove interactive end-to-end pilot operation.
+
+## R3.1C — candidate discovery (proposed)
+Tenant-scoped, bounded GET-only list of already approved EUR synthetic invoice candidates with accepted synthetic proposals and linked draft journals. Returns only numeric IDs and exact SYN-INV references, maximum 50 candidates per page; next cursor available if more rows exist. Eligibility is not an authorization to post, nor a guarantee that a preview is valid. Preview revalidates the full workflow and permissions. UI replaces manual IDs with selection, refresh and next page; clears stale responses. No create/approval/posting writes or production activation. Pending CI and pilot UI acceptance. Next: controlled synthetic approval actions, Windows accounting periods and Mobile capture.
