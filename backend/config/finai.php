@@ -30,4 +30,6 @@ return [
     'synthetic_business_graph_enabled' => (bool) env('FINAI_SYNTHETIC_BUSINESS_GRAPH_ENABLED', false),
     // Optional LOCAL/TESTING persistent synthetic CRM demo; off by default.
     'synthetic_crm_persistence_enabled' => (bool) env('FINAI_SYNTHETIC_CRM_PERSISTENCE_ENABLED', false),
+    // R3: policy-aware outgoing invoice pilot, no public route.
+    'synthetic_issued_invoice_policy_enabled' => (bool) env('FINAI_SYNTHETIC_ISSUED_INVOICE_POLICY_ENABLED', false),
 ];
