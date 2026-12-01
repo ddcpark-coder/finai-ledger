@@ -240,7 +240,7 @@ final class SyntheticApprovedInvoiceWorkflowTest extends TestCase
 
         // Independent, explicit posting action ONLY in this disposable test.
         // Preview is not an authorization; PostJournal performs its own guards.
-        $post = app(\\App\\Application\\Accounting\\PostJournal::class);
+        $post = app(\App\Application\Accounting\PostJournal::class);
         $other = $this->company('Synthetic foreign');
         $foreign = $this->actor($other, 'r31foreign');
         $this->denied(fn () => $post->execute($journal, $foreign->id));
