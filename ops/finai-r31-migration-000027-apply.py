@@ -180,7 +180,7 @@ def unchanged_digest(snapshot,password,tables,*,database,user):
 
 # Exact path only, with the actual Laravel Migrator. No application providers or seeds.
 PHP_MIGRATE = r'''
-function checked(bool $ok): void { if (!$ok) throw new RuntimeException('Guard refused'); }
+function checked(bool $ok): void { if (!$ok) throw new RuntimeException('Guard refused at runner line '.(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS,1)[0]['line']??0)); }
 function names(PDO $p): array {
     return $p->query('SELECT migration FROM migrations ORDER BY migration')->fetchAll(PDO::FETCH_COLUMN);
 }
