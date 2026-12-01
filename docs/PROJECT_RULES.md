@@ -15,3 +15,9 @@
 13. FURS, banke, AJPES in druge zunanje integracije se najprej preverjajo v testnem okolju.
 14. Aplikacija mora imeti sodoben odziven, večjezičen UI za splet, tablico in telefon ter **samostojen offline Windows namestitveni program** z lokalno trajno hrambo; glavni workspace mora omogočati prilagodljive widgete in postavitve. Mobilni dostop ni nadomestilo za offline Windows izdajo.
 15. Hitrost delovanja je temeljna produktna zahteva: moduli se nalagajo lazy, težka opravila tečejo asinhrono, poizvedbe so indeksirane/paginirane, performance regresije pa blokirajo release enako kot funkcionalne napake. Varnost, zakonodajna skladnost, pravilnost podatkov in možnost rollbacka imajo pri optimizacijah prednost pred hitrostjo razvoja.
+
+## Operativna organizacija od 1. 12. 2026
+
+- Trajna pravila ostanejo v tem dokumentu; celotni razvojni načrt je [MASTER_PLAN.md](MASTER_PLAN.md), dejansko stanje in predaja nalog pa [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md).
+- NN pomeni nadaljuj po načrtu v največjih varno izvedljivih povezanih paketih; ne ponavljaj potrjenih nespremenjenih testov, vendar obdrži kritične release kontrole.
+- V primeru razlik velja strožja projektna varnostna omejitev: do zaključka varnostnega in računovodskega QA izključno sintetični podatki. Združitev v main ali razvojna namestitev ne pomenita dovoljenja za javno produkcijo.
