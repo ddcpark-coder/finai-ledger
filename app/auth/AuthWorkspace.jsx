@@ -3,6 +3,7 @@
 import {useEffect,useState} from "react";
 import CompanyMemberDirectory from "./CompanyMemberDirectory";
 import ApprovedInvoiceReview from "./ApprovedInvoiceReview";
+import PendingInvoiceReview from "./PendingInvoiceReview";
 import {authApiConfigured,authRequest,fetchAuthMe,fetchActiveCompany,selectActiveCompany} from "../lib/authGateway";
 
 export default function AuthWorkspace(){
@@ -18,6 +19,7 @@ export default function AuthWorkspace(){
   const [activeCompany,setActiveCompany]=useState(null);
   const [companyStatus,setCompanyStatus]=useState("idle");
   const [busy,setBusy]=useState(false);
+  const [reviewRevision,setReviewRevision]=useState(0);
   const [error,setError]=useState("");
 
   const refresh=async()=>{
@@ -220,7 +222,10 @@ export default function AuthWorkspace(){
           <CompanyMemberDirectory key={activeCompany.id} companyId={Number(activeCompany.id)}/>}
         {process.env.NEXT_PUBLIC_FINAI_SYNTHETIC_REVIEW_ENABLED==="true"&&companyStatus==="ready"&&activeCompany&&
           activeCompany.permissions?.includes("invoices.approve")&&activeCompany.permissions?.includes("ledger.post")&&
-          <ApprovedInvoiceReview key={activeCompany.id} companyId={Number(activeCompany.id)}/>}
+          <div key={activeCompany.id}>
+            <PendingInvoiceReview companyId={Number(activeCompany.id)} onConfirmed={()=>setReviewRevision(v=>v+1)}/>
+            <ApprovedInvoiceReview key={activeCompany.id+":"+reviewRevision} companyId={Number(activeCompany.id)}/>
+          </div>}
         <button className="primary" disabled={busy} onClick={logout}>Varna odjava</button>
       </>}
       {error&&<div className="error" role="alert">{error}</div>}
