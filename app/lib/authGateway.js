@@ -87,7 +87,7 @@ export function fetchPendingInvoices(companyId,afterId=0){
 }
 export function fetchPendingInvoice(companyId,invoiceId){return authRequest("GET",pendingPath(companyId,invoiceId));}
 export function confirmPendingInvoice(companyId,invoiceId,action,snapshot){
-  if(!["approve","accept"].includes(action)||typeof snapshot!=="string"||!/^[a-f0-9]{64}$/.test(snapshot))throw new Error("Neveljavna potrditev.");
+  if(!["approve","accept","direct"].includes(action)||typeof snapshot!=="string"||!/^[a-f0-9]{64}$/.test(snapshot))throw new Error("Neveljavna potrditev.");
   return authRequest("POST",pendingPath(companyId,invoiceId)+"/confirm",{action,snapshot,confirmed:true});
 }
 
