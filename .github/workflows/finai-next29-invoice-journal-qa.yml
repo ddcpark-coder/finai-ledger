@@ -2,6 +2,7 @@ name: FinAI NEXT29 synthetic incoming invoice to journal workflow QA
 on:
   pull_request:
     paths:
+      - 'tests/fixtures/r31-incoming-invoice.json'
       - "backend/app/Application/IncomingInvoices/SyntheticApprovedInvoiceJournalWorkflow.php"
       - "backend/tests/Feature/SyntheticApprovedInvoiceWorkflowTest.php"
       - "backend/config/finai.php"
