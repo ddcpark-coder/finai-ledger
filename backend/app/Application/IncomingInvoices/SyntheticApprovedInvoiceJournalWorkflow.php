@@ -157,6 +157,53 @@ final class SyntheticApprovedInvoiceJournalWorkflow
     }
 
     /**
+     * Bounded discovery of candidate synthetic invoices. A candidate is NOT
+     * an authorization or proof of a valid preview; preview() checks again.
+     * Only identifiers and exact synthetic references leave this query.
+     */
+    public function candidates(int $companyId, int $userId, int $afterId = 0): array
+    {
+        self::requireLocal();
+        self::requireApprover($companyId, $userId);
+        \App\Application\Accounting\LedgerPostingGuard::requireWriter($companyId, $userId);
+        if ($afterId < 0) throw new \DomainException('Invalid discovery cursor.');
+        $rows = DB::table('incoming_invoices as i')
+            ->join('journals as j', function ($join): void {
+                $join->on('j.id', '=', 'i.journal_id')
+                    ->on('j.company_id', '=', 'i.company_id')
+                    ->on('j.document_ref', '=', 'i.invoice_number');
+            })
+            ->join('documents as d', function ($join): void {
+                $join->on('d.id', '=', 'i.document_id')->on('d.company_id', '=', 'i.company_id');
+            })
+            ->join('partners as p', function ($join): void {
+                $join->on('p.id', '=', 'i.partner_id')->on('p.company_id', '=', 'i.company_id');
+            })
+            ->where('i.company_id', $companyId)->where('i.id', '>', $afterId)
+            ->where('i.status', 'approved')->where('i.currency', 'EUR')
+            ->where('i.invoice_number', 'like', 'SYN-INV-%')
+            ->whereNotNull('i.approved_by')->whereNotNull('i.approved_at')
+            ->where('j.status', 'draft')
+            ->whereExists(function ($query): void {
+                $query->selectRaw('1')->from('accounting_proposals as ap')
+                    ->whereColumn('ap.incoming_invoice_id', 'i.id')
+                    ->where('ap.provider', 'synthetic-qa')->where('ap.status', 'accepted')
+                    ->whereNotNull('ap.reviewed_by')->whereNotNull('ap.reviewed_at');
+            })
+            ->orderBy('i.id')->limit(51)->get(['i.id', 'i.invoice_number']);
+        $data = [];
+        $cursor = null;
+        foreach ($rows->take(50) as $row) {
+            $cursor = (int) $row->id;
+            if (is_string($row->invoice_number)
+                && preg_match('/^SYN-INV-[0-9]{1,12}$/D', $row->invoice_number)) {
+                $data[] = ['invoiceId' => (int) $row->id, 'reference' => $row->invoice_number];
+            }
+        }
+        return ['data' => $data, 'nextAfterId' => $rows->count() > 50 ? $cursor : null];
+    }
+
+    /**
      * Strictly read-only. Approval and proposal review must already be recorded.
      * Not an authorization to call PostJournal and not a public endpoint.
      */

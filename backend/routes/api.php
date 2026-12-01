@@ -94,6 +94,9 @@ Route::middleware(['auth:web','verified',RequirePrivilegedTwoFactor::class,'thro
 
 
     // R3.1B: reviewed invoice, active company and read-only synthetic preview.
+    Route::get('/companies/{companyId}/demo/approved-invoices',
+        [\App\Http\Controllers\Api\SyntheticApprovedInvoiceReviewController::class, 'index'])
+        ->whereNumber('companyId');
     Route::get('/companies/{companyId}/demo/approved-invoices/{invoiceId}/review',
         [\App\Http\Controllers\Api\SyntheticApprovedInvoiceReviewController::class, 'show'])
         ->whereNumber('companyId')->whereNumber('invoiceId');
