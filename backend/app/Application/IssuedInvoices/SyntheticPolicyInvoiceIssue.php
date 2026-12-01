@@ -80,7 +80,7 @@ final class SyntheticPolicyInvoiceIssue
             if (!$s['requiresApproval'] || !hash_equals($s['snapshot'],$expected))
                 throw new \DomainException('Approval not required or draft changed.');
             $last=$this->lastApproval($companyId,$invoiceId);
-            if ($last && $last->actor_user_id===$actorId &&
+            if ($last && (int)$last->actor_user_id===$actorId &&
                 (json_decode($last->metadata,true)['snapshot']??null)===$expected)
                 return;
             DB::table('audit_logs')->insert([
