@@ -67,6 +67,41 @@ jobs:
           done
           test "${#args[@]}" -eq 26
           php artisan migrate "${args[@]}" --force --no-interaction
+      - name: Verify literal scratch grant and exact logical restore on disposable MariaDB
+        env:
+          FINAI_CI_CONTAINER: ${{ job.services.mariadb.id }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, importlib.util, io, os, subprocess
+          spec=importlib.util.spec_from_file_location('apply','ops/finai-r31-migration-000027-apply.py')
+          m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+          assert os.environ['CI']=='true' and os.environ['DB_DATABASE']=='finai_ci_disposable'
+          base=['docker','exec','-i',os.environ['FINAI_CI_CONTAINER']]
+          root=base+['mariadb','-uroot','-psynthetic-root-ci-only','--batch','--skip-column-names']
+          def sql(statement):
+              return subprocess.run(root,input=statement.encode(),stdout=subprocess.PIPE,check=True).stdout
+          q=chr(96)
+          db=q+m.RESTORE_DB+q
+          target=q+m.RESTORE_DB.replace('_','\\_')+q+'.*'
+          user="'"+m.RESTORE_USER+"'@'localhost'"
+          sql("CREATE DATABASE "+db+"; CREATE USER "+user+" IDENTIFIED BY 'synthetic-restore-only'; GRANT ALL PRIVILEGES ON "+target+" TO "+user+";")
+          grants=sql("SHOW GRANTS FOR "+user).decode().splitlines()
+          # --batch escapes backslashes in output; request raw mode for the actual server values.
+          grants=subprocess.run(root+['--raw'],input=("SHOW GRANTS FOR "+user).encode(),stdout=subprocess.PIPE,check=True).stdout.decode().splitlines()
+          m.check_restore_grants(grants)
+          sql("INSERT INTO finai_ci_disposable.companies (id,name,country_code,active) VALUES (900027,'Synthetic restore marker','SI',1)")
+          options=['--single-transaction','--skip-lock-tables','--no-tablespaces',
+              '--skip-add-drop-table','--skip-add-locks','--skip-comments','--skip-dump-date',
+              '--hex-blob','--skip-triggers','--default-character-set=utf8mb4']
+          def dump(name,username,pwd):
+              return subprocess.run(base+['mariadb-dump','-u'+username,'-p'+pwd]+options+[name],stdout=subprocess.PIPE,check=True).stdout
+          source=dump('finai_ci_disposable','finai_ci_disposable','synthetic-ci-only')
+          subprocess.run(base+['mariadb','-u'+m.RESTORE_USER,'-psynthetic-restore-only','--batch','--binary-mode','--database='+m.RESTORE_DB],input=source,stdout=subprocess.PIPE,check=True)
+          recovered=dump(m.RESTORE_DB,m.RESTORE_USER,'synthetic-restore-only')
+          assert source==recovered, 'Logical restore digest differs'
+          assert sql('SELECT COUNT(*) FROM '+db+'.companies WHERE id=900027').strip()==b'1'
+          print('FINAI_000027_CI_RESTORE_COMPARE_SHA256=PASS')
+          PY
       - name: Exercise exact Laravel runner against disposable MariaDB only
         run: |
           python3 - <<'PY'
