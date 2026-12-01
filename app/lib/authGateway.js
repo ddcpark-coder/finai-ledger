@@ -19,7 +19,8 @@ export async function authRequest(method,path,payload=null){
   const invoiceList=method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/approved-invoices\?after_id=(0|[1-9][0-9]*)$/.test(path);
   const pendingReview=(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/pending-invoices(?:\?after_id=(0|[1-9][0-9]*)|\/[1-9][0-9]*)$/.test(path))||
     (method==="POST"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/pending-invoices\/[1-9][0-9]*\/confirm$/.test(path));
-  if(!pendingReview&&!invoiceList&&!invoiceReview&&!(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/admin\/members\?page=[1-9][0-9]*$/.test(path))&&!/^\/(api\/me(?:\/active-company)?|login|logout|two-factor-challenge|user\/[a-z-]+)$/.test(path)){
+  const approvalSettings=["GET","PUT"].includes(method)&&/^\/api\/companies\/[1-9][0-9]*\/settings\/document-approvals$/.test(path);
+  if(!approvalSettings&&!pendingReview&&!invoiceList&&!invoiceReview&&!(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/admin\/members\?page=[1-9][0-9]*$/.test(path))&&!/^\/(api\/me(?:\/active-company)?|login|logout|two-factor-challenge|user\/[a-z-]+)$/.test(path)){
     throw new Error("Nepodprta prijavna pot.");
   }
   let token;
@@ -86,6 +87,13 @@ export function fetchPendingInvoices(companyId,afterId=0){
 }
 export function fetchPendingInvoice(companyId,invoiceId){return authRequest("GET",pendingPath(companyId,invoiceId));}
 export function confirmPendingInvoice(companyId,invoiceId,action,snapshot){
-  if(!["approve","accept"].includes(action)||typeof snapshot!=="string"||!/^[a-f0-9]{64}$/.test(snapshot))throw new Error("Neveljavna potrditev.");
+  if(!["approve","accept","direct"].includes(action)||typeof snapshot!=="string"||!/^[a-f0-9]{64}$/.test(snapshot))throw new Error("Neveljavna potrditev.");
   return authRequest("POST",pendingPath(companyId,invoiceId)+"/confirm",{action,snapshot,confirmed:true});
 }
+
+function approvalSettingsPath(companyId){
+  if(!Number.isSafeInteger(companyId)||companyId<1)throw new Error("Neveljavna izbira podjetja.");
+  return `/api/companies/${companyId}/settings/document-approvals`;
+}
+export function fetchDocumentApprovalSettings(companyId){return authRequest("GET",approvalSettingsPath(companyId));}
+export function saveDocumentApprovalSettings(companyId,policy){return authRequest("PUT",approvalSettingsPath(companyId),policy);}

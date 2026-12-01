@@ -32,7 +32,7 @@ export default function PendingInvoiceReview({companyId,onConfirmed}){
     if(!valid())return;
     const d=reply?.data;
     if(d?.companyId!==companyId||d.invoiceId!==id||d.currency!=="EUR"||d.postingAllowed!==false||
-      !["approve","accept"].includes(d.action)||!/^[a-f0-9]{64}$/.test(d.snapshot)||
+      !["approve","accept","direct"].includes(d.action)||!/^[a-f0-9]{64}$/.test(d.snapshot)||
       !/^SYN-INV-[0-9]{1,12}$/.test(d.reference)||
       ![d.netCents,d.taxCents,d.grossCents].every(x=>Number.isSafeInteger(x)&&x>=0)||
       d.grossCents<=0||d.netCents+d.taxCents!==d.grossCents||
@@ -51,10 +51,10 @@ export default function PendingInvoiceReview({companyId,onConfirmed}){
     if(reply?.data?.invoiceId!==d.invoiceId||reply.data.action!==d.action||reply.data.postingAllowed!==false)throw Error("Unconfirmed");
     onConfirmed?.();
     await load(0,valid);
-    if(valid())setNotice(d.action==="approve"?"Račun odobren. Ponovno ga izberi za potrditev kontiranja.":"Kontiranje potrjeno. Račun je na voljo v predogledu.");
+    if(valid())setNotice(d.action==="approve"?"Račun odobren. Ponovno ga izberi za potrditev kontiranja.":d.action==="direct"?"Račun in kontiranje sta obdelana v enem koraku. Knjiženje ni izvedeno.":"Kontiranje potrjeno. Račun je na voljo v predogledu.");
   });
   return <section className="companyContext" aria-label="Človeška odobritev sintetičnega računa">
-    <h2>Računi za pregled</h2><p>Samo pripravljeni testni računi. Vsaka potrditev je ločena; knjiženje ni dovoljeno.</p>
+    <h2>Računi za pregled</h2><p>Samo pripravljeni testni računi. Postopek sledi nastavitvam podjetja; knjiženje ni dovoljeno.</p>
     <button type="button" disabled={busy} onClick={()=>refresh()}>Osveži</button>
     {cursor!==null&&<button type="button" disabled={busy} onClick={()=>refresh(cursor)}>Naslednjih 50</button>}
     <label>Račun<select style={{width:"100%",minHeight:44,color:"inherit",background:"#121524"}} disabled={busy}
@@ -67,7 +67,7 @@ export default function PendingInvoiceReview({companyId,onConfirmed}){
       <p>Neto {money(detail.netCents)} · testni DDV {money(detail.taxCents)} · bruto {money(detail.grossCents)}</p>
       <div style={{overflowX:"auto"}}><table style={{width:"100%",fontSize:12}}><thead><tr><th>Konto</th><th>Breme</th><th>Dobro</th></tr></thead>
       <tbody>{detail.lines.map((l,i)=><tr key={i}><td>{l.accountId}</td><td>{money(l.debitCents)}</td><td>{money(l.creditCents)}</td></tr>)}</tbody></table></div>
-      <button type="button" disabled={busy} onClick={confirm}>{detail.action==="approve"?"Potrdi odobritev računa":"Potrdi predlog kontiranja"}</button>
+      <button type="button" disabled={busy} onClick={confirm}>{detail.action==="approve"?"Potrdi odobritev računa":detail.action==="direct"?"Zaključi pregled brez dodatne odobritve":"Potrdi predlog kontiranja"}</button>
     </div>}
     <p aria-live="polite">{busy?"Preverjam …":notice||(!rows.length?"Ni pripravljenih računov za pregled.":"")}</p>
   </section>;

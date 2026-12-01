@@ -52,7 +52,7 @@ final class SyntheticApprovedInvoiceReviewController
     {
         $actor=$this->pendingActor($request,$companyId);
         $input=$request->validate([
-            'action'=>['required','in:approve,accept'],
+            'action'=>['required','in:approve,accept,direct'],
             'snapshot'=>['required','string','regex:/^[a-f0-9]{64}$/D'],
             'confirmed'=>['required','accepted'],
         ]);

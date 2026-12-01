@@ -21,3 +21,5 @@
 - Trajna pravila ostanejo v tem dokumentu; celotni razvojni načrt je [MASTER_PLAN.md](MASTER_PLAN.md), dejansko stanje in predaja nalog pa [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md).
 - NN pomeni nadaljuj po načrtu v največjih varno izvedljivih povezanih paketih; ne ponavljaj potrjenih nespremenjenih testov, vendar obdrži kritične release kontrole.
 - V primeru razlik velja strožja projektna varnostna omejitev: do zaključka varnostnega in računovodskega QA izključno sintetični podatki. Združitev v main ali razvojna namestitev ne pomenita dovoljenja za javno produkcijo.
+
+- **Prilagodljive odobritve vseh dokumentov:** podjetje samostojno določi privzeti način brez dodatnih odobritev ali z odobritvijo ter izjeme po vrstah dokumentov. Pooblaščeni uporabnik v neposrednem načinu sam izdela, ureja, izda in pošlje dokument brez ločenega potrjevalca. Pravice, avtomatske validacije, revizijska sled, zakonske obveznosti, varnostna pravila, zaščita dokončnih knjižb in dokumentov ter kritične računovodske kontrole ostanejo obvezne. Pravilo velja za WEB, Windows in Mobile; podrobnosti v MASTER_PLAN.md.

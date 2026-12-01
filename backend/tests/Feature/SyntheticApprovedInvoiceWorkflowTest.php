@@ -25,6 +25,7 @@ final class SyntheticApprovedInvoiceWorkflowTest extends TestCase
         foreach ([
             '2026_11_01_000002_create_accounting_core_tables.php',
             '2026_11_02_000004_create_incoming_invoice_tables.php',
+            '2026_12_01_000027_create_company_document_approval_policies.php',
         ] as $migration) {
             $this->artisan('migrate', [
                 '--path' => 'database/migrations/'.$migration,
@@ -388,6 +389,35 @@ final class SyntheticApprovedInvoiceWorkflowTest extends TestCase
                 ->withHeader('X-CSRF-TOKEN',$csrf)
                 ->postJson($confirm,['action'=>'accept','snapshot'=>$second,'confirmed'=>true])->assertNotFound();
         } finally { app()->instance('env',$previous); }
+    }
+
+    public function test_r31_direct_mode_completes_internal_review_once_without_posting(): void
+    {
+        $company=$this->company('Synthetic R31 direct');
+        $actor=$this->actor($company,'r31direct');
+        [$invoice,$proposal,$journal]=$this->fixture($company,$actor);
+        $url="/api/companies/{$company->id}/demo/pending-invoices/{$invoice}";
+        config(['sanctum.stateful'=>['localhost']]);
+        $this->actingAs($actor,'web')->withHeader('Origin','http://localhost')
+            ->withSession(['active_company_id'=>$company->id]);
+        $before=$this->getJson($url)->assertOk()->assertJsonPath('data.action','approve')->json('data.snapshot');
+        DB::table('company_document_approval_policies')->insert([
+            'company_id'=>$company->id,'default_mode'=>'direct','overrides'=>'{}','version'=>1,
+            'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        $this->postJson($url.'/confirm',['action'=>'approve','snapshot'=>$before,'confirmed'=>true])->assertConflict();
+        $current=$this->getJson($url)->assertOk()->assertJsonPath('data.action','direct')
+            ->assertJsonPath('data.policyVersion',1)->json('data.snapshot');
+        $this->postJson($url.'/confirm',['action'=>'direct','snapshot'=>$current,'confirmed'=>true])
+            ->assertOk()->assertJsonPath('data.postingAllowed',false);
+        $this->postJson($url.'/confirm',['action'=>'direct','snapshot'=>$current,'confirmed'=>true])->assertConflict();
+        $this->assertDatabaseHas('incoming_invoices',['id'=>$invoice,'status'=>'approved']);
+        $this->assertDatabaseHas('accounting_proposals',['id'=>$proposal,'status'=>'accepted']);
+        $this->assertDatabaseHas('journals',['id'=>$journal,'status'=>'draft','posted_by'=>null]);
+        $this->assertDatabaseHas('audit_logs',['company_id'=>$company->id,'actor_user_id'=>$actor->id,'event_type'=>'synthetic_invoice.direct_review_completed']);
+        $this->assertDatabaseCount('audit_logs',3);
+        $this->getJson("/api/companies/{$company->id}/demo/approved-invoices/{$invoice}/review")
+            ->assertOk()->assertJsonPath('data.totalDebitCents',67100);
     }
 
     public function test_wrong_tenant_permissions_and_modified_proposal_fail_closed(): void
