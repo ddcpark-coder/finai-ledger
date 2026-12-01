@@ -24,6 +24,16 @@ final class DocumentApprovalPolicy
         return ['defaultMode'=>$default,'overrides'=>$overrides];
     }
 
+    /** Database resolution is tenant-scoped; absence of a configured row is restrictive. */
+    public static function forCompany(int $companyId): array
+    {
+        $row=\Illuminate\Support\Facades\DB::table('company_document_approval_policies')
+            ->where('company_id',$companyId)->first();
+        $policy=self::normalize($row?->default_mode ?? 'approval_required',
+            $row ? json_decode($row->overrides,true,16,JSON_THROW_ON_ERROR) : []);
+        return $policy+['version'=>(int)($row?->version ?? 0)];
+    }
+
     /** Only optional internal workflow approval; never grants a permission to issue/post/send. */
     public static function requiresApproval(string $type,string $default,array $overrides): bool
     {
