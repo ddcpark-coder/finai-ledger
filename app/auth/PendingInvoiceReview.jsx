@@ -63,7 +63,7 @@ export default function PendingInvoiceReview({companyId,onConfirmed}){
     </select></label>
     <button type="button" disabled={busy||!selected} onClick={inspect}>Preglej račun in kontiranje</button>
     {detail&&<div>
-      <p><b>{detail.reference}</b> · {detail.issueDate}</p>
+      <p><b>{detail.reference}</b> · datum računa {detail.issueDate} · datum knjiženja {detail.postingDate}</p>
       <p>Neto {money(detail.netCents)} · testni DDV {money(detail.taxCents)} · bruto {money(detail.grossCents)}</p>
       <div style={{overflowX:"auto"}}><table style={{width:"100%",fontSize:12}}><thead><tr><th>Konto</th><th>Breme</th><th>Dobro</th></tr></thead>
       <tbody>{detail.lines.map((l,i)=><tr key={i}><td>{l.accountId}</td><td>{money(l.debitCents)}</td><td>{money(l.creditCents)}</td></tr>)}</tbody></table></div>
