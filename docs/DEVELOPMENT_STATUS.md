@@ -33,3 +33,9 @@ Use existing real-schema synthetic approval and preview service, not a second ac
 
 ## Next session handoff
 Read MASTER_PLAN.md and this register. Complete any open PR after reviewing actual CI. Prioritize R3.1 vertical process over unrelated small UI features; retain Windows and Mobile in acceptance criteria. Record new commits and CI evidence here. No manual action currently required.
+
+## R3.1A — completed 2026-12-01
+PR #236 merged at 8d07bf876a59a96e65d3d344e329a1e25a583d2c. Seven successful CI runs: browser 46609510525, Laravel foundation 46609510367, invoice workflow 46609510400, API artifact 46609510397, Windows crypto 46609510664, desktop build 46609510618, installer QA 46609510348. Same synthetic 67100-cent balanced journal tested across browser preview, Laravel isolated posting and native encrypted fixture. No live synchronization or Windows fiscal-period enforcement proven. No new public production approval.
+
+## R3.1B — proposed authenticated review
+Read-only GET for reviewed synthetic invoices, local/testing only, both existing server flags, authenticated active-company session, existing approval/post permissions and workflow checks. Opt-in frontend build flag NEXT_PUBLIC_FINAI_SYNTHETIC_REVIEW_ENABLED defaults off; manual numeric synthetic invoice ID, no automatic listing or creation, no posting. UI clears old responses on company change/input change. CI and interactive UI acceptance required before claiming verified end-to-end behavior. Next: isolated fixture discovery and approval workflow, native fiscal period/source identity, Mobile capture. No deployment activation authorized.
