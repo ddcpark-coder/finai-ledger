@@ -93,6 +93,11 @@ Route::middleware(['auth:web','verified',RequirePrivilegedTwoFactor::class,'thro
         [SyntheticLedgerScenarioController::class, 'advance'])->whereNumber('companyId');
 
 
+    // R3.1B: reviewed invoice, active company and read-only synthetic preview.
+    Route::get('/companies/{companyId}/demo/approved-invoices/{invoiceId}/review',
+        [\App\Http\Controllers\Api\SyntheticApprovedInvoiceReviewController::class, 'show'])
+        ->whereNumber('companyId')->whereNumber('invoiceId');
+
     // NEXT26: local/testing read-only preview of a real-schema SYN demo draft only.
     // Never expose a production posting endpoint or accept a journal payload to write.
     Route::get('/companies/{companyId}/demo/journal-previews/{journalId}',
