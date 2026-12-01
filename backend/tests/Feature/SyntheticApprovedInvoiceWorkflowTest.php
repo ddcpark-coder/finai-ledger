@@ -25,6 +25,7 @@ final class SyntheticApprovedInvoiceWorkflowTest extends TestCase
         foreach ([
             '2026_11_01_000002_create_accounting_core_tables.php',
             '2026_11_02_000004_create_incoming_invoice_tables.php',
+            '2026_12_01_000027_create_company_document_approval_policies.php',
         ] as $migration) {
             $this->artisan('migrate', [
                 '--path' => 'database/migrations/'.$migration,
