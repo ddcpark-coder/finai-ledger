@@ -20,4 +20,8 @@
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="../../tests/fixtures/r31-incoming-invoice.json" LogicalName="FinAI.QA.R31" />
+  </ItemGroup>
+
 </Project>

@@ -1,0 +1,22 @@
+name: FinAI R3.1 shared accounting case QA
+on:
+  pull_request:
+    paths:
+      - 'tests/fixtures/r31-incoming-invoice.json'
+      - 'tests/r31IncomingInvoice.test.mjs'
+      - 'app/incoming/syntheticInvoiceJournalReview.mjs'
+      - '.github/workflows/finai-r31-contract-qa.yml'
+permissions:
+  contents: read
+jobs:
+  browser-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/r31IncomingInvoice.test.mjs

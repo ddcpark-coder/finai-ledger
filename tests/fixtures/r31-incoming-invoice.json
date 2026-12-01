@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "caseId": "R31-SYN-001",
+  "syntheticOnly": true,
+  "currency": "EUR",
+  "documentDate": "2026-11-10",
+  "postingDate": "2026-11-10",
+  "netCents": 55000,
+  "taxCents": 12100,
+  "grossCents": 67100,
+  "illustrativeTaxRatePermille": 220,
+  "lines": [
+    {
+      "accountCode": "4100",
+      "debitCents": 55000,
+      "creditCents": 0
+    },
+    {
+      "accountCode": "2601",
+      "debitCents": 12100,
+      "creditCents": 0
+    },
+    {
+      "accountCode": "2200",
+      "debitCents": 0,
+      "creditCents": 67100
+    }
+  ]
+}

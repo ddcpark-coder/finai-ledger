@@ -1024,6 +1024,7 @@ internal sealed partial class EncryptedLedgerStore : IDisposable
                     !Rejected(() => store.ReadJournalHistory(viewer, a))) return false;
                 if (!store.VerifyAudit(admin, a) || !store.VerifyAudit(admin, b))
                     return false;
+                if (!VerifyR31SharedCase(store, admin)) return false;
             }
 
             var database = Path.Combine(root, "secure-ledger.db");
