@@ -20,7 +20,7 @@ Celovit modularni poslovni in računovodski sistem za MSP in računovodske servi
 ## Izdaje po zaključenih poslovnih procesih (ne po številu PR)
 | Paket | Vertikalni proces | Dokaz sprejema |
 |---|---|---|
-| R3.1 | Prejeti račun → človeška odobritev → predlog kontiranja → predpregled → sintetično knjiženje → dnevnik/konti/bilanca | Enaka kontrolna vsota na WEB/Laravel in Windows po dogovorjeni pogodbi; Mobile zajem ali jasno označeno še nedostopno; negativni primeri dvojne knjižbe, tuje podjetje, zaprto obdobje, rollback in revizija |
+| R3.1 | Prejeti račun → nastavljiv notranji postopek → predlog kontiranja → predpregled → sintetično knjiženje → dnevnik/konti/bilanca | Enaka kontrolna vsota na WEB/Laravel in Windows po dogovorjeni pogodbi; Mobile zajem ali jasno označeno še nedostopno; negativni primeri dvojne knjižbe, tuje podjetje, zaprto obdobje, rollback in revizija |
 | R3.2 | CRM → ponudba → naročilo → dobavnica → račun → plačilo | Enotni identifikatorji, statusi, sledenje dokumentov in zalog; terenski zajem/podpis pilot |
 | R3.3 | Nabava → več skladišč → proizvodnja → delovni nalog → stroški | Premiki in rezervacije, sledljivost, uskladitev količin in vrednosti |
 | R3.4 | Banke, DDV, e-računi, FURS, poročila | Testne integracije, ločena davčna in računovodska validacija, brez pravih oddaj do odobritve |
@@ -28,6 +28,10 @@ Celovit modularni poslovni in računovodski sistem za MSP in računovodske servi
 | R3.6 | Master, licence, podpora, Academy, marketing in komercialni GO | Neodvisni dokazi, brez tržnih trditev za nedokončane module |
 
 R3.1 je prva prioriteta; ni nujno en sam PR, če varnost ali tehnične odvisnosti zahtevajo ločitev. Vzporedni paketi CONTROL in ACADEMY spremljajo poslovne izdaje. Produkcijsko pisanje in davčne integracije ostajajo blokirani do ustreznega QA/odobritve. Dejanski računovodski datum ni čas nastanka UTC; ločen model poslovnih obdobij je obvezen pred pravim knjiženjem.
+
+## Obvezna nastavitev odobritev dokumentov (potrjeno 2026-12-01)
+Vsako podjetje samo izbere privzeti notranji postopek: neposredno poslovanje brez dodatne odobritve ali poslovanje z odobritvijo. Dovoljene so izjeme po posamezni vrsti dokumenta, tudi za ponudbe, predračune, izdane in prejete račune, avanse, dobropise, naročila, dobavnice, prevzemnice, skladiščne in proizvodne listine, delovne naloge, zahtevke, pogodbe in druge dokumente. Pooblaščeni uporabnik v neposrednem načinu izdela, ureja, izda in pošlje dokument brez ločenega čakanja na potrjevalca; v načinu z odobritvijo se uveljavi notranji postopek. Nastavitev upravlja pooblaščeni administrator podjetja in je revizijsko sledljiva, verzionirana in izolirana po podjetju. Privzeti način ob manjkajoči nastavitvi je odobritev; ob uvajanju uporabnik izrecno izbere način, neposredni način je namenjen tudi enoosebnim podjetjem.
+To ne razširja uporabniških dovoljenj, ne izključi validacije, zakonskih kontrol, obveznih podpisov, zaključevanja obdobij, fiskalizacije, revizije ali pravil za popravke že izdanih/knjiženih dokumentov. AI kritične odločitve imajo ustrezno preverjanje; neposredni način lahko združi notranje korake v običajno dejanje uporabnika. Vsak modul WEB, Windows in Mobile mora uporabljati enako verzionirano politiko in uveljavljati pravila na izvršilni strani, ne le v UI. Offline uporablja zadnjo veljavno lokalno politiko in nadzor konfliktov ob sinhronizaciji. Neznana vrsta dokumenta ali neveljavna politika ne dovoljuje samodejnega obhoda. Pri vsakem novem dokumentnem toku preveri oba načina, izjeme, pravice, revizijo, spremembo politike in kritične kontrole. To je zahteva za sprejem vseh izdaj R3.1–R3.6, ne trditev o že implementiranih modulih.
 
 ## NN operativni cikel
 1. Preberi DEVELOPMENT_STATUS.md, odprte PR in relevantno kodo; preveri rezultate, ne ponavljaj potrjenih nespremenjenih testov.
