@@ -339,6 +339,57 @@ final class SyntheticApprovedInvoiceWorkflowTest extends TestCase
         $this->assertDatabaseCount('audit_logs',4);
     }
 
+    public function test_r31_two_stage_confirmation_is_explicit_scoped_and_never_posts(): void
+    {
+        $company=$this->company('Synthetic R31');
+        $foreign=$this->company('Synthetic Foreign');
+        $actor=$this->actor($company,'r31confirm');
+        [$invoice,$proposal,$journal]=$this->fixture($company,$actor);
+        $url="/api/companies/{$company->id}/demo/pending-invoices";
+        $detail=$url.'/'.$invoice;
+        $confirm=$detail.'/confirm';
+        $this->getJson($detail)->assertUnauthorized();
+        config(['sanctum.stateful'=>['localhost']]);
+        $this->actingAs($actor,'web')->withHeader('Origin','http://localhost')->withSession([]);
+        $this->getJson($url)->assertForbidden();
+        $this->withSession(['active_company_id'=>$company->id]);
+        $this->getJson($url)->assertOk()->assertJsonCount(1,'data');
+        $first=$this->getJson($detail)->assertOk()->assertJsonPath('data.action','approve')
+            ->assertJsonPath('data.grossCents',67100)->assertJsonPath('data.postingAllowed',false)
+            ->json('data.snapshot');
+        $this->postJson($confirm,['action'=>'approve','snapshot'=>$first])->assertUnprocessable();
+        $this->postJson($confirm,['action'=>'accept','snapshot'=>$first,'confirmed'=>true])->assertConflict();
+        $this->postJson($confirm,['action'=>'approve','snapshot'=>str_repeat('0',64),'confirmed'=>true])->assertConflict();
+        $this->assertDatabaseCount('audit_logs',0);
+        $this->withSession(['active_company_id'=>$foreign->id])
+            ->postJson($confirm,['action'=>'approve','snapshot'=>$first,'confirmed'=>true])->assertForbidden();
+        $this->withSession(['active_company_id'=>$company->id]);
+        $this->postJson($confirm,['action'=>'approve','snapshot'=>$first,'confirmed'=>true])
+            ->assertOk()->assertJsonPath('data.postingAllowed',false);
+        $this->postJson($confirm,['action'=>'approve','snapshot'=>$first,'confirmed'=>true])->assertConflict();
+        $second=$this->getJson($detail)->assertOk()->assertJsonPath('data.action','accept')->json('data.snapshot');
+        $this->assertNotSame($first,$second);
+        $this->postJson($confirm,['action'=>'accept','snapshot'=>$second,'confirmed'=>true])
+            ->assertOk()->assertJsonPath('data.action','accept');
+        $this->postJson($confirm,['action'=>'accept','snapshot'=>$second,'confirmed'=>true])->assertConflict();
+        $this->getJson($url)->assertOk()->assertJsonCount(0,'data');
+        $this->getJson("/api/companies/{$company->id}/demo/approved-invoices/{$invoice}/review")
+            ->assertOk()->assertJsonPath('data.totalDebitCents',67100);
+        $this->assertDatabaseHas('journals',['id'=>$journal,'status'=>'draft','posted_by'=>null]);
+        $this->assertDatabaseCount('audit_logs',2);
+        $previous=app()->environment();
+        app()->instance('env','production');
+        try {
+            $this->getJson($url)->assertNotFound();
+            // Switching out of testing also enables the actual CSRF middleware.
+            $this->postJson($confirm,['action'=>'accept','snapshot'=>$second,'confirmed'=>true])->assertStatus(419);
+            $csrf = str_repeat('a',40);
+            $this->withSession(['active_company_id'=>$company->id,'_token'=>$csrf])
+                ->withHeader('X-CSRF-TOKEN',$csrf)
+                ->postJson($confirm,['action'=>'accept','snapshot'=>$second,'confirmed'=>true])->assertNotFound();
+        } finally { app()->instance('env',$previous); }
+    }
+
     public function test_wrong_tenant_permissions_and_modified_proposal_fail_closed(): void
     {
         $a = $this->company('Synthetic A');

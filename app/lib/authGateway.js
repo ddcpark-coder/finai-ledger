@@ -17,7 +17,9 @@ export async function authRequest(method,path,payload=null){
   if(!authApiConfigured())throw new Error("API ni konfiguriran.");
   const invoiceReview=method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/approved-invoices\/[1-9][0-9]*\/review$/.test(path);
   const invoiceList=method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/approved-invoices\?after_id=(0|[1-9][0-9]*)$/.test(path);
-  if(!invoiceList&&!invoiceReview&&!(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/admin\/members\?page=[1-9][0-9]*$/.test(path))&&!/^\/(api\/me(?:\/active-company)?|login|logout|two-factor-challenge|user\/[a-z-]+)$/.test(path)){
+  const pendingReview=(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/pending-invoices(?:\?after_id=(0|[1-9][0-9]*)|\/[1-9][0-9]*)$/.test(path))||
+    (method==="POST"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/pending-invoices\/[1-9][0-9]*\/confirm$/.test(path));
+  if(!pendingReview&&!invoiceList&&!invoiceReview&&!(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/admin\/members\?page=[1-9][0-9]*$/.test(path))&&!/^\/(api\/me(?:\/active-company)?|login|logout|two-factor-challenge|user\/[a-z-]+)$/.test(path)){
     throw new Error("Nepodprta prijavna pot.");
   }
   let token;
@@ -72,4 +74,18 @@ export function fetchApprovedInvoiceReview(companyId,invoiceId){
 export function fetchApprovedInvoiceCandidates(companyId,afterId=0){
   if(!Number.isSafeInteger(companyId)||companyId<1||!Number.isSafeInteger(afterId)||afterId<0)throw new Error("Neveljavna izbira.");
   return authRequest("GET",`/api/companies/${companyId}/demo/approved-invoices?after_id=${afterId}`);
+}
+
+function pendingPath(companyId,invoiceId=null){
+  if(!Number.isSafeInteger(companyId)||companyId<1||(invoiceId!==null&&(!Number.isSafeInteger(invoiceId)||invoiceId<1)))throw new Error("Neveljavna izbira.");
+  return `/api/companies/${companyId}/demo/pending-invoices`+(invoiceId===null?"":"/"+invoiceId);
+}
+export function fetchPendingInvoices(companyId,afterId=0){
+  if(!Number.isSafeInteger(afterId)||afterId<0)throw new Error("Neveljaven kazalec.");
+  return authRequest("GET",pendingPath(companyId)+"?after_id="+afterId);
+}
+export function fetchPendingInvoice(companyId,invoiceId){return authRequest("GET",pendingPath(companyId,invoiceId));}
+export function confirmPendingInvoice(companyId,invoiceId,action,snapshot){
+  if(!["approve","accept"].includes(action)||typeof snapshot!=="string"||!/^[a-f0-9]{64}$/.test(snapshot))throw new Error("Neveljavna potrditev.");
+  return authRequest("POST",pendingPath(companyId,invoiceId)+"/confirm",{action,snapshot,confirmed:true});
 }
