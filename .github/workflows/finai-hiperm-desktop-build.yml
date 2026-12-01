@@ -3,6 +3,7 @@ name: FinAI Hiper M web + Windows desktop build (no deploy)
 on:
   pull_request:
     paths:
+      - 'tests/fixtures/r31-incoming-invoice.json'
       - 'next.config.mjs'
       # Windows packaging is not rerun for each web-only/UI change.
       # Manually dispatch for large frontend changes affecting offline desktop.
