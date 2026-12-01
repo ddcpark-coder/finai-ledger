@@ -156,6 +156,100 @@ final class SyntheticApprovedInvoiceJournalWorkflow
         }, 1);
     }
 
+    /** Review-only projection; no approval without a matching human confirmation. */
+    public function pendingReview(int $companyId, int $invoiceId, int $userId,
+        PreviewSyntheticDraftJournal $drafts): array
+    {
+        self::requireLocal();
+        self::requireApprover($companyId, $userId);
+        return DB::transaction(function () use ($companyId, $invoiceId, $userId, $drafts): array {
+            $invoice = DB::table('incoming_invoices')->where('company_id',$companyId)
+                ->where('id',$invoiceId)->lockForUpdate()->first();
+            if (! $invoice || ! in_array($invoice->status,['review','approved'],true)
+                || ! preg_match('/^SYN-INV-[0-9]{1,12}$/D',(string)$invoice->invoice_number)
+                || $invoice->currency !== 'EUR' || ! $invoice->journal_id
+                || ! DB::table('documents')->where('id',$invoice->document_id)
+                    ->where('company_id',$companyId)->where('kind','incoming_invoice')
+                    ->where('original_name','synthetic-only.pdf')
+                    ->where('storage_path','synthetic-only/no-real-file')->exists()
+                || ! DB::table('partners')->where('id',$invoice->partner_id)
+                    ->where('company_id',$companyId)->exists()) {
+                throw new \DomainException('Only isolated synthetic invoice review is allowed.');
+            }
+            if ($invoice->status === 'approved') self::approvedInvoice($companyId,$invoiceId);
+            $proposals = DB::table('accounting_proposals')->where('incoming_invoice_id',$invoiceId)
+                ->whereIn('status',['proposed','accepted'])->lockForUpdate()->get();
+            if ($proposals->count() !== 1 || $proposals[0]->status !== 'proposed')
+                throw new \DomainException('Exactly one pending proposal required.');
+            $proposal = $proposals[0];
+            $preview = self::draftPreview($invoice,$companyId,$userId,$drafts);
+            self::validateProposal($proposal,$invoice,$preview);
+            $net = BalanceCalculator::toCents((string)$invoice->net_amount);
+            $tax = BalanceCalculator::toCents((string)$invoice->tax_amount);
+            $gross = BalanceCalculator::toCents((string)$invoice->gross_amount);
+            if ($net < 0 || $tax < 0 || $net + $tax !== $gross)
+                throw new \DomainException('Invalid synthetic invoice totals.');
+            $result = ['companyId'=>$companyId,'invoiceId'=>$invoiceId,
+                'proposalId'=>(int)$proposal->id,'reference'=>$invoice->invoice_number,
+                'issueDate'=>$invoice->issue_date,'currency'=>'EUR',
+                'netCents'=>$net,'taxCents'=>$tax,'grossCents'=>$gross,
+                'lines'=>$preview['lines'],'action'=>$invoice->status === 'review' ? 'approve' : 'accept',
+                'postingAllowed'=>false];
+            // Bind the confirmation to the displayed snapshot and actor. Not a credential.
+            $result['snapshot'] = hash('sha256',json_encode([$userId,$result],JSON_THROW_ON_ERROR));
+            return $result;
+        },1);
+    }
+
+    public function confirmPending(int $companyId, int $invoiceId, int $userId,
+        string $action, string $snapshot, PreviewSyntheticDraftJournal $drafts,
+        ApproveIncomingInvoice $approval): array
+    {
+        self::requireLocal();
+        return DB::transaction(function () use ($companyId,$invoiceId,$userId,$action,$snapshot,$drafts,$approval): array {
+            $current = $this->pendingReview($companyId,$invoiceId,$userId,$drafts);
+            if ($current['action'] !== $action || ! hash_equals($current['snapshot'],$snapshot))
+                throw new \DomainException('Review changed; refresh before confirming.');
+            if ($action === 'approve') {
+                $approval->execute($companyId,$invoiceId,$userId);
+            } elseif ($action === 'accept') {
+                $this->acceptProposal($companyId,$invoiceId,$current['proposalId'],$userId,$drafts);
+            } else {
+                throw new \DomainException('Unsupported action.');
+            }
+            return ['invoiceId'=>$invoiceId,'action'=>$action,'postingAllowed'=>false];
+        },1);
+    }
+
+    public function pendingCandidates(int $companyId,int $userId,int $afterId = 0): array
+    {
+        self::requireLocal();
+        self::requireApprover($companyId,$userId);
+        \App\Application\Accounting\LedgerPostingGuard::requireWriter($companyId,$userId);
+        if ($afterId < 0) throw new \DomainException('Invalid cursor.');
+        $rows = DB::table('incoming_invoices as i')
+            ->join('documents as d',function ($join): void {
+                $join->on('d.id','=','i.document_id')->on('d.company_id','=','i.company_id');
+            })
+            ->where('i.company_id',$companyId)->where('i.id','>',$afterId)
+            ->whereIn('i.status',['review','approved'])->where('i.currency','EUR')
+            ->where('i.invoice_number','like','SYN-INV-%')
+            ->where('d.original_name','synthetic-only.pdf')
+            ->where('d.storage_path','synthetic-only/no-real-file')
+            ->whereExists(function ($query): void {
+                $query->selectRaw('1')->from('accounting_proposals as ap')
+                    ->whereColumn('ap.incoming_invoice_id','i.id')
+                    ->where('ap.provider','synthetic-qa')->where('ap.status','proposed');
+            })->orderBy('i.id')->limit(51)->get(['i.id','i.invoice_number']);
+        $data=[]; $cursor=null;
+        foreach ($rows->take(50) as $row) {
+            $cursor=(int)$row->id;
+            if (preg_match('/^SYN-INV-[0-9]{1,12}$/D',(string)$row->invoice_number))
+                $data[]=['invoiceId'=>$cursor,'reference'=>$row->invoice_number];
+        }
+        return ['data'=>$data,'nextAfterId'=>$rows->count()>50?$cursor:null];
+    }
+
     /**
      * Bounded discovery of candidate synthetic invoices. A candidate is NOT
      * an authorization or proof of a valid preview; preview() checks again.
