@@ -2,6 +2,9 @@ name: FinAI Windows cryptographic recovery focused QA
 on:
   pull_request:
     paths:
+      - 'tests/fixtures/r31-incoming-invoice.json'
+      - 'desktop/windows/EncryptedLedgerR31Qa.cs'
+      - 'desktop/windows/EIntegrator.Desktop.csproj'
       - 'desktop/windows/EncryptedLedgerStore.cs'
       - 'desktop/windows/EncryptedSyntheticOrderDrafts.cs'
       - 'desktop/windows/PortableEncryptedLedgerBackup.cs'
