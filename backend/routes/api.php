@@ -93,6 +93,17 @@ Route::middleware(['auth:web','verified',RequirePrivilegedTwoFactor::class,'thro
         [SyntheticLedgerScenarioController::class, 'advance'])->whereNumber('companyId');
 
 
+    // R3.1C2: isolated human review, never posts to the ledger.
+    Route::get('/companies/{companyId}/demo/pending-invoices',
+        [\App\Http\Controllers\Api\SyntheticApprovedInvoiceReviewController::class,'pendingIndex'])
+        ->whereNumber('companyId');
+    Route::get('/companies/{companyId}/demo/pending-invoices/{invoiceId}',
+        [\App\Http\Controllers\Api\SyntheticApprovedInvoiceReviewController::class,'pendingShow'])
+        ->whereNumber('companyId')->whereNumber('invoiceId');
+    Route::post('/companies/{companyId}/demo/pending-invoices/{invoiceId}/confirm',
+        [\App\Http\Controllers\Api\SyntheticApprovedInvoiceReviewController::class,'pendingConfirm'])
+        ->whereNumber('companyId')->whereNumber('invoiceId');
+
     // R3.1B: reviewed invoice, active company and read-only synthetic preview.
     Route::get('/companies/{companyId}/demo/approved-invoices',
         [\App\Http\Controllers\Api\SyntheticApprovedInvoiceReviewController::class, 'index'])
