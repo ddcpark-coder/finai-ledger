@@ -32,7 +32,7 @@ class MigrationDeltaTest(unittest.TestCase):
             with self.assertRaises(m.Denied):
                 m.verify_delta(self.old,{'files':self.rows+[self.add,row]})
     def test_wrong_identity_no_module_execution(self):
-        with patch.object(m.os,'getuid',return_value=1),patch.object(m,'check_modules') as modules:
+        with patch.object(m.sys,'argv',[str(path)]),patch.object(m.os,'getuid',return_value=1),patch.object(m,'check_modules') as modules:
             self.assertEqual(m.main(),64)
             modules.assert_not_called()
 
