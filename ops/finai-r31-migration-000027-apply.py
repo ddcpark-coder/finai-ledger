@@ -260,7 +260,13 @@ try {
         && (int)$pdo->query("SELECT batch FROM migrations WHERE migration='$name'")->fetchColumn()===$batch+1);
     schema($pdo);
     echo 'PASS';
-} catch(Throwable $e) {exit(1);}
+} catch(Throwable $e) {
+    // Diagnostic output is allowed only on the synthetic GitHub runner.
+    if (($argv[5]??'')==='ci' && getenv('CI')==='true' && getenv('GITHUB_ACTIONS')==='true') {
+        fwrite(STDERR,get_class($e).': '.$e->getMessage().PHP_EOL);
+    }
+    exit(1);
+}
 '''
 
 def main():
