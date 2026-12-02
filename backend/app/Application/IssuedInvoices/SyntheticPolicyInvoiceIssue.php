@@ -297,6 +297,54 @@ final class SyntheticPolicyInvoiceIssue
         },1);
     }
 
+    /** Read-only invoicing overview, restricted to writers with order read access. */
+    public function orderInvoiceProgress(int $companyId,int $actorId,int $orderId): array
+    {
+        $this->guard($companyId,$actorId,'invoices.write');
+        return DB::transaction(function() use($companyId,$actorId,$orderId): array {
+            $this->lockCompany($companyId,$actorId);
+            $progress=app(SyntheticCommercialDocumentChain::class)->deliveryProgress($companyId,$actorId,$orderId);
+            $rows=DB::table('issued_invoices')->where('sales_order_id',$orderId)->orderBy('id')->limit(101)->lockForUpdate()->get();
+            if ($rows->count()>100) throw new \DomainException('Too many linked invoices.');
+            $invoices=[];$drafts=0;$issued=0;
+            foreach ($rows as $row) {
+                if ((int)$row->company_id!==$companyId || !in_array($row->status,['draft','issued'],true) ||
+                    $row->journal_id!==null || $row->sent_at!==null || $row->paid_at!==null ||
+                    $row->currency!=='EUR' || !preg_match('/^SYN-OUT-[0-9]{1,12}$/D',(string)$row->external_ref))
+                    throw new \DomainException('Unexpected linked invoice.');
+                $id=(int)$row->id;
+                $lines=DB::table('issued_invoice_lines')->where('issued_invoice_id',$id)->orderBy('line_no')->limit(101)->lockForUpdate()->get();
+                if ($lines->count()<1 || $lines->count()>100) throw new \DomainException('Invalid invoice lines.');
+                $this->syntheticPartner($companyId,(int)$row->partner_id);
+                if ($this->verifyLinkedSource($companyId,$actorId,'invoices.write',$row,$lines)===null)
+                    throw new \DomainException('Missing linked source proof.');
+                $link=$this->sourceLink($companyId,$id);
+                $meta=json_decode($link->metadata,true,16,JSON_THROW_ON_ERROR);
+                $delivery=$meta['deliveryNoteId'];
+                if (!in_array($delivery,$progress['deliveryIds'],true)) throw new \DomainException('Unexpected delivery.');
+                if ($row->status==='draft') {
+                    if ($row->number!==null || $row->issued_at!==null || $row->issued_by!==null)
+                        throw new \DomainException('Invalid draft.');
+                    $drafts++;
+                } else {
+                    $proof=DB::table('audit_logs')->where('company_id',$companyId)->where('entity_type','issued_invoice')
+                        ->where('entity_id',(string)$id)->where('event_type','synthetic_issued_invoice.policy_issued')->orderByDesc('id')->first();
+                    $issuedMeta=$proof?json_decode($proof->metadata,true,16,JSON_THROW_ON_ERROR):[];
+                    if (($issuedMeta['issuedFingerprint']??null)!==$this->issuedFingerprint($row,$lines) ||
+                        !preg_match('/^SYN-OUT-[0-9]{1,12}$/D',(string)$row->number))
+                        throw new \DomainException('Issued proof mismatch.');
+                    $issued++;
+                }
+                $invoices[]=['invoiceId'=>$id,'deliveryId'=>$delivery,'status'=>$row->status,'reference'=>$row->external_ref,'number'=>$row->number];
+            }
+            $releasedCount=DB::table('delivery_notes')->where('company_id',$companyId)->where('sales_order_id',$orderId)
+                ->where('status','synthetic_released')->count();
+            if ($releasedCount<$drafts+$issued) throw new \DomainException('Invoice count mismatch.');
+            return ['companyId'=>$companyId,'salesOrderId'=>$orderId,'syntheticOnly'=>true,'releasedDeliveries'=>$releasedCount,
+                'draftInvoices'=>$drafts,'issuedInvoices'=>$issued,'withoutInvoice'=>$releasedCount-$drafts-$issued,'invoices'=>$invoices];
+        },1);
+    }
+
     private function issuedFingerprint(object $invoice,iterable $lines): string
     {
         return hash('sha256',json_encode([$invoice,$lines],JSON_THROW_ON_ERROR));
