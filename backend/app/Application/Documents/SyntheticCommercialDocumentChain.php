@@ -633,8 +633,16 @@ final class SyntheticCommercialDocumentChain
         });
     }
 
-    /** Narrow, single-line source proof for the isolated inventory QA ledger. */
+    /** Existing single-line contract remains byte-for-byte compatible. */
     public function inventorySourceProof(int $company,int $actor,string $kind,int $id): array
+    {
+        $proof=$this->inventoryBatchSourceProof($company,$actor,$kind,$id);
+        $this->denyUnless(count($proof['items'])===1);
+        return ['companyId'=>$company,'kind'=>$kind,'documentId'=>$id,'item'=>$proof['items'][0],
+            'sourceFingerprint'=>$proof['sourceFingerprint'],'syntheticOnly'=>true];
+    }
+
+    public function inventoryBatchSourceProof(int $company,int $actor,string $kind,int $id): array
     {
         $this->denyUnless(in_array($kind,['purchase_order','delivery_note'],true) && $id>0);
         $permission=$kind==='purchase_order'?'procurement.read':'orders.read';
@@ -646,8 +654,8 @@ final class SyntheticCommercialDocumentChain
                 $source=$this->handoffLocked($company,$id);
                 $items=$source['items'];$fingerprint=$source['sourceFingerprint'];
             }
-            $this->denyUnless(count($items)===1);
-            return ['companyId'=>$company,'kind'=>$kind,'documentId'=>$id,'item'=>$items[0],
+            $this->denyUnless(array_is_list($items) && count($items)>=1 && count($items)<=100);
+            return ['companyId'=>$company,'kind'=>$kind,'documentId'=>$id,'items'=>$items,
                 'sourceFingerprint'=>$fingerprint,'syntheticOnly'=>true];
         });
     }
