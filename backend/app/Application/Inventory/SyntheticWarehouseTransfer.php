@@ -146,6 +146,156 @@ final class SyntheticWarehouseTransfer
         });
     }
 
+    /** Separate persistent QA ledger. Never use hosted MariaDB or legacy stock tables for writes. */
+    private function qaGuard(): void
+    {
+        $this->require(app()->environment('local','testing') &&
+            config('finai.synthetic_persistent_valuation_enabled',false) &&
+            DB::connection()->getDriverName()==='sqlite');
+    }
+
+    private function qaPosition(int $company,int $product,array $place): array
+    {
+        $row=DB::table('qa_valuation_positions')->where('company_id',$company)->where('product_id',$product)
+            ->where('warehouse_id',$place['warehouseId'])->where('warehouse_location_id',$place['locationId'])
+            ->lockForUpdate()->first();
+        $this->require(!$row || (is_int($row->quantity) && is_int($row->value) && is_int($row->version)));
+        $version=$row?(int)$row->version:0;
+        $this->require($version>=0 && $version<2147483647 && (!$row || $version>0));
+        return $place+StockValuation::state($row?(int)$row->quantity:0,$row?(int)$row->value:0)+['version'=>$version];
+    }
+
+    private function qaInputs(int $product,string $kind,int $warehouse,int $location,int $quantity,?int $cost,
+        ?int $targetWarehouse,?int $targetLocation,string $reference): array
+    {
+        $this->require(in_array($kind,['receipt','issue','transfer'],true) &&
+            $product>0 && $warehouse>0 && $location>0 && $quantity>0 && $quantity<=StockValuation::MAX_QUANTITY &&
+            (bool)preg_match('/^SYN-VAL-[0-9]{1,12}$/D',$reference));
+        $this->require($kind==='receipt'?($cost!==null && $cost>=0 && $cost<=StockValuation::MAX_COST):$cost===null);
+        $this->require($kind==='transfer'?($targetWarehouse!==null && $targetLocation!==null && $targetWarehouse>0 &&
+            $targetLocation>0 && ($warehouse!==$targetWarehouse || $location!==$targetLocation)):
+            ($targetWarehouse===null && $targetLocation===null));
+        return compact('product','kind','warehouse','location','quantity','cost','targetWarehouse','targetLocation','reference');
+    }
+
+    private function qaPlan(int $company,array $input): array
+    {
+        $this->product($company,$input['product']);
+        $from=$this->qaPosition($company,$input['product'],$this->location($company,$input['warehouse'],$input['location']));
+        $to=null;$toAfter=null;
+        if ($input['kind']==='receipt') {
+            $result=StockValuation::receipt($from['quantity'],$from['value'],$input['quantity'],$input['cost']);
+            $after=$result['after'];$movementValue=$result['receivedValue'];
+        } elseif ($input['kind']==='issue') {
+            $result=StockValuation::issue($from['quantity'],$from['value'],$input['quantity']);
+            $after=$result['after'];$movementValue=$result['issuedValue'];
+        } else {
+            $to=$this->qaPosition($company,$input['product'],$this->location($company,$input['targetWarehouse'],$input['targetLocation']));
+            $result=StockValuation::transfer($from['quantity'],$from['value'],$to['quantity'],$to['value'],$input['quantity']);
+            $after=$result['fromAfter'];$toAfter=$result['toAfter'];$movementValue=$result['transferredValue'];
+        }
+        $policy=DocumentApprovalPolicy::forCompany($company);
+        $documentType=match($input['kind']) {'receipt'=>'receipt_note','issue'=>'other_document','transfer'=>'stock_transfer'};
+        $plan=['companyId'=>$company,'input'=>$input,'fromBefore'=>$from,'fromAfter'=>$after,'toBefore'=>$to,'toAfter'=>$toAfter,
+            'movementValue'=>$movementValue,'policy'=>$policy,'documentType'=>$documentType,
+            'requiresApproval'=>DocumentApprovalPolicy::requiresApproval($documentType,$policy['defaultMode'],$policy['overrides']),
+            'syntheticOnly'=>true,'stockChanged'=>false,'posted'=>false];
+        return $plan+['snapshot'=>hash('sha256',json_encode($plan,JSON_THROW_ON_ERROR))];
+    }
+
+    public function qaPreview(int $company,int $actor,int $product,string $kind,int $warehouse,int $location,int $quantity,
+        ?int $cost,?int $targetWarehouse,?int $targetLocation,string $reference,bool $asApprover=false): array
+    {
+        $this->qaGuard();
+        $input=$this->qaInputs($product,$kind,$warehouse,$location,$quantity,$cost,$targetWarehouse,$targetLocation,$reference);
+        return $this->transaction($company,$actor,$asApprover?'inventory.approve':'inventory.write',
+            fn()=>$this->qaPlan($company,$input));
+    }
+
+    private function qaOperation(int $company,string $reference): ?object
+    {
+        return DB::table('qa_valuation_operations')->where('company_id',$company)->where('reference',$reference)->lockForUpdate()->first();
+    }
+
+    private function qaStored(object $row,int $company,array $input,string $expected): array
+    {
+        $p=json_decode($row->plan,true,32,JSON_THROW_ON_ERROR);
+        $this->require(is_array($p) && ($p['companyId']??null)===$company && ($p['input']??null)===$input &&
+            ($p['snapshot']??null)===$expected && $row->snapshot===$expected);
+        $body=$p;unset($body['snapshot']);
+        $this->require(hash_equals($expected,hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))));
+        return $p;
+    }
+
+    public function qaApprove(int $company,int $actor,int $product,string $kind,int $warehouse,int $location,int $quantity,
+        ?int $cost,?int $targetWarehouse,?int $targetLocation,string $reference,string $expected): void
+    {
+        $this->qaGuard();
+        $input=$this->qaInputs($product,$kind,$warehouse,$location,$quantity,$cost,$targetWarehouse,$targetLocation,$reference);
+        $this->transaction($company,$actor,'inventory.approve',function() use($company,$actor,$input,$reference,$expected) {
+            $plan=$this->qaPlan($company,$input);
+            $this->require($plan['requiresApproval'] && hash_equals($plan['snapshot'],$expected));
+            $old=$this->qaOperation($company,$reference);
+            if ($old) {
+                $this->require($old->status==='approved' && (int)$old->approved_by===$actor &&
+                    $this->qaStored($old,$company,$input,$expected)===$plan);
+                return;
+            }
+            DB::table('qa_valuation_operations')->insert(['company_id'=>$company,'reference'=>$reference,'snapshot'=>$expected,
+                'plan'=>json_encode($plan,JSON_THROW_ON_ERROR),'approved_by'=>$actor,'status'=>'approved',
+                'created_at'=>now(),'updated_at'=>now()]);
+        });
+    }
+
+    private function qaSavePosition(int $company,int $product,array $before,array $after): void
+    {
+        $key=['company_id'=>$company,'product_id'=>$product,'warehouse_id'=>$before['warehouseId'],
+            'warehouse_location_id'=>$before['locationId']];
+        $values=['quantity'=>$after['quantity'],'value'=>$after['value'],'version'=>$before['version']+1];
+        if ($before['version']===0) DB::table('qa_valuation_positions')->insert($key+$values);
+        else $this->require(DB::table('qa_valuation_positions')->where($key)->where('version',$before['version'])
+            ->where('quantity',$before['quantity'])->where('value',$before['value'])->update($values)===1);
+    }
+
+    public function qaApply(int $company,int $actor,int $product,string $kind,int $warehouse,int $location,int $quantity,
+        ?int $cost,?int $targetWarehouse,?int $targetLocation,string $reference,string $expected): array
+    {
+        $this->qaGuard();
+        $input=$this->qaInputs($product,$kind,$warehouse,$location,$quantity,$cost,$targetWarehouse,$targetLocation,$reference);
+        return $this->transaction($company,$actor,'inventory.write',function() use($company,$actor,$input,$reference,$expected) {
+            $old=$this->qaOperation($company,$reference);
+            if ($old && $old->status==='applied') {
+                $this->require((int)$old->applied_by===$actor);
+                return $this->qaStored($old,$company,$input,$expected)+['status'=>'applied','qaLedgerChanged'=>false,'replayed'=>true];
+            }
+            $plan=$this->qaPlan($company,$input);
+            $this->require(hash_equals($plan['snapshot'],$expected));
+            if ($old) {
+                $this->require($old->status==='approved' && $plan['requiresApproval'] &&
+                    $this->qaStored($old,$company,$input,$expected)===$plan);
+                $this->guard($company,(int)$old->approved_by,'inventory.approve');
+            } else $this->require(!$plan['requiresApproval']);
+            $this->qaSavePosition($company,$input['product'],$plan['fromBefore'],$plan['fromAfter']);
+            if ($plan['toBefore']!==null) $this->qaSavePosition($company,$input['product'],$plan['toBefore'],$plan['toAfter']);
+            if ($old) $this->require(DB::table('qa_valuation_operations')->where('id',$old->id)->where('status','approved')
+                ->update(['status'=>'applied','applied_by'=>$actor,'updated_at'=>now()])===1);
+            else DB::table('qa_valuation_operations')->insert(['company_id'=>$company,'reference'=>$reference,
+                'snapshot'=>$expected,'plan'=>json_encode($plan,JSON_THROW_ON_ERROR),'status'=>'applied','applied_by'=>$actor,
+                'created_at'=>now(),'updated_at'=>now()]);
+            return $plan+['status'=>'applied','qaLedgerChanged'=>true,'replayed'=>false];
+        });
+    }
+
+    public function qaReadPosition(int $company,int $actor,int $product,int $warehouse,int $location): array
+    {
+        $this->qaGuard();
+        return $this->transaction($company,$actor,'inventory.read',function() use($company,$product,$warehouse,$location) {
+            $this->product($company,$product);
+            return ['companyId'=>$company,'productId'=>$product,'syntheticOnly'=>true]+
+                $this->qaPosition($company,$product,$this->location($company,$warehouse,$location));
+        });
+    }
+
     private function prior(int $company,string $reference,string $event): ?object
     {
         $rows=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_stock_transfer')
