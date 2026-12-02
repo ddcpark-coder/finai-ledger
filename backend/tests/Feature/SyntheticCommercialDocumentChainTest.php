@@ -396,4 +396,51 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         DB::table('delivery_note_lines')->where('delivery_note_id',$id)->update(['quantity'=>5]);
         $this->denied(fn()=>$s->deliveryProgress($company->id,$writer->id,$oid));
     }
+
+    public function test_screen_mark_is_bound_to_released_delivery_and_never_creates_receipt(): void
+    {
+        $company=Company::create(['name'=>'Synthetic screen proof','active'=>true]);
+        $other=Company::create(['name'=>'Synthetic foreign proof','active'=>true]);
+        $writer=$this->actor($company,'mark-writer',['quotes.write','quotes.read','orders.write','orders.read']);
+        $outsider=$this->actor($other,'mark-outsider',['orders.write','orders.read']);
+        DB::table('company_document_approval_policies')->insert(['company_id'=>$company->id,'default_mode'=>'direct','overrides'=>'{}','version'=>1]);
+        $s=app(SyntheticCommercialDocumentChain::class);
+        $q=$s->createDraft($company->id,$writer->id,'quote',$this->partner($company),'81','2026-11-10','2026-11-30',
+            [['quantity'=>3,'unitCents'=>10000,'taxPermille'=>220]]);
+        $s->release($company->id,$writer->id,'quote',$q['documentId'],$q['snapshot']);
+        $s->simulateCustomerAcceptance($company->id,$writer->id,$q['documentId']);
+        $o=$s->deriveDraft($company->id,$writer->id,'sales_order',$q['documentId'],'2026-11-11');
+        $s->release($company->id,$writer->id,'sales_order',$o['documentId'],$o['snapshot']);
+        $d=$s->derivePartialDelivery($company->id,$writer->id,$o['documentId'],'81','2026-11-12',[2]);
+        $id=$d['documentId'];
+        $this->denied(fn()=>$s->screenEvidence($company->id,$writer->id,$id));
+        $s->release($company->id,$writer->id,'delivery_note',$id,$d['snapshot']);
+        $this->denied(fn()=>$s->screenEvidence($company->id,$outsider->id,$id));
+        config(['sanctum.stateful'=>['localhost']]);
+        $this->withHeader('Origin','http://localhost');
+        $this->actingAs($writer,'web')->withSession(['active_company_id'=>$company->id]);
+        $url="/api/companies/{$company->id}/demo/commercial-documents/delivery_note/{$id}/screen-evidence";
+        $before=$this->getJson($url)->assertOk()->assertJsonPath('data.evidence',null)
+            ->assertJsonPath('data.document.quantities',[2])->json('data');
+        $payload=['sourceFingerprint'=>$before['document']['sourceFingerprint'],'strokes'=>[[[100,700],[350,200],[600,700]]],'confirmed'=>true];
+        $this->postJson($url,$payload+['signer'=>'Not allowed'])->assertUnprocessable();
+        $this->postJson($url,array_replace($payload,['sourceFingerprint'=>str_repeat('0',64)]))->assertConflict();
+        $this->postJson($url,array_replace($payload,['strokes'=>[[[1,1],[2,2]]]]))->assertConflict();
+        $this->postJson($url,array_replace($payload,['strokes'=>[[[1001,1],[0,0]]]]))->assertUnprocessable();
+        $result=$this->postJson($url,$payload)->assertOk()->assertJsonPath('data.receiptSigned',false)
+            ->assertJsonPath('data.qualified',false)->json('data');
+        $this->assertSame($result,$this->postJson($url,$payload)->assertOk()->json('data'));
+        $this->assertSame($result,$this->getJson($url)->assertOk()->json('data'));
+        $this->postJson($url,array_replace($payload,['strokes'=>[[[0,0],[900,900]]]]))->assertConflict();
+        $this->assertDatabaseCount('delivery_receipts',0);
+        $this->assertDatabaseCount('document_records',0);
+        $this->assertDatabaseCount('issued_invoices',0);
+        $this->assertDatabaseCount('journals',0);
+        $this->assertDatabaseHas('delivery_notes',['id'=>$id,'status'=>'synthetic_released','completed_at'=>null]);
+        $this->assertSame(1,DB::table('audit_logs')->where('event_type','synthetic_commercial.screen_mark_recorded')->count());
+        DB::table('delivery_note_lines')->where('delivery_note_id',$id)->update(['quantity'=>3]);
+        $this->getJson($url)->assertConflict();
+        config(['finai.synthetic_commercial_chain_enabled'=>false]);
+        $this->getJson($url)->assertNotFound();
+    }
 }
