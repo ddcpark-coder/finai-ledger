@@ -133,4 +133,28 @@ final class SyntheticPolicyInvoiceIssueTest extends TestCase
         $service->issue($company->id,$id,$writer->id,$latest['snapshot']);
         $this->assertDatabaseHas('issued_invoices',['id'=>$id,'status'=>'issued','sent_at'=>null]);
     }
+
+    public function test_invalid_sequence_never_issues_or_changes_audit(): void
+    {
+        $company=Company::create(['name'=>'Synthetic sequence guard','active'=>true]);
+        $writer=$this->actor($company,'sequence-writer',['invoices.write']);
+        $id=$this->fixture($company,$writer);
+        $this->policy($company,'direct');
+        $service=app(SyntheticPolicyInvoiceIssue::class);
+        $preview=$service->preview($company->id,$id,$writer->id);
+        foreach ([
+            ['next_number'=>0,'padding'=>4],
+            ['next_number'=>1000000000000,'padding'=>4],
+            ['next_number'=>1,'padding'=>0],
+            ['next_number'=>1,'padding'=>13],
+        ] as $values) {
+            DB::table('invoice_sequences')->where('company_id',$company->id)->update($values);
+            $this->denied(fn()=>$service->issue($company->id,$id,$writer->id,$preview['snapshot']));
+            $this->assertDatabaseHas('issued_invoices',['id'=>$id,'status'=>'draft','number'=>null]);
+            $this->assertDatabaseHas('invoice_sequences',$values+['company_id'=>$company->id]);
+            $this->assertDatabaseCount('audit_logs',0);
+        }
+        DB::table('invoice_sequences')->where('company_id',$company->id)->update(['next_number'=>1,'padding'=>4]);
+        $this->assertSame('SYN-OUT-0001',$service->issue($company->id,$id,$writer->id,$preview['snapshot'])['number']);
+    }
 }
