@@ -90,6 +90,11 @@ test("Issued invoice pilot exact routes and CSRF confirmation",async()=>{
     assert.equal(calls[24].options.headers["X-XSRF-TOKEN"],"synthetic-csrf");
     assert.deepEqual(JSON.parse(calls[24].options.body),{snapshot:"b".repeat(64),reason:"no_longer_needed",confirmed:true});
     assert.equal(calls.length,25);
+    await api.fetchOrderInvoiceProgress(3,42);
+    assert.equal(calls[25].url,cb+"/sales_order/42/invoice-progress");
+    assert.equal(calls[25].options.method,"GET");
+    assert.equal(calls[25].options.cache,"no-store");
+    assert.equal(calls.length,26);
   }finally{
     globalThis.fetch=oldFetch;
     if(oldDoc)Object.defineProperty(globalThis,"document",oldDoc);else delete globalThis.document;
