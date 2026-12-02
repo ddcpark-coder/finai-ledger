@@ -165,12 +165,105 @@ final class SyntheticCommercialDocumentChain
         } else {
             [$parent,$parentLines,$parentItems]=$this->source($company,'sales_order',(int)$row->sales_order_id,'synthetic_released','released');
             $this->verifyDerived($company,'sales_order',$parent,$parentLines,$parentItems);
-            $this->denyUnless(($meta['sourceId']??null)===(int)$row->sales_order_id &&
-                (int)$parent->partner_id===(int)$row->partner_id && count($parentItems)===count($lines) &&
-                $row->delivery_date>=$parent->order_date);
-            foreach ($lines as $i=>$line) $this->denyUnless((float)$line->quantity===(float)$parentItems[$i]['quantity']);
+            $this->deliveryItems($company,$row,$lines,$parent,$parentItems);
+            $this->allocationState($company,$parent,$parentItems);
         }
     }
+    /** Partial allocation is an immutable list indexed by the original order line. */
+    private function deliveryItems(int $company,object $row,iterable $lines,object $parent,array $parentItems): array
+    {
+        $created=$this->latest($company,'delivery_note',(int)$row->id,'draft_created');
+        $meta=json_decode($created->metadata,true,16,JSON_THROW_ON_ERROR);
+        $this->denyUnless(($meta['sourceId']??null)===(int)$parent->id &&
+            (int)$parent->partner_id===(int)$row->partner_id && $row->delivery_date>=$parent->order_date);
+        $partial=array_key_exists('allocation',$meta);
+        $allocation=$partial?$meta['allocation']:array_column($parentItems,'quantity');
+        $this->denyUnless(is_array($allocation) && array_is_list($allocation) && count($allocation)===count($parentItems));
+        $items=[];
+        foreach ($allocation as $i=>$q) {
+            $this->denyUnless(is_int($q) && $q>=0 && $q<=$parentItems[$i]['quantity']);
+            if ($q>0) $items[]=array_replace($parentItems[$i],['quantity'=>$q]);
+        }
+        $this->denyUnless(count($items)>0 && count($items)===count($lines));
+        foreach ($lines as $i=>$line) $this->denyUnless((float)$line->quantity===(float)$items[$i]['quantity']);
+        return [$items,$allocation,$partial];
+    }
+
+    /** Count draft reservations and released allocations without mutating stock/order quantities. */
+    private function allocationState(int $company,object $order,array $items): array
+    {
+        $rows=DB::table('delivery_notes')->where('sales_order_id',$order->id)->orderBy('id')->limit(101)->lockForUpdate()->get();
+        $this->denyUnless($rows->count()<=100);
+        $allocated=$released=$tax=array_fill(0,count($items),0);
+        $mode=null;$ids=[];
+        foreach ($rows as $candidate) {
+            $this->denyUnless((int)$candidate->company_id===$company &&
+                in_array($candidate->status,['synthetic_draft','synthetic_released'],true));
+            $id=(int)$candidate->id;
+            [$row,$lines]=$candidate->status==='synthetic_released'?
+                $this->source($company,'delivery_note',$id,'synthetic_released','released'):
+                $this->load($company,'delivery_note',$id,'synthetic_draft');
+            [,$allocation,$partial]=$this->deliveryItems($company,$row,$lines,$order,$items);
+            $this->denyUnless($mode===null || ($mode==='partial' && $partial));
+            $mode=$partial?'partial':'whole';
+            $ids[]=$id;
+            foreach ($allocation as $i=>$q) {
+                $allocated[$i]+=$q;
+                if ($candidate->status==='synthetic_released') $released[$i]+=$q;
+                $tax[$i]+=intdiv($q*$items[$i]['unitCents']*$items[$i]['taxPermille']+500,1000);
+                $this->denyUnless($allocated[$i]<=$items[$i]['quantity']);
+            }
+        }
+        $result=[];
+        foreach ($items as $i=>$item) {
+            $remaining=$item['quantity']-$allocated[$i];
+            // Conservative pilot: per-delivery cent rounding must reconcile to original line.
+            $this->denyUnless($tax[$i]+intdiv($remaining*$item['unitCents']*$item['taxPermille']+500,1000)===
+                intdiv($item['quantity']*$item['unitCents']*$item['taxPermille']+500,1000));
+            $result[]=['lineNo'=>$i+1,'ordered'=>$item['quantity'],'reservedDraft'=>$allocated[$i]-$released[$i],
+                'released'=>$released[$i],'remaining'=>$remaining,'notYetReleased'=>$item['quantity']-$released[$i]];
+        }
+        return ['mode'=>$mode,'deliveryIds'=>$ids,'lines'=>$result];
+    }
+
+    public function deliveryProgress(int $company,int $actor,int $orderId): array
+    {
+        return $this->transaction($company,$actor,['orders.read'],function() use($company,$orderId) {
+            [$order,$lines,$items]=$this->source($company,'sales_order',$orderId,'synthetic_released','released');
+            $this->verifyDerived($company,'sales_order',$order,$lines,$items);
+            return ['companyId'=>$company,'salesOrderId'=>$orderId,'syntheticOnly'=>true]+
+                $this->allocationState($company,$order,$items);
+        });
+    }
+
+    public function derivePartialDelivery(int $company,int $actor,int $orderId,string $reference,string $date,array $allocation): array
+    {
+        return $this->transaction($company,$actor,['orders.read','orders.write'],function() use($company,$actor,$orderId,$reference,$date,$allocation) {
+            $this->validDate($date);
+            [$order,$orderLines,$items]=$this->source($company,'sales_order',$orderId,'synthetic_released','released');
+            $this->verifyDerived($company,'sales_order',$order,$orderLines,$items);
+            $state=$this->allocationState($company,$order,$items);
+            $this->denyUnless($state['mode']!=='whole' && count($state['deliveryIds'])<100 &&
+                $date>=$order->order_date && (bool)preg_match('/^[0-9]{1,12}$/D',$reference) &&
+                array_is_list($allocation) && count($allocation)===count($items));
+            $number='SYN-DN-'.$reference;
+            $this->denyUnless(!DB::table('delivery_notes')->where('company_id',$company)->where('number',$number)->exists());
+            $selected=[];
+            foreach ($allocation as $i=>$q) {
+                $this->denyUnless(is_int($q) && $q>=0 && $q<=$state['lines'][$i]['remaining']);
+                if ($q>0) $selected[]=array_replace($items[$i],['quantity'=>$q]);
+            }
+            [, $lines]=$this->compute($selected);
+            $id=DB::table('delivery_notes')->insertGetId(['company_id'=>$company,'partner_id'=>$order->partner_id,
+                'sales_order_id'=>$orderId,'number'=>$number,'delivery_date'=>$date,'status'=>'synthetic_draft',
+                'created_by'=>$actor,'created_at'=>now(),'updated_at'=>now()]);
+            $this->writeLines('delivery_note','delivery_note_lines','delivery_note_id',$id,$lines);
+            $this->event($company,$actor,'delivery_note',$id,'draft_created',
+                ['sourceId'=>$orderId,'syntheticOnly'=>true,'allocation'=>$allocation]);
+            return $this->previewLocked($company,'delivery_note',$id);
+        });
+    }
+
     private function previewLocked(int $company,string $kind,int $id): array
     {
         [$row,$lines,$items]=$this->load($company,$kind,$id,'synthetic_draft');
@@ -401,13 +494,11 @@ final class SyntheticCommercialDocumentChain
             $this->verifyDerived($company,'delivery_note',$note,$noteLines,[]);
             [$order,,$items]=$this->source($company,'sales_order',(int)$note->sales_order_id,'synthetic_released','released');
             [$quote]=$this->source($company,'quote',(int)$order->quote_id,'synthetic_accepted','customer_acceptance_simulated');
-            $this->denyUnless((int)$note->partner_id===(int)$order->partner_id &&
-                (int)$order->partner_id===(int)$quote->partner_id && count($items)===$noteLines->count());
-            foreach ($noteLines as $i=>$line) $this->denyUnless((float)$line->quantity===(float)$items[$i]['quantity']);
+            [$items,,$partial]=$this->deliveryItems($company,$note,$noteLines,$order,$items);
             [$totals]=$this->compute($items);
             return ['companyId'=>$company,'quoteId'=>(int)$quote->id,'salesOrderId'=>(int)$order->id,
                 'deliveryNoteId'=>$delivery,'partnerId'=>(int)$note->partner_id,'items'=>$items,'totals'=>$totals,
-                'deliveryDate'=>(string)$note->delivery_date,'sourceFingerprint'=>hash('sha256',json_encode([$note,$noteLines,$order,$quote],JSON_THROW_ON_ERROR)),
+                'deliveryDate'=>(string)$note->delivery_date,'partial'=>$partial,'sourceFingerprint'=>hash('sha256',json_encode([$note,$noteLines,$order,$quote],JSON_THROW_ON_ERROR)),
                 'syntheticOnly'=>true,'invoiceCreated'=>false,'receiptSigned'=>false,'sent'=>false,'posted'=>false];
     }
 }
