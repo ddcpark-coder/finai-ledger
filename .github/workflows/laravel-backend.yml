@@ -53,3 +53,6 @@ jobs:
           php artisan finai:preflight
       - name: Run isolated tenant/API integration tests
         run: php artisan test --testsuite=Feature --display-warnings --no-ansi --stop-on-failure
+
+      - name: Run exact stock valuation arithmetic tests
+        run: php artisan test tests/Unit/Inventory/StockValuationTest.php --no-ansi --stop-on-failure
