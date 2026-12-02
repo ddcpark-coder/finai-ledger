@@ -191,4 +191,58 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         foreach (['journals','delivery_receipts','document_deliveries','sales_order_reservations'] as $table)
             $this->assertDatabaseCount($table,0);
     }
+
+    public function test_proforma_and_commercial_workspace_routes_are_separate_and_policy_bound(): void
+    {
+        $company=Company::create(['name'=>'Synthetic commercial workspace','active'=>true]);
+        $foreign=Company::create(['name'=>'Synthetic foreign workspace','active'=>true]);
+        $writer=$this->actor($company,'workspace-writer',['quotes.write','quotes.read','orders.write','orders.read']);
+        $approver=$this->actor($company,'workspace-approver',['quotes.approve']);
+        $partner=$this->partner($company);$other=$this->partner($foreign);
+        DB::table('company_document_approval_policies')->insert(['company_id'=>$company->id,'default_mode'=>'direct',
+            'overrides'=>json_encode(['proforma_invoice'=>'approval_required']),'version'=>1]);
+        $items=[['quantity'=>2,'unitCents'=>27500,'taxPermille'=>220]];
+        $s=app(SyntheticCommercialDocumentChain::class);
+        config(['sanctum.stateful'=>['localhost']]);
+        $this->withHeader('Origin','http://localhost');
+        $base="/api/companies/{$company->id}/demo/commercial-documents";
+        $qurl=$base.'/quote';$purl=$base.'/proforma_invoice';
+        $this->getJson($qurl.'?view=write')->assertUnauthorized();
+        $this->actingAs($writer,'web')->withSession(['active_company_id'=>$foreign->id]);
+        $this->getJson($qurl.'?view=write')->assertForbidden();
+        $this->withSession(['active_company_id'=>$company->id]);
+        $this->postJson($qurl,['partnerId'=>$other,'reference'=>'41','date'=>'2026-11-10','until'=>'2026-11-30','items'=>$items])->assertConflict();
+        $q=$this->postJson($qurl,['partnerId'=>$partner,'reference'=>'41','date'=>'2026-11-10','until'=>'2026-11-30','items'=>$items])
+            ->assertOk()->json('data');
+        $qid=$q['documentId'];$one=$qurl.'/'.$qid;
+        $this->getJson($one.'?view=write')->assertOk()->assertJsonPath('data.totals.gross_amount','671.00');
+        $this->getJson($qurl.'?view=approve')->assertConflict();
+        $this->postJson($one.'/action',['action'=>'release','snapshot'=>$q['snapshot'],'confirmed'=>true])->assertOk();
+        $derive=['sourceId'=>$qid,'date'=>'2026-11-11','confirmed'=>true];
+        $this->postJson($purl.'/derive',$derive)->assertConflict();
+        $this->postJson($one.'/action',['action'=>'simulate_acceptance','confirmed'=>true])->assertOk();
+        $this->postJson($purl.'/derive',$derive+['items'=>$items])->assertUnprocessable();
+        $p=$this->postJson($purl.'/derive',$derive)->assertOk()->assertJsonPath('data.requiresApproval',true)->json('data');
+        $pid=$p['documentId'];$pf=$purl.'/'.$pid;
+        $this->postJson($purl.'/derive',$derive)->assertConflict();
+        $this->getJson($qurl.'?view=write')->assertOk()->assertJsonCount(1,'data.documents')->assertJsonPath('data.documents.0.documentId',$qid);
+        $this->getJson($purl.'?view=write')->assertOk()->assertJsonCount(1,'data.documents')->assertJsonPath('data.documents.0.documentId',$pid);
+        $this->getJson($qurl.'/'.$pid.'?view=write')->assertConflict();
+        $this->getJson($pf.'?view=write')->assertOk()->assertJsonPath('data.sourceId',$qid)
+            ->assertJsonPath('data.editable',false)->assertJsonPath('data.totals.gross_amount','671.00');
+        $this->postJson($pf.'/action',['action'=>'release','snapshot'=>$p['snapshot'],'confirmed'=>true])->assertConflict();
+        $this->assertSame($p['snapshot'],$s->detail($company->id,$approver->id,'proforma_invoice',$pid,true)['snapshot']);
+        $s->approve($company->id,$approver->id,'proforma_invoice',$pid,$p['snapshot']);
+        $this->postJson($pf.'/action',['action'=>'release','snapshot'=>$p['snapshot'],'confirmed'=>true])->assertOk()
+            ->assertJsonPath('data.sent',false);
+        $this->postJson($pf.'/action',['action'=>'simulate_acceptance','confirmed'=>true])->assertUnprocessable();
+        $this->postJson($base.'/sales_order/derive',['sourceId'=>$pid,'date'=>'2026-11-12','confirmed'=>true])->assertConflict();
+        $order=$this->postJson($base.'/sales_order/derive',$derive)->assertOk()->json('data');
+        $this->getJson($base.'/sales_order/'.$order['documentId'].'?view=write')->assertOk()->assertJsonPath('data.sourceId',$qid);
+        $this->assertDatabaseCount('issued_invoices',0);
+        $this->assertDatabaseCount('journals',0);
+        $this->assertDatabaseCount('document_deliveries',0);
+        config(['finai.synthetic_commercial_chain_enabled'=>false]);
+        $this->getJson($purl.'?view=write')->assertNotFound();
+    }
 }
