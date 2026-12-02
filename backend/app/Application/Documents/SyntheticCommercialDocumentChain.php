@@ -303,7 +303,18 @@ final class SyntheticCommercialDocumentChain
     /** A reviewed handoff, not an invoice, actual receipt or financial event. */
     public function invoiceHandoff(int $company,int $actor,int $delivery): array
     {
-        return $this->transaction($company,$actor,['orders.read','invoices.write'],function() use($company,$delivery) {
+        return $this->transaction($company,$actor,['orders.read','invoices.write'],fn()=>$this->handoffLocked($company,$delivery));
+    }
+
+    /** Internal invoice verification; returns no additional data to an HTTP caller. */
+    public function invoiceSourceProof(int $company,int $actor,int $delivery,string $permission): array
+    {
+        $this->denyUnless(in_array($permission,['invoices.write','invoices.approve'],true));
+        return $this->transaction($company,$actor,[$permission],fn()=>$this->handoffLocked($company,$delivery));
+    }
+
+    private function handoffLocked(int $company,int $delivery): array
+    {
             [$note,$noteLines]=$this->source($company,'delivery_note',$delivery,'synthetic_released','released');
             $this->verifyDerived($company,'delivery_note',$note,$noteLines,[]);
             [$order,,$items]=$this->source($company,'sales_order',(int)$note->sales_order_id,'synthetic_released','released');
@@ -314,7 +325,7 @@ final class SyntheticCommercialDocumentChain
             [$totals]=$this->compute($items);
             return ['companyId'=>$company,'quoteId'=>(int)$quote->id,'salesOrderId'=>(int)$order->id,
                 'deliveryNoteId'=>$delivery,'partnerId'=>(int)$note->partner_id,'items'=>$items,'totals'=>$totals,
+                'deliveryDate'=>(string)$note->delivery_date,'sourceFingerprint'=>hash('sha256',json_encode([$note,$noteLines,$order,$quote],JSON_THROW_ON_ERROR)),
                 'syntheticOnly'=>true,'invoiceCreated'=>false,'receiptSigned'=>false,'sent'=>false,'posted'=>false];
-        });
     }
 }
