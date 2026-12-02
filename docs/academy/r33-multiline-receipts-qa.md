@@ -1,0 +1,9 @@
+# R3.3C2 — večpostavčni dokumenti in delni prevzemi
+
+Samo lokalni sintetični SQLite QA z obstoječimi zastavicami in tabelami R3.3B2. Metoda qaDocumentBatch sprejme podjetje, izvajalca, vrsto in ID izdanega dokumenta, številčno referenco prevzema, seznam preslikav product/warehouse/location in seznam celoštevilskih količin, nato dejanje preview, review, approve ali apply. Za odobritev in izvedbo je potreben SHA-256 posnetek. Pisec potrebuje inventory.write, odobritelj inventory.approve, oba ustrezno bralno pravico dokumenta.
+
+Nabavno naročilo: vsako postavko izrecno poveži z drugim namenskim sintetičnim artiklom v enoti SYN-KOS. Preslikava ostane enaka pri vseh delnih prevzemih istega dokumenta. Količina 0 preskoči postavko; vsaj ena mora biti pozitivna. Prikaz previouslyReceived in remaining uporablja celoštevilske količine dokumenta, skladiščno stanje pa natančno skalo 10000. Prevzem uporablja neto nabavno ceno. Največ 100 postavk in 100 zapisov prevzemov na dokument; en čakajoči odobren prevzem na naročilo.
+
+Dobavnica: ena večpostavčna izdaja za celotno izdano dobavnico (ta je lahko delna dobavnica naročila). Uporabi točne količine dokumenta. Vrednotenje uporabi trenutno natančno nabavno vrednost QA zaloge, ne prodajne cene. Nezadostna zaloga ali zastarel posnetek zavrneta celotno operacijo. Vse pozicije se shranijo v isti transakciji. Posamične stare dokumentne operacije in novi paketni način se ne smejo mešati na istem dokumentu. Ponovitev že izvedenega identičnega zahtevka istega izvajalca je možna ob veljavnem viru in zgodovini brez druge čakajoče odobritve; ne spreminja zalog ponovno.
+
+Pilot ne ustvarja dejanskih prevzemnic ali izdajnic, ne rezervira zalog in ne knjiži. Preslikava ni trajna vez postavke na šifrant skozi vse dokumente. Preklic zastarele odobritve, rezervacije, sočasnost, datotečna obnovitev, proizvodnja, produkcijska shema in UI ostajajo naslednje naloge. Ni novih strežniških migracij in ni potreben ročni poseg.

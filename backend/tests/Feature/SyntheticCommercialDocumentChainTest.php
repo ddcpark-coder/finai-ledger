@@ -670,4 +670,80 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $chain->release($company->id,$writer->id,'purchase_order',$multi['documentId'],$multi['snapshot']);
         $this->denied(fn()=>$s->qaDocumentAction($company->id,$writer->id,'purchase_order',$multi['documentId'],$product,$warehouse,$location,'preview'));
     }
+
+    public function test_multi_line_document_batches_are_atomic_and_purchase_quantities_are_bounded(): void
+    {
+        $this->artisan('migrate',['--path'=>'database/migrations/2026_11_03_000016_create_inventory_tables.php','--force'=>true])->assertExitCode(0);
+        config(['finai.synthetic_warehouse_transfer_enabled'=>true,'finai.synthetic_persistent_valuation_enabled'=>true]);
+        $this->artisan('migrate',['--path'=>'tests/fixtures/valuation-migrations/2026_12_02_000001_create_qa_valuation_tables.php','--force'=>true])->assertExitCode(0);
+        $company=Company::create(['name'=>'Synthetic batch valuation','active'=>true]);
+        $writer=$this->actor($company,'batch-writer',['procurement.read','procurement.write','quotes.write','quotes.read',
+            'orders.read','orders.write','inventory.read','inventory.write']);
+        $approver=$this->actor($company,'batch-approver',['procurement.read','inventory.approve']);
+        $partner=$this->partner($company);
+        $unit=DB::table('units_of_measure')->insertGetId(['company_id'=>$company->id,'code'=>'SYN-KOS','name'=>'Synthetic unit']);
+        $products=[];
+        foreach ([1,2] as $i) $products[]=DB::table('products')->insertGetId(['company_id'=>$company->id,'unit_of_measure_id'=>$unit,
+            'sku'=>'SYN-STOCK-'.$i,'name'=>'Synthetic inventory product','track_inventory'=>true]);
+        $warehouse=DB::table('warehouses')->insertGetId(['company_id'=>$company->id,'code'=>'SYN-WH-1','name'=>'Synthetic A']);
+        $location=DB::table('warehouse_locations')->insertGetId(['warehouse_id'=>$warehouse,'code'=>'SYN-LOC-1']);
+        $map=array_map(fn($id)=>['product'=>$id,'warehouse'=>$warehouse,'location'=>$location],$products);
+        DB::table('company_document_approval_policies')->insert(['company_id'=>$company->id,'default_mode'=>'direct',
+            'overrides'=>json_encode(['receipt_note'=>'approval_required']),'version'=>1]);
+        $chain=app(SyntheticCommercialDocumentChain::class);
+        $s=app(\App\Application\Inventory\SyntheticWarehouseTransfer::class);
+        $po=$chain->createDraft($company->id,$writer->id,'purchase_order',$partner,'101','2026-11-10','2026-11-30',
+            [['quantity'=>10,'unitCents'=>1250,'taxPermille'=>220],['quantity'=>5,'unitCents'=>800,'taxPermille'=>95]]);
+        $id=$po['documentId'];$chain->release($company->id,$writer->id,'purchase_order',$id,$po['snapshot']);
+        $a=[$company->id,$writer->id,'purchase_order',$id,'1',$map,[4,2]];
+        $p=$s->qaDocumentBatch(...[...$a,'preview']);
+        $this->assertSame([6,3],$p['remaining']);
+        $this->assertTrue($p['requiresApproval']);
+        $this->denied(fn()=>$s->qaDocumentBatch(...[...$a,'apply',$p['snapshot']]));
+        $ap=$a;$ap[1]=$approver->id;
+        $s->qaDocumentBatch(...[...$ap,'approve',$p['snapshot']]);
+        $pending=$a;$pending[4]='2';
+        $this->denied(fn()=>$s->qaDocumentBatch(...[...$pending,'preview']));
+        $this->assertTrue($s->qaDocumentBatch(...[...$a,'apply',$p['snapshot']])['qaLedgerChanged']);
+        $this->assertTrue($s->qaDocumentBatch(...[...$a,'apply',$p['snapshot']])['replayed']);
+        $over=$a;$over[4]='2';$over[6]=[7,3];
+        $this->denied(fn()=>$s->qaDocumentBatch(...[...$over,'preview']));
+        $b=$a;$b[4]='2';$b[6]=[6,3];
+        $changed=$b;$changed[5]=array_reverse($map);
+        $this->denied(fn()=>$s->qaDocumentBatch(...[...$changed,'preview']));
+        $p2=$s->qaDocumentBatch(...[...$b,'preview']);
+        $this->assertSame([4,2],$p2['previouslyReceived']);$this->assertSame([0,0],$p2['remaining']);
+        $ap=$b;$ap[1]=$approver->id;$s->qaDocumentBatch(...[...$ap,'approve',$p2['snapshot']]);
+        $s->qaDocumentBatch(...[...$b,'apply',$p2['snapshot']]);
+        $this->assertTrue($s->qaDocumentBatch(...[...$a,'apply',$p['snapshot']])['replayed']);
+        $extra=$a;$extra[4]='3';$this->denied(fn()=>$s->qaDocumentBatch(...[...$extra,'preview']));
+        $q=$chain->createDraft($company->id,$writer->id,'quote',$partner,'101','2026-11-10','2026-11-30',
+            [['quantity'=>4,'unitCents'=>2000,'taxPermille'=>220],['quantity'=>3,'unitCents'=>1500,'taxPermille'=>95]]);
+        $chain->release($company->id,$writer->id,'quote',$q['documentId'],$q['snapshot']);
+        $chain->simulateCustomerAcceptance($company->id,$writer->id,$q['documentId']);
+        $o=$chain->deriveDraft($company->id,$writer->id,'sales_order',$q['documentId'],'2026-11-11');
+        $chain->release($company->id,$writer->id,'sales_order',$o['documentId'],$o['snapshot']);
+        $d=$chain->deriveDraft($company->id,$writer->id,'delivery_note',$o['documentId'],'2026-11-12');
+        $chain->release($company->id,$writer->id,'delivery_note',$d['documentId'],$d['snapshot']);
+        $out=[$company->id,$writer->id,'delivery_note',$d['documentId'],'1',$map,[4,3]];
+        $dp=$s->qaDocumentBatch(...[...$out,'preview']);
+        $this->assertSame(5000000000,$dp['lines'][0]['movementValue']);
+        $this->assertSame(2400000000,$dp['lines'][1]['movementValue']);
+        // Change just the second position. The stale batch must not change the first.
+        $issue=[$company->id,$writer->id,$products[1],'issue',$warehouse,$location,30000,null,null,null,'SYN-VAL-101'];
+        $ip=$s->qaPreview(...$issue);$s->qaApply(...[...$issue,$ip['snapshot']]);
+        $this->denied(fn()=>$s->qaDocumentBatch(...[...$out,'apply',$dp['snapshot']]));
+        $this->assertSame(100000,$s->qaReadPosition($company->id,$writer->id,$products[0],$warehouse,$location)['quantity']);
+        $this->assertSame(20000,$s->qaReadPosition($company->id,$writer->id,$products[1],$warehouse,$location)['quantity']);
+        // Return enough test stock, obtain a fresh snapshot, then issue both lines.
+        $r=[$company->id,$writer->id,$products[1],'receipt',$warehouse,$location,30000,80000,null,null,'SYN-VAL-102'];
+        $rp=$s->qaPreview(...$r);$ra=$r;$ra[1]=$approver->id;
+        $s->qaApprove(...[...$ra,$rp['snapshot']]);$s->qaApply(...[...$r,$rp['snapshot']]);
+        $dp=$s->qaDocumentBatch(...[...$out,'preview']);$s->qaDocumentBatch(...[...$out,'apply',$dp['snapshot']]);
+        $this->assertSame(7500000000,$s->qaReadPosition($company->id,$writer->id,$products[0],$warehouse,$location)['value']);
+        $this->assertSame(1600000000,$s->qaReadPosition($company->id,$writer->id,$products[1],$warehouse,$location)['value']);
+        $out[4]='2';$this->denied(fn()=>$s->qaDocumentBatch(...[...$out,'preview']));
+        foreach (['goods_receipts','inventory_balances','inventory_movements','inventory_reservations','journals'] as $table)
+            $this->assertDatabaseCount($table,0);
+    }
 }
