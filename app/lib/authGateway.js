@@ -20,7 +20,10 @@ export async function authRequest(method,path,payload=null){
   const pendingReview=(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/pending-invoices(?:\?after_id=(0|[1-9][0-9]*)|\/[1-9][0-9]*)$/.test(path))||
     (method==="POST"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/pending-invoices\/[1-9][0-9]*\/confirm$/.test(path));
   const approvalSettings=["GET","PUT"].includes(method)&&/^\/api\/companies\/[1-9][0-9]*\/settings\/document-approvals$/.test(path);
-  if(!approvalSettings&&!pendingReview&&!invoiceList&&!invoiceReview&&!(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/admin\/members\?page=[1-9][0-9]*$/.test(path))&&!/^\/(api\/me(?:\/active-company)?|login|logout|two-factor-challenge|user\/[a-z-]+)$/.test(path)){
+  const issuedPilot=(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/issued-invoices(?:\/[1-9][0-9]*)?\?view=(write|approve)$/.test(path))||
+    (method==="POST"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/issued-invoices(?:\/[1-9][0-9]*\/action)?$/.test(path))||
+    (method==="PUT"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/issued-invoices\/[1-9][0-9]*$/.test(path));
+  if(!issuedPilot&&!approvalSettings&&!pendingReview&&!invoiceList&&!invoiceReview&&!(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/admin\/members\?page=[1-9][0-9]*$/.test(path))&&!/^\/(api\/me(?:\/active-company)?|login|logout|two-factor-challenge|user\/[a-z-]+)$/.test(path)){
     throw new Error("Nepodprta prijavna pot.");
   }
   let token;
@@ -97,3 +100,21 @@ function approvalSettingsPath(companyId){
 }
 export function fetchDocumentApprovalSettings(companyId){return authRequest("GET",approvalSettingsPath(companyId));}
 export function saveDocumentApprovalSettings(companyId,policy){return authRequest("PUT",approvalSettingsPath(companyId),policy);}
+
+function issuedPath(companyId,invoiceId=null){
+  if(!Number.isSafeInteger(companyId)||companyId<1||(invoiceId!==null&&(!Number.isSafeInteger(invoiceId)||invoiceId<1)))throw new Error("Neveljavna izbira.");
+  return "/api/companies/"+companyId+"/demo/issued-invoices"+(invoiceId===null?"":"/"+invoiceId);
+}
+function issuedView(view){
+  if(!["write","approve"].includes(view))throw new Error("Neveljaven pogled.");
+  return "?view="+view;
+}
+export function fetchIssuedPilot(companyId,view){return authRequest("GET",issuedPath(companyId)+issuedView(view));}
+export function fetchIssuedPilotDraft(companyId,invoiceId,view){return authRequest("GET",issuedPath(companyId,invoiceId)+issuedView(view));}
+export function createIssuedPilotDraft(companyId,payload){return authRequest("POST",issuedPath(companyId),payload);}
+export function editIssuedPilotDraft(companyId,invoiceId,payload){return authRequest("PUT",issuedPath(companyId,invoiceId),payload);}
+export function confirmIssuedPilotAction(companyId,invoiceId,action,snapshot=null){
+  if(!["approve","issue","simulate_delivery"].includes(action)||
+    (action==="simulate_delivery"?snapshot!==null:typeof snapshot!=="string"||!/^[a-f0-9]{64}$/.test(snapshot)))throw new Error("Neveljavna potrditev.");
+  return authRequest("POST",issuedPath(companyId,invoiceId)+"/action",{action,confirmed:true,...(snapshot===null?{}:{snapshot})});
+}

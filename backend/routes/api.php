@@ -98,6 +98,18 @@ Route::middleware(['auth:web','verified',RequirePrivilegedTwoFactor::class,'thro
         [SyntheticLedgerScenarioController::class, 'advance'])->whereNumber('companyId');
 
 
+    // R3.1C7: synthetic issued invoice workspace, disabled outside local/testing.
+    Route::get('/companies/{companyId}/demo/issued-invoices',
+        [\App\Http\Controllers\Api\SyntheticIssuedInvoiceController::class,'index'])->whereNumber('companyId');
+    Route::post('/companies/{companyId}/demo/issued-invoices',
+        [\App\Http\Controllers\Api\SyntheticIssuedInvoiceController::class,'store'])->whereNumber('companyId');
+    Route::get('/companies/{companyId}/demo/issued-invoices/{invoiceId}',
+        [\App\Http\Controllers\Api\SyntheticIssuedInvoiceController::class,'show'])->whereNumber('companyId')->whereNumber('invoiceId');
+    Route::put('/companies/{companyId}/demo/issued-invoices/{invoiceId}',
+        [\App\Http\Controllers\Api\SyntheticIssuedInvoiceController::class,'update'])->whereNumber('companyId')->whereNumber('invoiceId');
+    Route::post('/companies/{companyId}/demo/issued-invoices/{invoiceId}/action',
+        [\App\Http\Controllers\Api\SyntheticIssuedInvoiceController::class,'action'])->whereNumber('companyId')->whereNumber('invoiceId');
+
     // R3.1C2: isolated human review, never posts to the ledger.
     Route::get('/companies/{companyId}/demo/pending-invoices',
         [\App\Http\Controllers\Api\SyntheticApprovedInvoiceReviewController::class,'pendingIndex'])

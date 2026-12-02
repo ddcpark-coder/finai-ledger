@@ -219,4 +219,73 @@ final class SyntheticPolicyInvoiceIssueTest extends TestCase
         $this->denied(fn()=>$service->simulateDelivery($company->id,$id,$writer->id));
         $this->assertDatabaseCount('invoice_deliveries',0);
     }
+
+    private function switchPilotActor(User $user,int $companyId): void
+    {
+        // The feature client reuses one app instance across requests. Remove
+        // the prior guard instance and session authentication hash before
+        // representing a different browser login; never bypass middleware.
+        $this->app['auth']->forgetGuards();
+        $this->flushSession();
+        $this->actingAs($user,'web')->withSession(['active_company_id'=>$companyId]);
+    }
+
+    public function test_session_pilot_routes_lifecycle_and_boundaries(): void
+    {
+        config(['sanctum.stateful'=>['localhost']]);
+        $this->withHeader('Origin','http://localhost');
+        $company=Company::create(['name'=>'Synthetic web A','active'=>true]);
+        $foreign=Company::create(['name'=>'Synthetic web B','active'=>true]);
+        $writer=$this->actor($company,'web-writer',['invoices.write']);
+        $approver=$this->actor($company,'web-approver',['invoices.approve']);
+        $this->policy($company,'approval_required');
+        $partner=DB::table('partners')->insertGetId(['company_id'=>$company->id,'name'=>'Synthetic issued invoice partner']);
+        $other=DB::table('partners')->insertGetId(['company_id'=>$foreign->id,'name'=>'Synthetic issued invoice partner']);
+        DB::table('invoice_sequences')->insert(['company_id'=>$company->id,'key'=>'sales_invoice','year'=>2026,'prefix'=>'SYN-OUT-','next_number'=>1,'padding'=>4]);
+        $url="/api/companies/{$company->id}/demo/issued-invoices";
+        $payload=['partnerId'=>$partner,'reference'=>'SYN-OUT-91','issueDate'=>'2026-11-10','dueDate'=>'2026-11-30',
+            'items'=>[['quantity'=>2,'unitCents'=>27500,'taxPermille'=>220]]];
+        $this->getJson($url.'?view=write')->assertUnauthorized();
+        $this->actingAs($writer,'web')->withSession(['active_company_id'=>$foreign->id]);
+        $this->postJson($url,$payload)->assertForbidden();
+        $this->withSession(['active_company_id'=>$company->id]);
+        $this->getJson($url.'?view=write')->assertOk()->assertJsonPath('data.partnerIds',[$partner]);
+        $this->getJson($url.'?view=approve')->assertConflict();
+        $this->postJson($url,array_replace($payload,['partnerId'=>$other]))->assertConflict();
+        $this->postJson($url,array_replace($payload,['items'=>[['quantity'=>1,'unitCents'=>100,'taxPermille'=>220,'extra'=>'bad']]]))->assertUnprocessable();
+        $draft=$this->postJson($url,$payload)->assertOk()->assertJsonPath('data.syntheticOnly',true)->json('data');
+        $id=$draft['invoiceId'];$one=$url.'/'.$id;
+        $detail=$this->getJson($one.'?view=write')->assertOk()->assertJsonPath('data.gross','671.00')->assertJsonPath('data.approvalRecorded',false)->json('data');
+        $action=['action'=>'issue','snapshot'=>$detail['snapshot'],'confirmed'=>true];
+        $this->postJson($one.'/action',$action)->assertConflict();
+        $this->postJson($one.'/action',array_replace($action,['confirmed'=>false]))->assertUnprocessable();
+        $this->switchPilotActor($approver,(int)$company->id);
+        $this->getJson($one.'?view=approve')->assertOk()->assertJsonPath('data.snapshot',$detail['snapshot']);
+        $this->postJson($url,$payload)->assertConflict();
+        $this->postJson($one.'/action',array_replace($action,['action'=>'approve']))->assertOk()->assertJsonPath('data.status','approved');
+        $this->switchPilotActor($writer,(int)$company->id);
+        $this->getJson($one.'?view=write')->assertOk()->assertJsonPath('data.approvalRecorded',true);
+        $edit=$payload;unset($edit['reference']);$edit['snapshot']=$detail['snapshot'];$edit['dueDate']='2026-12-01';
+        $after=$this->putJson($one,$edit)->assertOk()->json('data');
+        $this->postJson($one.'/action',array_replace($action,['snapshot'=>$after['snapshot']]))->assertConflict();
+        $this->switchPilotActor($approver,(int)$company->id);
+        $this->postJson($one.'/action',['action'=>'approve','snapshot'=>$after['snapshot'],'confirmed'=>true])->assertOk();
+        $this->switchPilotActor($writer,(int)$company->id);
+        $this->postJson($one.'/action',array_replace($action,['snapshot'=>$after['snapshot']]))->assertOk()->assertJsonPath('data.number','SYN-OUT-0001');
+        $this->postJson($one.'/action',['action'=>'simulate_delivery','confirmed'=>true])->assertOk()->assertJsonPath('data.sent',false);
+        $this->postJson($one.'/action',['action'=>'simulate_delivery','confirmed'=>true])->assertOk();
+        $this->assertDatabaseCount('invoice_deliveries',1);
+        $this->assertDatabaseCount('journals',0);
+        config(['finai.synthetic_issued_invoice_policy_enabled'=>false]);
+        $this->getJson($url.'?view=write')->assertNotFound();
+        config(['finai.synthetic_issued_invoice_policy_enabled'=>true]);
+        $previous=app()->environment();app()->instance('env','production');
+        try {
+            $this->getJson($url.'?view=write')->assertNotFound();
+            // The real production environment also enforces CSRF on writes.
+            $csrf=\Illuminate\Support\Str::random(40);
+            $this->withSession(['_token'=>$csrf,'active_company_id'=>$company->id])
+                ->withHeader('X-CSRF-TOKEN',$csrf)->postJson($url,$payload)->assertNotFound();
+        } finally {app()->instance('env',$previous);}
+    }
 }
