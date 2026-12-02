@@ -316,6 +316,8 @@ final class SyntheticWarehouseTransfer
         $permission=in_array($action,['review','approve'],true)?'inventory.approve':'inventory.write';
         return $this->transaction($company,$actor,$permission,function() use($company,$actor,$documentKind,$documentId,$product,$warehouse,$location,$action,$expected) {
             $source=app(SyntheticCommercialDocumentChain::class)->inventorySourceProof($company,$actor,$documentKind,$documentId);
+            $prefix=($documentKind==='purchase_order'?'SYN-VAL-BP-':'SYN-VAL-BD-').$documentId.'-';
+            $this->require(!DB::table('qa_valuation_operations')->where('company_id',$company)->where('reference','like',$prefix.'%')->exists());
             $master=$this->product($company,$product);
             $this->require(DB::table('units_of_measure')->where('company_id',$company)
                 ->where('id',$master->unit_of_measure_id)->where('code','SYN-KOS')->exists());
@@ -342,6 +344,128 @@ final class SyntheticWarehouseTransfer
                 return $plan;
             }
             return $this->qaPlan($company,$input);
+        });
+    }
+
+    /** Separate batch reference namespace; old single-line operations cannot mix with batches. */
+    private function batchContext(int $company,int $actor,string $kind,int $id,string $batch,array $mapping,array $quantities): array
+    {
+        $this->require(in_array($kind,['purchase_order','delivery_note'],true) && $id>0 && $id<=999999999999 &&
+            (bool)preg_match('/^[0-9]{1,12}$/D',$batch));
+        $source=app(SyntheticCommercialDocumentChain::class)->inventoryBatchSourceProof($company,$actor,$kind,$id);
+        $receipt=$kind==='purchase_order';
+        $prefix=($receipt?'SYN-VAL-BP-':'SYN-VAL-BD-').$id.'-';
+        $reference=$prefix.$batch;
+        $this->require(!$this->qaOperation($company,($receipt?'SYN-VAL-PO-':'SYN-VAL-DN-').$id));
+        $items=$source['items'];$n=count($items);
+        $this->require(array_is_list($mapping) && count($mapping)===$n && array_is_list($quantities) && count($quantities)===$n);
+        $seen=[];$canonical=[];$any=false;
+        foreach ($mapping as $i=>$m) {
+            $this->require(is_array($m) && count($m)===3 && is_int($m['product']??null) && is_int($m['warehouse']??null) &&
+                is_int($m['location']??null) && min($m)>0 && !isset($seen[$m['product']]));
+            $master=$this->product($company,$m['product']);
+            $this->require(DB::table('units_of_measure')->where('company_id',$company)->where('id',$master->unit_of_measure_id)
+                ->where('code','SYN-KOS')->exists());
+            $this->location($company,$m['warehouse'],$m['location']);
+            $seen[$m['product']]=true;
+            $canonical[]=['product'=>$m['product'],'warehouse'=>$m['warehouse'],'location'=>$m['location']];
+            $q=$quantities[$i];
+            $this->require(is_int($q) && $q>=0 && $q<=$items[$i]['quantity'] && ($receipt || $q===$items[$i]['quantity']));
+            $any=$any||$q>0;
+        }
+        $this->require($any);
+        $input=['reference'=>$reference,'source'=>$source,'mapping'=>$canonical,'quantities'=>$quantities];
+        $rows=DB::table('qa_valuation_operations')->where('company_id',$company)->where('reference','like',$prefix.'%')
+            ->orderBy('id')->limit(101)->lockForUpdate()->get();
+        $this->require($rows->count()<=100);
+        $received=array_fill(0,$n,0);$current=null;
+        foreach ($rows as $row) {
+            $p=json_decode($row->plan,true,32,JSON_THROW_ON_ERROR);
+            $previous=$p['input']??null;
+            $this->require(is_array($previous) && ($previous['reference']??null)===$row->reference &&
+                ($previous['source']??null)===$source && ($previous['mapping']??null)===$canonical &&
+                is_array($previous['quantities']??null) && array_is_list($previous['quantities']) &&
+                count($previous['quantities'])===$n);
+            $this->qaStored($row,$company,$previous,$row->snapshot);
+            $this->require(in_array($row->status,['approved','applied'],true));
+            if ($row->reference===$reference) {
+                $this->require($previous===$input);
+                $current=$row;
+                continue;
+            }
+            // Only one pending approved batch; never mix a whole delivery with another batch.
+            $this->require($receipt && $row->status==='applied');
+            foreach ($previous['quantities'] as $i=>$q) {
+                $this->require(is_int($q) && $q>=0 && $q<=$items[$i]['quantity']);
+                $received[$i]+=$q;
+                $this->require($received[$i]<=$items[$i]['quantity']);
+            }
+        }
+        $this->require($current!==null || $rows->count()<100);
+        foreach ($quantities as $i=>$q) $this->require($q+$received[$i]<=$items[$i]['quantity']);
+        return [$input,$received,$current];
+    }
+
+    private function batchPlan(int $company,array $input,array $received): array
+    {
+        $receipt=$input['source']['kind']==='purchase_order';$lines=[];$remaining=[];
+        foreach ($input['mapping'] as $i=>$m) {
+            $item=$input['source']['items'][$i];$q=$input['quantities'][$i];
+            $remaining[]=$item['quantity']-$received[$i]-$q;
+            if ($q===0) continue;
+            $place=$this->location($company,$m['warehouse'],$m['location']);
+            $before=$this->qaPosition($company,$m['product'],$place);
+            $movement=$receipt?StockValuation::receipt($before['quantity'],$before['value'],$q*10000,$item['unitCents']*100):
+                StockValuation::issue($before['quantity'],$before['value'],$q*10000);
+            $lines[]=['lineNo'=>$i+1,'product'=>$m['product'],'before'=>$before,'after'=>$movement['after'],
+                'movementValue'=>$receipt?$movement['receivedValue']:$movement['issuedValue']];
+        }
+        $policy=DocumentApprovalPolicy::forCompany($company);
+        $type=$receipt?'receipt_note':'other_document';
+        $plan=['companyId'=>$company,'input'=>$input,'lines'=>$lines,'previouslyReceived'=>$received,'remaining'=>$remaining,
+            'policy'=>$policy,'documentType'=>$type,'requiresApproval'=>DocumentApprovalPolicy::requiresApproval($type,$policy['defaultMode'],$policy['overrides']),
+            'syntheticOnly'=>true,'stockChanged'=>false,'posted'=>false];
+        return $plan+['snapshot'=>hash('sha256',json_encode($plan,JSON_THROW_ON_ERROR))];
+    }
+
+    public function qaDocumentBatch(int $company,int $actor,string $kind,int $id,string $batch,array $mapping,array $quantities,
+        string $action,?string $expected=null): array
+    {
+        $this->qaGuard();
+        $this->require(in_array($action,['preview','review','approve','apply'],true) &&
+            (in_array($action,['preview','review'],true)?$expected===null:
+                (is_string($expected) && (bool)preg_match('/^[a-f0-9]{64}$/D',$expected))));
+        $permission=in_array($action,['review','approve'],true)?'inventory.approve':'inventory.write';
+        return $this->transaction($company,$actor,$permission,function() use($company,$actor,$kind,$id,$batch,$mapping,$quantities,$action,$expected) {
+            [$input,$received,$old]=$this->batchContext($company,$actor,$kind,$id,$batch,$mapping,$quantities);
+            if ($old && $old->status==='applied') {
+                $this->require($action==='apply' && (int)$old->applied_by===$actor);
+                return $this->qaStored($old,$company,$input,$expected)+['status'=>'applied','qaLedgerChanged'=>false,'replayed'=>true];
+            }
+            $plan=$this->batchPlan($company,$input,$received);
+            if ($old) $this->require($old->status==='approved' && $this->qaStored($old,$company,$input,$plan['snapshot'])===$plan);
+            if (in_array($action,['preview','review'],true)) return $plan;
+            $this->require(hash_equals($plan['snapshot'],$expected));
+            $record=['company_id'=>$company,'reference'=>$input['reference'],'snapshot'=>$expected,
+                'plan'=>json_encode($plan,JSON_THROW_ON_ERROR),'created_at'=>now(),'updated_at'=>now()];
+            if ($action==='approve') {
+                $this->require($plan['requiresApproval']);
+                if ($old) $this->require((int)$old->approved_by===$actor);
+                else DB::table('qa_valuation_operations')->insert($record+['status'=>'approved','approved_by'=>$actor]);
+                return $plan+['status'=>'approved'];
+            }
+            if ($plan['requiresApproval']) {
+                $this->require($old!==null);
+                $this->guard($company,(int)$old->approved_by,'inventory.approve');
+                $this->require(app(SyntheticCommercialDocumentChain::class)->inventoryBatchSourceProof(
+                    $company,(int)$old->approved_by,$kind,$id)===$input['source']);
+            } else $this->require($old===null);
+            foreach ($plan['lines'] as $line)
+                $this->qaSavePosition($company,$line['product'],$line['before'],$line['after']);
+            if ($old) $this->require(DB::table('qa_valuation_operations')->where('id',$old->id)->where('status','approved')
+                ->update(['status'=>'applied','applied_by'=>$actor,'updated_at'=>now()])===1);
+            else DB::table('qa_valuation_operations')->insert($record+['status'=>'applied','applied_by'=>$actor]);
+            return $plan+['status'=>'applied','qaLedgerChanged'=>true,'replayed'=>false];
         });
     }
 
