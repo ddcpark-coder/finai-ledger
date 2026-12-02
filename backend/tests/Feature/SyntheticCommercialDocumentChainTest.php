@@ -501,6 +501,26 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertDatabaseCount('inventory_reservations',0);
         $this->assertDatabaseCount('journals',0);
         $this->assertSame(2,DB::table('audit_logs')->where('event_type','synthetic_inventory.transfer_simulated')->count());
+
+        $this->denied(fn()=>$s->valuationPreview(...$args)); // no known cost basis
+        DB::table('inventory_balances')->where('id',$balance)->update(['average_cost'=>10]);
+        DB::table('inventory_balances')->where('company_id',$company->id)->where('warehouse_id',$b)->update(['average_cost'=>8]);
+        $v=$s->valuationPreview(...$args);
+        $this->assertSame(4250000000,$v['transferredValue']);
+        $this->assertSame(14925000000,$v['totalValueBefore']);
+        $this->assertSame($v['totalValueBefore'],$v['totalValueAfter']);
+        $this->assertSame(78750,$v['fromAfter']['quantity']);
+        $this->assertSame(77500,$v['toAfter']['quantity']);
+        $this->assertSame(90968,$v['toAfter']['averageCost']);
+        $receipt=$s->receiptValuationPreview($company->id,$writer->id,$product,$a,$al,50000,160000);
+        $this->assertSame(171250,$receipt['after']['quantity']);
+        $this->assertSame(20125000000,$receipt['after']['value']);
+        $this->assertFalse($receipt['stockChanged']);
+        $this->denied(fn()=>$s->receiptValuationPreview($company->id,$writer->id,$product,$c,$cl,50000,160000));
+        $this->assertSame($view,$s->availability($company->id,$reader->id,$product));
+        $this->assertDatabaseCount('inventory_movements',0);
+        $this->assertDatabaseCount('journals',0);
+
         $previous=app()->environment();app()->instance('env','production');
         try {$this->denied(fn()=>$s->availability($company->id,$reader->id,$product));}
         finally {app()->instance('env',$previous);}
