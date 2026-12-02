@@ -58,19 +58,21 @@ final class SyntheticPolicyInvoiceIssue
                 throw new \DomainException('Non-synthetic invoice line.');
         }
         IssuedInvoiceValidator::assertTotals((array)$invoice,$lines->map(fn($l)=>(array)$l));
-        $this->verifyLinkedSource($companyId,$actorId,$permission,$invoice,$lines);
+        $sourceProof=$this->verifyLinkedSource($companyId,$actorId,$permission,$invoice,$lines);
         $year=(int)substr((string)$invoice->issue_date,0,4);
         $sequence=DB::table('invoice_sequences')->where('company_id',$companyId)
             ->where('key','sales_invoice')->where('year',$year)->lockForUpdate()->first();
         if (!$sequence || $sequence->prefix!=='SYN-OUT-' || (int)$sequence->next_number<1 ||
             (int)$sequence->next_number>999999999999 || (int)$sequence->padding<1 || (int)$sequence->padding>12)
             throw new \DomainException('Dedicated synthetic sequence required.');
+        $snapshotParts=[$policy,$invoice,$lines,DB::table('audit_logs')->where('company_id',$companyId)
+            ->where('entity_type','issued_invoice')->where('entity_id',(string)$invoiceId)
+            ->whereIn('event_type',['synthetic_issued_invoice.draft_created','synthetic_issued_invoice.draft_edited'])->max('id')];
+        if ($sourceProof!==null) $snapshotParts[]=$sourceProof;
         return [
             'requiresApproval'=>DocumentApprovalPolicy::requiresApproval('issued_invoice',$policy['defaultMode'],$policy['overrides']),
             'policyVersion'=>$policy['version'],
-            'snapshot'=>hash('sha256',json_encode([$policy,$invoice,$lines,
-                DB::table('audit_logs')->where('company_id',$companyId)->where('entity_type','issued_invoice')
-                    ->where('entity_id',(string)$invoiceId)->whereIn('event_type',['synthetic_issued_invoice.draft_created','synthetic_issued_invoice.draft_edited'])->max('id')],JSON_THROW_ON_ERROR)),
+            'snapshot'=>hash('sha256',json_encode($snapshotParts,JSON_THROW_ON_ERROR)),
         ];
     }
 
@@ -213,11 +215,11 @@ final class SyntheticPolicyInvoiceIssue
         return $events->first();
     }
 
-    private function verifyLinkedSource(int $companyId,int $actorId,string $permission,object $invoice,iterable $lines): bool
+    private function verifyLinkedSource(int $companyId,int $actorId,string $permission,object $invoice,iterable $lines): ?string
     {
         $link=$this->sourceLink($companyId,(int)$invoice->id);
         $order=$invoice->sales_order_id??null;
-        if ($link===null && $order===null) return false;
+        if ($link===null && $order===null) return null;
         if ($link===null || $order===null) throw new \DomainException('Missing linked source proof.');
         $meta=json_decode($link->metadata,true,16,JSON_THROW_ON_ERROR);
         if (!is_int($meta['deliveryNoteId']??null) || $meta['deliveryNoteId']<1)
@@ -244,7 +246,7 @@ final class SyntheticPolicyInvoiceIssue
         }
         if (DB::table('issued_invoices')->where('company_id',$companyId)->where('sales_order_id',$order)
             ->where('id','<>',$invoice->id)->exists()) throw new \DomainException('Duplicate linked invoice.');
-        return true;
+        return hash('sha256',json_encode([$link->id,$meta,$source['sourceFingerprint']],JSON_THROW_ON_ERROR));
     }
 
     public function editDraft(int $companyId,int $invoiceId,int $actorId,string $expected,int $partnerId,string $issueDate,string $dueDate,array $items): array
