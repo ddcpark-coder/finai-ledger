@@ -328,4 +328,60 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertDatabaseCount('delivery_notes',0);
         $this->assertSame(3,$s->deliveryProgress($company->id,$writer->id,$o['documentId'])['lines'][0]['remaining']);
     }
+
+    public function test_partial_revision_is_atomic_and_cancelled_drafts_release_quantities(): void
+    {
+        $company=Company::create(['name'=>'Synthetic revisions','active'=>true]);
+        $writer=$this->actor($company,'revision-writer',['quotes.write','quotes.read','orders.write','orders.read']);
+        $approver=$this->actor($company,'revision-approver',['orders.approve']);
+        $other=Company::create(['name'=>'Synthetic other','active'=>true]);
+        $outsider=$this->actor($other,'revision-outsider',['orders.write','orders.read']);
+        DB::table('company_document_approval_policies')->insert(['company_id'=>$company->id,'default_mode'=>'direct',
+            'overrides'=>json_encode(['delivery_note'=>'approval_required']),'version'=>1]);
+        $s=app(SyntheticCommercialDocumentChain::class);
+        $q=$s->createDraft($company->id,$writer->id,'quote',$this->partner($company),'71','2026-11-10','2026-11-30',
+            [['quantity'=>10,'unitCents'=>10000,'taxPermille'=>220]]);
+        $s->release($company->id,$writer->id,'quote',$q['documentId'],$q['snapshot']);
+        $s->simulateCustomerAcceptance($company->id,$writer->id,$q['documentId']);
+        $o=$s->deriveDraft($company->id,$writer->id,'sales_order',$q['documentId'],'2026-11-11');
+        $oid=$o['documentId'];$s->release($company->id,$writer->id,'sales_order',$oid,$o['snapshot']);
+        $a=$s->derivePartialDelivery($company->id,$writer->id,$oid,'71','2026-11-12',[4]);
+        $id=$a['documentId'];
+        $s->approve($company->id,$approver->id,'delivery_note',$id,$a['snapshot']);
+        $this->denied(fn()=>$s->cancelPartialDelivery($company->id,$outsider->id,$id,$a['snapshot'],'no_longer_needed'));
+        $this->denied(fn()=>$s->revisePartialDelivery($company->id,$writer->id,$id,str_repeat('0',64),'72','2026-11-13',[6]));
+        $this->denied(fn()=>$s->revisePartialDelivery($company->id,$writer->id,$id,$a['snapshot'],'72','2026-11-13',[11]));
+        $this->assertDatabaseHas('delivery_notes',['id'=>$id,'status'=>'synthetic_draft']);
+        $this->assertDatabaseCount('delivery_notes',1);
+        $this->assertSame(6,$s->deliveryProgress($company->id,$writer->id,$oid)['lines'][0]['remaining']);
+        config(['sanctum.stateful'=>['localhost']]);
+        $this->withHeader('Origin','http://localhost');
+        $this->actingAs($writer,'web')->withSession(['active_company_id'=>$company->id]);
+        $url="/api/companies/{$company->id}/demo/commercial-documents/delivery_note";
+        $b=$this->postJson($url.'/'.$id.'/revise-partial',['snapshot'=>$a['snapshot'],'reference'=>'72',
+            'date'=>'2026-11-13','allocation'=>[6],'confirmed'=>true])->assertOk()->assertJsonPath('data.replacesId',$id)->json('data');
+        $new=$b['documentId'];
+        $this->assertDatabaseHas('delivery_notes',['id'=>$id,'status'=>'synthetic_cancelled']);
+        $this->assertDatabaseHas('delivery_note_lines',['delivery_note_id'=>$id,'quantity'=>4]);
+        $this->getJson($url.'/'.$id.'?view=write')->assertOk()->assertJsonPath('data.status','synthetic_cancelled');
+        $this->getJson($url.'/'.$new.'?view=write')->assertOk()->assertJsonPath('data.replacesId',$id)
+            ->assertJsonPath('data.approvalRecorded',false)->assertJsonPath('data.partialAllocation',[6]);
+        $this->denied(fn()=>$s->release($company->id,$writer->id,'delivery_note',$id,$a['snapshot']));
+        $this->denied(fn()=>$s->release($company->id,$writer->id,'delivery_note',$new,$b['snapshot']));
+        $p=$s->deliveryProgress($company->id,$writer->id,$oid);
+        $this->assertSame([$id],$p['cancelledDeliveryIds']);
+        $this->assertSame(4,$p['lines'][0]['remaining']);
+        $this->postJson($url.'/'.$new.'/cancel-partial',['snapshot'=>$b['snapshot'],'reason'=>'no_longer_needed','confirmed'=>true])
+            ->assertOk()->assertJsonPath('data.status','synthetic_cancelled');
+        $this->assertSame(10,$s->deliveryProgress($company->id,$writer->id,$oid)['lines'][0]['remaining']);
+        $this->assertDatabaseCount('delivery_notes',2);
+        $c=$s->derivePartialDelivery($company->id,$writer->id,$oid,'73','2026-11-14',[10]);
+        $s->approve($company->id,$approver->id,'delivery_note',$c['documentId'],$c['snapshot']);
+        $s->release($company->id,$writer->id,'delivery_note',$c['documentId'],$c['snapshot']);
+        $this->denied(fn()=>$s->cancelPartialDelivery($company->id,$writer->id,$c['documentId'],$c['snapshot'],'no_longer_needed'));
+        $this->assertDatabaseCount('delivery_receipts',0);
+        $this->assertDatabaseCount('issued_invoices',0);
+        DB::table('delivery_note_lines')->where('delivery_note_id',$id)->update(['quantity'=>5]);
+        $this->denied(fn()=>$s->deliveryProgress($company->id,$writer->id,$oid));
+    }
 }
