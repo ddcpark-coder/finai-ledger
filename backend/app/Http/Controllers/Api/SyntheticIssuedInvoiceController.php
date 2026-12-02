@@ -76,6 +76,22 @@ final class SyntheticIssuedInvoiceController
             $input['reference'],$input['issueDate'],$input['dueDate'],$this->items($input))+['companyId'=>$companyId]);
     }
 
+    public function fromDelivery(Request $request,int $companyId,SyntheticPolicyInvoiceIssue $service): JsonResponse
+    {
+        $actor=$this->actor($request,$companyId);
+        abort_unless(config('finai.synthetic_commercial_chain_enabled',false),404);
+        $input=$request->validate([
+            'deliveryId'=>['required','integer','min:1','max:9007199254740991'],
+            'reference'=>['required','string','regex:/^SYN-OUT-[0-9]{1,12}$/D'],
+            'issueDate'=>['required','date_format:Y-m-d'],
+            'dueDate'=>['required','date_format:Y-m-d'],
+            'confirmed'=>['required','accepted'],
+            'items'=>['prohibited'],'partnerId'=>['prohibited'],'totals'=>['prohibited'],
+        ]);
+        return $this->reply(fn()=>$service->createFromDelivery($companyId,$actor,(int)$input['deliveryId'],
+            $input['reference'],$input['issueDate'],$input['dueDate'])+['companyId'=>$companyId]);
+    }
+
     public function update(Request $request,int $companyId,int $invoiceId,SyntheticPolicyInvoiceIssue $service): JsonResponse
     {
         $actor=$this->actor($request,$companyId);$input=$this->draftInput($request,false);
