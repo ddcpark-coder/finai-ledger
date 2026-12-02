@@ -3,6 +3,7 @@
 namespace App\Application\IssuedInvoices;
 
 use App\Domain\Documents\DocumentApprovalPolicy;
+use App\Application\Documents\SyntheticCommercialDocumentChain;
 use App\Domain\IssuedInvoices\IssuedInvoiceValidator;
 use Illuminate\Support\Facades\DB;
 
@@ -57,6 +58,7 @@ final class SyntheticPolicyInvoiceIssue
                 throw new \DomainException('Non-synthetic invoice line.');
         }
         IssuedInvoiceValidator::assertTotals((array)$invoice,$lines->map(fn($l)=>(array)$l));
+        $this->verifyLinkedSource($companyId,$actorId,$permission,$invoice,$lines);
         $year=(int)substr((string)$invoice->issue_date,0,4);
         $sequence=DB::table('invoice_sequences')->where('company_id',$companyId)
             ->where('key','sales_invoice')->where('year',$year)->lockForUpdate()->first();
@@ -175,6 +177,76 @@ final class SyntheticPolicyInvoiceIssue
         },1);
     }
 
+    /** Convert a verified whole delivery exactly once; no client-supplied item values. */
+    public function createFromDelivery(int $companyId,int $actorId,int $deliveryId,string $reference,string $issueDate,string $dueDate): array
+    {
+        $this->guard($companyId,$actorId,'invoices.write');
+        return DB::transaction(function() use($companyId,$actorId,$deliveryId,$reference,$issueDate,$dueDate): array {
+            $this->lockCompany($companyId,$actorId);
+            $source=app(SyntheticCommercialDocumentChain::class)->invoiceHandoff($companyId,$actorId,$deliveryId);
+            [$header,$lines]=$this->draftValues($companyId,$source['partnerId'],$reference,$issueDate,$dueDate,$source['items']);
+            if ($issueDate<$source['deliveryDate'] ||
+                DB::table('issued_invoices')->where('company_id',$companyId)->where(function($q) use($source,$reference) {
+                    $q->where('sales_order_id',$source['salesOrderId'])->orWhere('external_ref',$reference);
+                })->exists()) throw new \DomainException('Delivery already invoiced or invalid invoice date/reference.');
+            foreach ($source['totals'] as $field=>$value)
+                if ($header[$field]!==$value) throw new \DomainException('Source totals differ.');
+            $id=DB::table('issued_invoices')->insertGetId($header+['company_id'=>$companyId,
+                'sales_order_id'=>$source['salesOrderId'],'service_date'=>$source['deliveryDate'],
+                'created_by'=>$actorId,'status'=>'draft','created_at'=>now(),'updated_at'=>now()]);
+            DB::table('issued_invoice_lines')->insert(array_map(fn($line)=>$line+['issued_invoice_id'=>$id],$lines));
+            $this->record($companyId,$actorId,$id,'synthetic_issued_invoice.draft_created',['syntheticOnly'=>true]);
+            $this->record($companyId,$actorId,$id,'synthetic_issued_invoice.source_linked',[
+                'quoteId'=>$source['quoteId'],'salesOrderId'=>$source['salesOrderId'],'deliveryNoteId'=>$deliveryId,
+                'sourceFingerprint'=>$source['sourceFingerprint']]);
+            return ['invoiceId'=>$id,'syntheticOnly'=>true,'status'=>'draft','sourceLinked'=>true]+
+                $this->snapshot($companyId,$id,$actorId,'invoices.write');
+        },1);
+    }
+
+    private function sourceLink(int $companyId,int $invoiceId): ?object
+    {
+        $events=DB::table('audit_logs')->where('company_id',$companyId)->where('entity_type','issued_invoice')
+            ->where('entity_id',(string)$invoiceId)->where('event_type','synthetic_issued_invoice.source_linked')
+            ->limit(2)->get();
+        if ($events->count()>1) throw new \DomainException('Ambiguous invoice source.');
+        return $events->first();
+    }
+
+    private function verifyLinkedSource(int $companyId,int $actorId,string $permission,object $invoice,iterable $lines): bool
+    {
+        $link=$this->sourceLink($companyId,(int)$invoice->id);
+        $order=$invoice->sales_order_id??null;
+        if ($link===null && $order===null) return false;
+        if ($link===null || $order===null) throw new \DomainException('Missing linked source proof.');
+        $meta=json_decode($link->metadata,true,16,JSON_THROW_ON_ERROR);
+        if (!is_int($meta['deliveryNoteId']??null) || $meta['deliveryNoteId']<1)
+            throw new \DomainException('Invalid linked source.');
+        $source=app(SyntheticCommercialDocumentChain::class)->invoiceSourceProof($companyId,$actorId,$meta['deliveryNoteId'],$permission);
+        if (($meta['quoteId']??null)!==$source['quoteId'] || ($meta['salesOrderId']??null)!==$source['salesOrderId'] ||
+            ($meta['sourceFingerprint']??null)!==$source['sourceFingerprint'] || (int)$order!==$source['salesOrderId'] ||
+            (int)$invoice->partner_id!==$source['partnerId'] || (string)$invoice->service_date!==$source['deliveryDate'] ||
+            (string)$invoice->issue_date<$source['deliveryDate'])
+            throw new \DomainException('Invoice source changed.');
+        [$header,$expected]=$this->draftValues($companyId,(int)$invoice->partner_id,$invoice->external_ref,
+            (string)$invoice->issue_date,(string)$invoice->due_date,$source['items']);
+        foreach (['net_amount','tax_amount','gross_amount'] as $field)
+            if (abs((float)$header[$field]-(float)$invoice->$field)>0.00001)
+                throw new \DomainException('Linked invoice totals changed.');
+        if (count($lines)!==count($expected)) throw new \DomainException('Linked invoice line count changed.');
+        foreach ($lines as $i=>$line) {
+            if ((int)$line->line_no!==$expected[$i]['line_no'] || $line->description!=='Synthetic invoice line' ||
+                $line->tax_code_id!==null || $line->revenue_account_id!==null || $line->cost_center_id!==null)
+                throw new \DomainException('Linked invoice line changed.');
+            foreach (['quantity','unit_price','discount_percent','tax_rate','net_amount','tax_amount','gross_amount'] as $field)
+                if (abs((float)$line->$field-(float)$expected[$i][$field])>0.00001)
+                    throw new \DomainException('Linked invoice item changed.');
+        }
+        if (DB::table('issued_invoices')->where('company_id',$companyId)->where('sales_order_id',$order)
+            ->where('id','<>',$invoice->id)->exists()) throw new \DomainException('Duplicate linked invoice.');
+        return true;
+    }
+
     public function editDraft(int $companyId,int $invoiceId,int $actorId,string $expected,int $partnerId,string $issueDate,string $dueDate,array $items): array
     {
         $this->guard($companyId,$actorId,'invoices.write');
@@ -182,6 +254,8 @@ final class SyntheticPolicyInvoiceIssue
             $s=$this->snapshot($companyId,$invoiceId,$actorId,'invoices.write');
             if (!hash_equals($s['snapshot'],$expected)) throw new \DomainException('Invoice or policy changed.');
             $invoice=DB::table('issued_invoices')->where('company_id',$companyId)->where('id',$invoiceId)->first();
+            if (($invoice->sales_order_id??null)!==null || $this->sourceLink($companyId,$invoiceId)!==null)
+                throw new \DomainException('Linked drafts cannot be edited in this pilot.');
             $this->syntheticPartner($companyId,(int)$invoice->partner_id);
             [$header,$lines]=$this->draftValues($companyId,$partnerId,$invoice->external_ref,$issueDate,$dueDate,$items);
             DB::table('issued_invoices')->where('company_id',$companyId)->where('id',$invoiceId)->update($header+['updated_at'=>now()]);
@@ -213,6 +287,7 @@ final class SyntheticPolicyInvoiceIssue
             $this->syntheticPartner($companyId,(int)$invoice->partner_id);
             $lines=DB::table('issued_invoice_lines')->where('issued_invoice_id',$invoiceId)->orderBy('line_no')->limit(101)->lockForUpdate()->get();
             if ($lines->count()<1 || $lines->count()>100) throw new \DomainException('Invalid synthetic lines.');
+            $this->verifyLinkedSource($companyId,$actorId,'invoices.write',$invoice,$lines);
             $proof=DB::table('audit_logs')->where('company_id',$companyId)->where('entity_type','issued_invoice')
                 ->where('entity_id',(string)$invoiceId)->where('event_type','synthetic_issued_invoice.policy_issued')->orderByDesc('id')->first();
             $metadata=$proof?json_decode($proof->metadata,true,16,JSON_THROW_ON_ERROR):[];
@@ -299,6 +374,7 @@ final class SyntheticPolicyInvoiceIssue
             return $s+['companyId'=>$companyId,'invoiceId'=>$invoiceId,'syntheticOnly'=>true,'status'=>'draft',
                 'reference'=>$invoice->external_ref,'partnerId'=>(int)$invoice->partner_id,'issueDate'=>(string)$invoice->issue_date,
                 'dueDate'=>(string)$invoice->due_date,'items'=>$items,'approvalRecorded'=>(bool)$approved,
+                'sourceLinked'=>($invoice->sales_order_id??null)!==null,
                 'net'=>$header['net_amount'],'tax'=>$header['tax_amount'],'gross'=>$header['gross_amount']];
         },1);
     }
