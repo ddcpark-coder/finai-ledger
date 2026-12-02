@@ -746,4 +746,82 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         foreach (['goods_receipts','inventory_balances','inventory_movements','inventory_reservations','journals'] as $table)
             $this->assertDatabaseCount($table,0);
     }
+
+    public function test_order_reservation_protects_material_and_cancelled_batch_approval_can_be_replaced(): void
+    {
+        $this->artisan('migrate',['--path'=>'database/migrations/2026_11_03_000016_create_inventory_tables.php','--force'=>true])->assertExitCode(0);
+        config(['finai.synthetic_warehouse_transfer_enabled'=>true,'finai.synthetic_persistent_valuation_enabled'=>true]);
+        $this->artisan('migrate',['--path'=>'tests/fixtures/valuation-migrations/2026_12_02_000001_create_qa_valuation_tables.php','--force'=>true])->assertExitCode(0);
+        $company=Company::create(['name'=>'Synthetic reservations','active'=>true]);
+        $other=Company::create(['name'=>'Synthetic foreign reservations','active'=>true]);
+        $writer=$this->actor($company,'reserve-writer',['procurement.read','procurement.write','quotes.write','quotes.read',
+            'orders.read','orders.write','inventory.read','inventory.write']);
+        $approver=$this->actor($company,'reserve-approver',['procurement.read','inventory.approve']);
+        $outsider=$this->actor($other,'reserve-outsider',['orders.read','inventory.write','inventory.read','inventory.approve','procurement.read']);
+        $partner=$this->partner($company);
+        $unit=DB::table('units_of_measure')->insertGetId(['company_id'=>$company->id,'code'=>'SYN-KOS','name'=>'Synthetic unit']);
+        $product=DB::table('products')->insertGetId(['company_id'=>$company->id,'unit_of_measure_id'=>$unit,
+            'sku'=>'SYN-STOCK-1','name'=>'Synthetic inventory product','track_inventory'=>true]);
+        $warehouse=DB::table('warehouses')->insertGetId(['company_id'=>$company->id,'code'=>'SYN-WH-1','name'=>'Synthetic A']);
+        $location=DB::table('warehouse_locations')->insertGetId(['warehouse_id'=>$warehouse,'code'=>'SYN-LOC-1']);
+        $map=[['product'=>$product,'warehouse'=>$warehouse,'location'=>$location]];
+        DB::table('company_document_approval_policies')->insert(['company_id'=>$company->id,'default_mode'=>'direct',
+            'overrides'=>json_encode(['receipt_note'=>'approval_required']),'version'=>1]);
+        $chain=app(SyntheticCommercialDocumentChain::class);
+        $s=app(\App\Application\Inventory\SyntheticWarehouseTransfer::class);
+        $po=$chain->createDraft($company->id,$writer->id,'purchase_order',$partner,'111','2026-11-10','2026-11-30',
+            [['quantity'=>20,'unitCents'=>1250,'taxPermille'=>220]]);
+        $chain->release($company->id,$writer->id,'purchase_order',$po['documentId'],$po['snapshot']);
+        $a=[$company->id,$writer->id,'purchase_order',$po['documentId'],'1',$map,[10]];
+        $p=$s->qaDocumentBatch(...[...$a,'preview']);
+        $ap=$a;$ap[1]=$approver->id;
+        $s->qaDocumentBatch(...[...$ap,'approve',$p['snapshot']]);
+        $s->qaDocumentBatch(...[...$a,'apply',$p['snapshot']]);
+        $q=$chain->createDraft($company->id,$writer->id,'quote',$partner,'111','2026-11-10','2026-11-30',
+            [['quantity'=>6,'unitCents'=>2000,'taxPermille'=>220]]);
+        $chain->release($company->id,$writer->id,'quote',$q['documentId'],$q['snapshot']);
+        $chain->simulateCustomerAcceptance($company->id,$writer->id,$q['documentId']);
+        $o=$chain->deriveDraft($company->id,$writer->id,'sales_order',$q['documentId'],'2026-11-11');
+        $oid=$o['documentId'];
+        $this->denied(fn()=>$s->qaOrderReservation($company->id,$writer->id,$oid,$map,'preview'));
+        $chain->release($company->id,$writer->id,'sales_order',$oid,$o['snapshot']);
+        $issue=[$company->id,$writer->id,$product,'issue',$warehouse,$location,50000,null,null,null,'SYN-VAL-111'];
+        $oldIssue=$s->qaPreview(...$issue);
+        $b=$a;$b[4]='2';$b[6]=[10];
+        $pending=$s->qaDocumentBatch(...[...$b,'preview']);
+        $bp=$b;$bp[1]=$approver->id;
+        $s->qaDocumentBatch(...[...$bp,'approve',$pending['snapshot']]);
+        $plan=$s->qaOrderReservation($company->id,$writer->id,$oid,$map,'preview');
+        $this->assertSame(40000,$plan['lines'][0]['availableAfter']);
+        $this->denied(fn()=>$s->qaOrderReservation($company->id,$outsider->id,$oid,$map,'reserve',$plan['snapshot']));
+        $this->assertFalse($s->qaOrderReservation($company->id,$writer->id,$oid,$map,'reserve',$plan['snapshot'])['replayed']);
+        $this->assertTrue($s->qaOrderReservation($company->id,$writer->id,$oid,$map,'reserve',$plan['snapshot'])['replayed']);
+        $v=$s->qaAvailability($company->id,$writer->id,$product,$warehouse,$location);
+        $this->assertSame(100000,$v['quantity']);$this->assertSame(60000,$v['reserved']);
+        $this->assertSame(40000,$v['available']);$this->assertSame(12500000000,$v['value']);
+        $this->denied(fn()=>$s->qaApply(...[...$issue,$oldIssue['snapshot']]));
+        $this->denied(fn()=>$s->qaPreview(...$issue));
+        $this->denied(fn()=>$s->qaDocumentBatch(...[...$b,'apply',$pending['snapshot']]));
+        $ref=$pending['input']['reference'];
+        $this->denied(fn()=>$s->qaCancelBatchApproval($company->id,$writer->id,$ref,$pending['snapshot']));
+        $this->denied(fn()=>$s->qaCancelBatchApproval($company->id,$outsider->id,$ref,$pending['snapshot']));
+        $this->assertSame('cancelled',$s->qaCancelBatchApproval($company->id,$approver->id,$ref,$pending['snapshot'])['status']);
+        $this->denied(fn()=>$s->qaDocumentBatch(...[...$b,'apply',$pending['snapshot']]));
+        $b[4]='3';$bp=$b;$bp[1]=$approver->id;
+        $fresh=$s->qaDocumentBatch(...[...$b,'preview']);
+        $s->qaDocumentBatch(...[...$bp,'approve',$fresh['snapshot']]);
+        $s->qaDocumentBatch(...[...$b,'apply',$fresh['snapshot']]);
+        $v=$s->qaAvailability($company->id,$writer->id,$product,$warehouse,$location);
+        $this->assertSame(140000,$v['available']);
+        $this->assertSame('released',$s->qaReleaseReservation($company->id,$writer->id,$oid,$plan['snapshot'])['status']);
+        $this->denied(fn()=>$s->qaReleaseReservation($company->id,$writer->id,$oid,$plan['snapshot']));
+        $this->denied(fn()=>$s->qaOrderReservation($company->id,$writer->id,$oid,$map,'reserve',$plan['snapshot']));
+        $v=$s->qaAvailability($company->id,$writer->id,$product,$warehouse,$location);
+        $this->assertSame(200000,$v['available']);$this->assertSame(0,$v['reserved']);
+        $this->assertSame(25000000000,$v['value']);
+        $this->assertSame(1,DB::table('audit_logs')->where('event_type','synthetic_inventory.reservation_released')->count());
+        $this->assertSame(1,DB::table('audit_logs')->where('event_type','synthetic_inventory.batch_approval_cancelled')->count());
+        foreach (['goods_receipts','inventory_balances','inventory_movements','inventory_reservations','journals'] as $table)
+            $this->assertDatabaseCount($table,0);
+    }
 }
