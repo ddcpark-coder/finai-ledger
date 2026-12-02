@@ -316,6 +316,9 @@ final class SyntheticWarehouseTransfer
         $permission=in_array($action,['review','approve'],true)?'inventory.approve':'inventory.write';
         return $this->transaction($company,$actor,$permission,function() use($company,$actor,$documentKind,$documentId,$product,$warehouse,$location,$action,$expected) {
             $source=app(SyntheticCommercialDocumentChain::class)->inventorySourceProof($company,$actor,$documentKind,$documentId);
+            $master=$this->product($company,$product);
+            $this->require(DB::table('units_of_measure')->where('company_id',$company)
+                ->where('id',$master->unit_of_measure_id)->where('code','SYN-KOS')->exists());
             $item=$source['item'];
             $receipt=$documentKind==='purchase_order';
             // Quantity is whole units; price is net cents, not gross or tax.
