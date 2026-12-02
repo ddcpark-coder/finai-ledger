@@ -78,6 +78,12 @@ final class SyntheticCommercialController
             'items'=>['prohibited'],'partnerId'=>['prohibited'],'totals'=>['prohibited']]);
         return $this->reply(fn()=>$s->deriveDraft($companyId,$actor,$kind,(int)$input['sourceId'],$input['date']));
     }
+    public function invoiceProgress(Request $request,int $companyId,int $documentId,\App\Application\IssuedInvoices\SyntheticPolicyInvoiceIssue $s): JsonResponse
+    {
+        $actor=$this->actor($request,$companyId);
+        abort_unless(config('finai.synthetic_issued_invoice_policy_enabled',false),404);
+        return $this->reply(fn()=>$s->orderInvoiceProgress($companyId,$actor,$documentId));
+    }
     public function progress(Request $request,int $companyId,int $documentId,SyntheticCommercialDocumentChain $s): JsonResponse
     {
         $actor=$this->actor($request,$companyId);
