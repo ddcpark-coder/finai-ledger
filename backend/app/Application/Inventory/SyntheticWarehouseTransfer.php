@@ -137,8 +137,10 @@ final class SyntheticWarehouseTransfer
         return $this->transaction($company,$actor,'inventory.write',function() use($company,$actor,$product,$fw,$fl,$tw,$tl,$quantity,$reference,$expected) {
             $p=$this->previewLocked($company,$product,$fw,$fl,$tw,$tl,$quantity,$reference);
             $this->require(hash_equals($p['snapshot'],$expected));
+            $approval=$this->prior($company,$reference,'synthetic_inventory.transfer_approved');
+            // A reference with approval history cannot be repurposed after a policy change.
+            if ($approval!==null) $this->require(json_decode($approval->metadata,true,16,JSON_THROW_ON_ERROR)===$p);
             if ($p['requiresApproval']) {
-                $approval=$this->prior($company,$reference,'synthetic_inventory.transfer_approved');
                 $this->require($approval!==null && json_decode($approval->metadata,true,16,JSON_THROW_ON_ERROR)===$p);
                 $this->guard($company,(int)$approval->actor_user_id,'inventory.approve');
             }
