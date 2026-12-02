@@ -5,9 +5,7 @@ namespace Tests\Feature;
 use App\Application\IssuedInvoices\SyntheticPolicyInvoiceIssue;
 use App\Models\Company;
 use App\Models\User;
-use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 final class SyntheticPolicyInvoiceIssueTest extends TestCase
@@ -15,11 +13,9 @@ final class SyntheticPolicyInvoiceIssueTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        Schema::create('partners',function(Blueprint $t):void {
-            $t->id(); $t->unsignedBigInteger('company_id');
-        });
         foreach ([
             '2026_11_01_000002_create_accounting_core_tables.php',
+            '2026_11_02_000003_create_partners_tables.php',
             '2026_11_02_000006_create_issued_invoice_tables.php',
             '2026_12_01_000027_create_company_document_approval_policies.php',
         ] as $migration) {
@@ -44,7 +40,7 @@ final class SyntheticPolicyInvoiceIssueTest extends TestCase
 
     private function fixture(Company $company,User $actor): int
     {
-        $partner=DB::table('partners')->insertGetId(['company_id'=>$company->id]);
+        $partner=DB::table('partners')->insertGetId(['company_id'=>$company->id,'name'=>'Synthetic issued invoice partner']);
         DB::table('invoice_sequences')->insert([
             'company_id'=>$company->id,'key'=>'sales_invoice','year'=>2026,'prefix'=>'SYN-OUT-','next_number'=>1,'padding'=>4,
         ]);
@@ -156,5 +152,71 @@ final class SyntheticPolicyInvoiceIssueTest extends TestCase
         }
         DB::table('invoice_sequences')->where('company_id',$company->id)->update(['next_number'=>1,'padding'=>4]);
         $this->assertSame('SYN-OUT-0001',$service->issue($company->id,$id,$writer->id,$preview['snapshot'])['number']);
+    }
+
+    public function test_create_edit_issue_simulate_and_replay_direct_mode(): void
+    {
+        $company=Company::create(['name'=>'Synthetic lifecycle','active'=>true]);
+        $foreign=Company::create(['name'=>'Synthetic foreign','active'=>true]);
+        $writer=$this->actor($company,'life-writer',['invoices.write']);
+        $outsider=$this->actor($foreign,'life-outsider',['invoices.write']);
+        $partner=DB::table('partners')->insertGetId(['company_id'=>$company->id,'name'=>'Synthetic issued invoice partner']);
+        $other=DB::table('partners')->insertGetId(['company_id'=>$foreign->id,'name'=>'Synthetic issued invoice partner']);
+        $unmarked=DB::table('partners')->insertGetId(['company_id'=>$company->id,'name'=>'Other test partner']);
+        DB::table('invoice_sequences')->insert(['company_id'=>$company->id,'key'=>'sales_invoice','year'=>2026,'prefix'=>'SYN-OUT-','next_number'=>1,'padding'=>4]);
+        $this->policy($company,'direct');
+        $service=app(SyntheticPolicyInvoiceIssue::class);
+        $items=[['quantity'=>2,'unitCents'=>27500,'taxPermille'=>220]];
+        foreach ([$other,$unmarked] as $badPartner)
+            $this->denied(fn()=>$service->createDraft($company->id,$writer->id,$badPartner,'SYN-OUT-12','2026-11-10','2026-11-30',$items));
+        $this->denied(fn()=>$service->createDraft($company->id,$writer->id,$partner,'SYN-OUT-12','2026-11-31','2026-12-01',$items));
+        $this->denied(fn()=>$service->createDraft($company->id,$writer->id,$partner,'SYN-OUT-12','2026-11-10','2026-11-30',[['quantity'=>0,'unitCents'=>1,'taxPermille'=>220]]));
+        $draft=$service->createDraft($company->id,$writer->id,$partner,'SYN-OUT-12','2026-11-10','2026-11-30',$items);
+        $id=$draft['invoiceId'];
+        $this->assertFalse($draft['requiresApproval']);
+        $this->assertDatabaseHas('issued_invoices',['id'=>$id,'net_amount'=>550,'tax_amount'=>121,'gross_amount'=>671,'number'=>null]);
+        $this->denied(fn()=>$service->createDraft($company->id,$writer->id,$partner,'SYN-OUT-12','2026-11-10','2026-11-30',$items));
+        $this->denied(fn()=>$service->simulateDelivery($company->id,$id,$writer->id));
+        $changed=$service->editDraft($company->id,$id,$writer->id,$draft['snapshot'],$partner,'2026-11-10','2026-12-01',$items);
+        $reverted=$service->editDraft($company->id,$id,$writer->id,$changed['snapshot'],$partner,'2026-11-10','2026-11-30',$items);
+        $this->assertNotSame($draft['snapshot'],$reverted['snapshot']);
+        $this->denied(fn()=>$service->issue($company->id,$id,$writer->id,$draft['snapshot']));
+        $this->denied(fn()=>$service->editDraft($company->id,$id,$outsider->id,$reverted['snapshot'],$partner,'2026-11-10','2026-11-30',$items));
+        $this->assertSame('SYN-OUT-0001',$service->issue($company->id,$id,$writer->id,$reverted['snapshot'])['number']);
+        $this->denied(fn()=>$service->simulateDelivery($company->id,$id,$outsider->id));
+        $this->denied(fn()=>$service->editDraft($company->id,$id,$writer->id,$reverted['snapshot'],$partner,'2026-11-10','2026-11-30',$items));
+        $sent=$service->simulateDelivery($company->id,$id,$writer->id);
+        $this->assertSame($sent,$service->simulateDelivery($company->id,$id,$writer->id));
+        $this->assertFalse($sent['sent']);
+        $this->assertFalse($sent['posted']);
+        $this->assertDatabaseCount('invoice_deliveries',1);
+        $this->assertDatabaseHas('invoice_deliveries',['id'=>$sent['deliveryId'],'channel'=>'synthetic','status'=>'simulated','recipient'=>null]);
+        $this->assertDatabaseHas('issued_invoices',['id'=>$id,'status'=>'issued','sent_at'=>null,'journal_id'=>null]);
+        $this->assertDatabaseCount('journals',0);
+        DB::table('issued_invoices')->where('id',$id)->update(['due_date'=>'2026-12-10']);
+        $this->denied(fn()=>$service->simulateDelivery($company->id,$id,$writer->id));
+    }
+
+    public function test_approval_only_actor_can_review_and_edit_invalidates_approval(): void
+    {
+        $company=Company::create(['name'=>'Synthetic approval','active'=>true]);
+        $writer=$this->actor($company,'life-editor',['invoices.write']);
+        $approver=$this->actor($company,'life-approver',['invoices.approve']);
+        $id=$this->fixture($company,$writer);
+        $partner=DB::table('issued_invoices')->where('id',$id)->value('partner_id');
+        $this->policy($company,'approval_required');
+        $service=app(SyntheticPolicyInvoiceIssue::class);
+        $before=$service->approvalPreview($company->id,$id,$approver->id);
+        $this->assertTrue($before['requiresApproval']);
+        $this->denied(fn()=>$service->approvalPreview($company->id,$id,$writer->id));
+        $service->approve($company->id,$id,$approver->id,$before['snapshot']);
+        $after=$service->editDraft($company->id,$id,$writer->id,$before['snapshot'],(int)$partner,'2026-11-10','2026-11-30',
+            [['quantity'=>1,'unitCents'=>55000,'taxPermille'=>220]]);
+        $this->denied(fn()=>$service->issue($company->id,$id,$writer->id,$after['snapshot']));
+        $service->approve($company->id,$id,$approver->id,$after['snapshot']);
+        $service->issue($company->id,$id,$writer->id,$after['snapshot']);
+        DB::table('company_document_approval_policies')->where('company_id',$company->id)->update(['version'=>2]);
+        $this->denied(fn()=>$service->simulateDelivery($company->id,$id,$writer->id));
+        $this->assertDatabaseCount('invoice_deliveries',0);
     }
 }
