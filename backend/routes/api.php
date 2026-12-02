@@ -98,6 +98,11 @@ Route::middleware(['auth:web','verified',RequirePrivilegedTwoFactor::class,'thro
         [SyntheticLedgerScenarioController::class, 'advance'])->whereNumber('companyId');
 
 
+    Route::get('/companies/{companyId}/demo/commercial-documents/sales_order/{documentId}/delivery-progress',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'progress'])->whereNumber('companyId')->whereNumber('documentId');
+    Route::post('/companies/{companyId}/demo/commercial-documents/delivery_note/partial',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'partialDelivery'])->whereNumber('companyId');
+
     // R3.2B2: synthetic commercial workspace, local/testing only.
     Route::get('/companies/{companyId}/demo/commercial-documents/{kind}',
         [\App\Http\Controllers\Api\SyntheticCommercialController::class,'index'])->whereNumber('companyId')->whereIn('kind',['quote','proforma_invoice','sales_order','purchase_order','delivery_note']);
