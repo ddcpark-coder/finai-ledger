@@ -5,6 +5,7 @@ import CompanyMemberDirectory from "./CompanyMemberDirectory";
 import DocumentApprovalSettings from "./DocumentApprovalSettings";
 import ApprovedInvoiceReview from "./ApprovedInvoiceReview";
 import PendingInvoiceReview from "./PendingInvoiceReview";
+import IssuedInvoicePilot from "./IssuedInvoicePilot";
 import {authApiConfigured,authRequest,fetchAuthMe,fetchActiveCompany,selectActiveCompany} from "../lib/authGateway";
 
 export default function AuthWorkspace(){
@@ -230,6 +231,10 @@ export default function AuthWorkspace(){
         {process.env.NEXT_PUBLIC_FINAI_DOCUMENT_APPROVAL_SETTINGS_ENABLED==="true"&&companyStatus==="ready"&&activeCompany&&
           ["owner","admin"].includes(activeCompany.role)&&activeCompany.permissions?.includes("settings.manage")&&
           <DocumentApprovalSettings key={activeCompany.id} companyId={Number(activeCompany.id)}/>}
+        {process.env.NEXT_PUBLIC_FINAI_SYNTHETIC_ISSUED_INVOICES_ENABLED==="true"&&companyStatus==="ready"&&activeCompany&&
+          (activeCompany.permissions?.includes("invoices.write")||activeCompany.permissions?.includes("invoices.approve"))&&
+          <IssuedInvoicePilot key={"issued:"+activeCompany.id} companyId={Number(activeCompany.id)}
+            canWrite={activeCompany.permissions.includes("invoices.write")} canApprove={activeCompany.permissions.includes("invoices.approve")}/>}
         <button className="primary" disabled={busy} onClick={logout}>Varna odjava</button>
       </>}
       {error&&<div className="error" role="alert">{error}</div>}
