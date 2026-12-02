@@ -98,6 +98,20 @@ Route::middleware(['auth:web','verified',RequirePrivilegedTwoFactor::class,'thro
         [SyntheticLedgerScenarioController::class, 'advance'])->whereNumber('companyId');
 
 
+    // R3.2B2: synthetic commercial workspace, local/testing only.
+    Route::get('/companies/{companyId}/demo/commercial-documents/{kind}',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'index'])->whereNumber('companyId')->whereIn('kind',['quote','proforma_invoice','sales_order','purchase_order','delivery_note']);
+    Route::post('/companies/{companyId}/demo/commercial-documents/{kind}',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'store'])->whereNumber('companyId')->whereIn('kind',['quote','proforma_invoice','sales_order','purchase_order','delivery_note']);
+    Route::post('/companies/{companyId}/demo/commercial-documents/{kind}/derive',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'derive'])->whereNumber('companyId')->whereIn('kind',['quote','proforma_invoice','sales_order','purchase_order','delivery_note']);
+    Route::get('/companies/{companyId}/demo/commercial-documents/{kind}/{documentId}',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'show'])->whereNumber('companyId')->whereIn('kind',['quote','proforma_invoice','sales_order','purchase_order','delivery_note'])->whereNumber('documentId');
+    Route::put('/companies/{companyId}/demo/commercial-documents/{kind}/{documentId}',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'update'])->whereNumber('companyId')->whereIn('kind',['quote','proforma_invoice','sales_order','purchase_order','delivery_note'])->whereNumber('documentId');
+    Route::post('/companies/{companyId}/demo/commercial-documents/{kind}/{documentId}/action',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'action'])->whereNumber('companyId')->whereIn('kind',['quote','proforma_invoice','sales_order','purchase_order','delivery_note'])->whereNumber('documentId');
+
     // R3.1C7: synthetic issued invoice workspace, disabled outside local/testing.
     Route::get('/companies/{companyId}/demo/issued-invoices',
         [\App\Http\Controllers\Api\SyntheticIssuedInvoiceController::class,'index'])->whereNumber('companyId');
