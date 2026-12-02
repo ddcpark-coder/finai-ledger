@@ -285,14 +285,26 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->denied(fn()=>$s->release($company->id,$writer->id,'delivery_note',$a['documentId'],$a['snapshot']));
         $s->approve($company->id,$approver->id,'delivery_note',$a['documentId'],$a['snapshot']);
         $s->release($company->id,$writer->id,'delivery_note',$a['documentId'],$a['snapshot']);
+        $overview=$invoices->orderInvoiceProgress($company->id,$writer->id,$oid);
+        $this->assertSame(1,$overview['releasedDeliveries']);
+        $this->assertSame(1,$overview['withoutInvoice']);
+        $this->assertSame(0,$overview['draftInvoices']);
+        $this->denied(fn()=>$invoices->orderInvoiceProgress($company->id,$outsider->id,$oid));
         $first=$invoices->createFromDelivery($company->id,$writer->id,$a['documentId'],'SYN-OUT-51','2026-11-12','2026-11-30');
         $this->denied(fn()=>$invoices->createFromDelivery($company->id,$writer->id,$a['documentId'],'SYN-OUT-53','2026-11-12','2026-11-30'));
         $b=$s->derivePartialDelivery($company->id,$writer->id,$oid,'52','2026-11-13',[6,5]);
         $s->approve($company->id,$approver->id,'delivery_note',$b['documentId'],$b['snapshot']);
         $s->release($company->id,$writer->id,'delivery_note',$b['documentId'],$b['snapshot']);
         $second=$invoices->createFromDelivery($company->id,$writer->id,$b['documentId'],'SYN-OUT-52','2026-11-13','2026-11-30');
+        $this->getJson($base.'/sales_order/'.$oid.'/invoice-progress')->assertOk()
+            ->assertJsonPath('data.releasedDeliveries',2)->assertJsonPath('data.draftInvoices',2)
+            ->assertJsonPath('data.issuedInvoices',0)->assertJsonPath('data.withoutInvoice',0);
         $this->assertSame('SYN-OUT-0001',$invoices->issue($company->id,$first['invoiceId'],$writer->id,$first['snapshot'])['number']);
         $this->assertSame('SYN-OUT-0002',$invoices->issue($company->id,$second['invoiceId'],$writer->id,$second['snapshot'])['number']);
+        $this->getJson($base.'/sales_order/'.$oid.'/invoice-progress')->assertOk()
+            ->assertJsonPath('data.draftInvoices',0)->assertJsonPath('data.issuedInvoices',2)
+            ->assertJsonPath('data.invoices.0.deliveryId',$a['documentId'])
+            ->assertJsonPath('data.invoices.1.deliveryId',$b['documentId']);
         $this->assertDatabaseCount('issued_invoices',2);
         $this->assertDatabaseHas('issued_invoices',['id'=>$first['invoiceId'],'gross_amount'=>488]);
         $this->assertDatabaseHas('issued_invoices',['id'=>$second['invoiceId'],'gross_amount'=>841.5]);
