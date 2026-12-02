@@ -596,4 +596,78 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         config(['finai.synthetic_persistent_valuation_enabled'=>false]);
         $this->denied(fn()=>$s->qaReadPosition($company->id,$writer->id,$product,$a,$al));
     }
+
+    public function test_document_linked_qa_valuation_uses_source_quantities_net_cost_and_unique_references(): void
+    {
+        $this->artisan('migrate',['--path'=>'database/migrations/2026_11_03_000016_create_inventory_tables.php','--force'=>true])->assertExitCode(0);
+        config(['finai.synthetic_warehouse_transfer_enabled'=>true,'finai.synthetic_persistent_valuation_enabled'=>true]);
+        $this->artisan('migrate',['--path'=>'tests/fixtures/valuation-migrations/2026_12_02_000001_create_qa_valuation_tables.php','--force'=>true])->assertExitCode(0);
+        $company=Company::create(['name'=>'Synthetic linked valuation','active'=>true]);
+        $other=Company::create(['name'=>'Synthetic foreign valuation','active'=>true]);
+        $writer=$this->actor($company,'linked-stock-writer',['procurement.read','procurement.write','quotes.write','quotes.read',
+            'orders.read','orders.write','inventory.read','inventory.write']);
+        $approver=$this->actor($company,'linked-stock-approver',['procurement.read','inventory.approve']);
+        $outsider=$this->actor($other,'linked-stock-outsider',['procurement.read','inventory.write']);
+        $partner=$this->partner($company);
+        $unit=DB::table('units_of_measure')->insertGetId(['company_id'=>$company->id,'code'=>'SYN-KOS','name'=>'Synthetic unit']);
+        $product=DB::table('products')->insertGetId(['company_id'=>$company->id,'unit_of_measure_id'=>$unit,
+            'sku'=>'SYN-STOCK-1','name'=>'Synthetic inventory product','track_inventory'=>true]);
+        $otherProduct=DB::table('products')->insertGetId(['company_id'=>$company->id,'unit_of_measure_id'=>$unit,
+            'sku'=>'SYN-STOCK-2','name'=>'Synthetic inventory product','track_inventory'=>true]);
+        $warehouse=DB::table('warehouses')->insertGetId(['company_id'=>$company->id,'code'=>'SYN-WH-1','name'=>'Synthetic A']);
+        $location=DB::table('warehouse_locations')->insertGetId(['warehouse_id'=>$warehouse,'code'=>'SYN-LOC-1']);
+        DB::table('company_document_approval_policies')->insert(['company_id'=>$company->id,'default_mode'=>'direct',
+            'overrides'=>json_encode(['receipt_note'=>'approval_required']),'version'=>1]);
+        $chain=app(SyntheticCommercialDocumentChain::class);
+        $s=app(\App\Application\Inventory\SyntheticWarehouseTransfer::class);
+        $po=$chain->createDraft($company->id,$writer->id,'purchase_order',$partner,'91','2026-11-10','2026-11-30',
+            [['quantity'=>10,'unitCents'=>1250,'taxPermille'=>220]]);
+        $id=$po['documentId'];$args=[$company->id,$writer->id,'purchase_order',$id,$product,$warehouse,$location];
+        $this->denied(fn()=>$s->qaDocumentAction(...[...$args,'preview']));
+        $chain->release($company->id,$writer->id,'purchase_order',$id,$po['snapshot']);
+        $p=$s->qaDocumentAction(...[...$args,'preview']);
+        $this->assertSame(100000,$p['input']['quantity']);
+        $this->assertSame(125000,$p['input']['cost']);
+        $this->assertSame(12500000000,$p['movementValue']);
+        $this->assertTrue($p['requiresApproval']);
+        $this->denied(fn()=>$s->qaDocumentAction(...[...$args,'apply',$p['snapshot']]));
+        $ap=$args;$ap[1]=$approver->id;
+        $this->assertSame($p,$s->qaDocumentAction(...[...$ap,'review']));
+        $s->qaDocumentAction(...[...$ap,'approve',$p['snapshot']]);
+        $bad=$args;$bad[4]=$otherProduct;
+        $this->denied(fn()=>$s->qaDocumentAction(...[...$bad,'apply',$p['snapshot']]));
+        $foreign=$args;$foreign[1]=$outsider->id;
+        $this->denied(fn()=>$s->qaDocumentAction(...[...$foreign,'apply',$p['snapshot']]));
+        $this->assertTrue($s->qaDocumentAction(...[...$args,'apply',$p['snapshot']])['qaLedgerChanged']);
+        $this->assertTrue($s->qaDocumentAction(...[...$args,'apply',$p['snapshot']])['replayed']);
+        $this->denied(fn()=>$s->qaDocumentAction(...[...$bad,'preview']));
+        $this->denied(fn()=>$s->qaPreview($company->id,$writer->id,$product,'receipt',$warehouse,$location,
+            100000,125000,null,null,$p['input']['reference']));
+        $q=$chain->createDraft($company->id,$writer->id,'quote',$partner,'91','2026-11-10','2026-11-30',
+            [['quantity'=>4,'unitCents'=>2000,'taxPermille'=>220]]);
+        $chain->release($company->id,$writer->id,'quote',$q['documentId'],$q['snapshot']);
+        $chain->simulateCustomerAcceptance($company->id,$writer->id,$q['documentId']);
+        $o=$chain->deriveDraft($company->id,$writer->id,'sales_order',$q['documentId'],'2026-11-11');
+        $chain->release($company->id,$writer->id,'sales_order',$o['documentId'],$o['snapshot']);
+        $d=$chain->derivePartialDelivery($company->id,$writer->id,$o['documentId'],'91','2026-11-12',[4]);
+        $chain->release($company->id,$writer->id,'delivery_note',$d['documentId'],$d['snapshot']);
+        $out=[$company->id,$writer->id,'delivery_note',$d['documentId'],$product,$warehouse,$location];
+        $dp=$s->qaDocumentAction(...[...$out,'preview']);
+        $this->assertSame(5000000000,$dp['movementValue']); // stock cost, not selling price
+        $this->assertFalse($dp['requiresApproval']);
+        DB::table('delivery_note_lines')->where('delivery_note_id',$d['documentId'])->update(['quantity'=>3]);
+        $this->denied(fn()=>$s->qaDocumentAction(...[...$out,'apply',$dp['snapshot']]));
+        DB::table('delivery_note_lines')->where('delivery_note_id',$d['documentId'])->update(['quantity'=>4]);
+        $this->assertTrue($s->qaDocumentAction(...[...$out,'apply',$dp['snapshot']])['qaLedgerChanged']);
+        $state=$s->qaReadPosition($company->id,$writer->id,$product,$warehouse,$location);
+        $this->assertSame(60000,$state['quantity']);
+        $this->assertSame(7500000000,$state['value']);
+        $this->assertDatabaseCount('qa_valuation_operations',2);
+        foreach (['goods_receipts','inventory_balances','inventory_movements','inventory_reservations','journals','issued_invoices'] as $table)
+            $this->assertDatabaseCount($table,0);
+        $multi=$chain->createDraft($company->id,$writer->id,'purchase_order',$partner,'92','2026-11-10','2026-11-30',
+            [['quantity'=>1,'unitCents'=>100,'taxPermille'=>220],['quantity'=>1,'unitCents'=>200,'taxPermille'=>220]]);
+        $chain->release($company->id,$writer->id,'purchase_order',$multi['documentId'],$multi['snapshot']);
+        $this->denied(fn()=>$s->qaDocumentAction($company->id,$writer->id,'purchase_order',$multi['documentId'],$product,$warehouse,$location,'preview'));
+    }
 }
