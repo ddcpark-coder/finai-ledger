@@ -235,6 +235,74 @@ final class SyntheticPolicyInvoiceIssue
         },1);
     }
 
+    /** Narrow, bounded synthetic workspace; no real partner details. */
+    public function workspace(int $companyId,int $actorId,string $permission): array
+    {
+        if (!in_array($permission,['invoices.write','invoices.approve'],true))
+            throw new \DomainException('Invalid workspace permission.');
+        $this->guard($companyId,$actorId,$permission);
+        return DB::transaction(function() use($companyId,$actorId,$permission): array {
+            if (!DB::table('companies')->where('id',$companyId)->where('active',true)->lockForUpdate()->first())
+                throw new \DomainException('Company unavailable.');
+            $this->guard($companyId,$actorId,$permission);
+            $partners=DB::table('partners')->where('company_id',$companyId)
+                ->where('name','Synthetic issued invoice partner')->where('status','active')
+                ->whereNull('tax_number')->whereNull('vat_id')->whereNull('registration_number')
+                ->orderBy('id')->limit(50)->pluck('id')->map(fn($id)=>(int)$id)->all();
+            $rows=DB::table('issued_invoices')->where('company_id',$companyId)->whereIn('partner_id',$partners)
+                ->whereIn('status',['draft','issued'])->where('currency','EUR')
+                ->whereNull('journal_id')->whereNull('sent_at')->whereNull('paid_at')
+                ->where('external_ref','like','SYN-OUT-%')->orderByDesc('id')->limit(100)->get();
+            $data=[];
+            foreach ($rows as $row) {
+                if (!preg_match('/^SYN-OUT-[0-9]{1,12}$/D',(string)$row->external_ref) ||
+                    ($row->status==='issued' && !preg_match('/^SYN-OUT-[0-9]{1,12}$/D',(string)$row->number)) ||
+                    ($row->status==='draft' && $row->number!==null)) continue;
+                $data[]=['invoiceId'=>(int)$row->id,'reference'=>$row->external_ref,'status'=>$row->status,
+                    'number'=>$row->number,'partnerId'=>(int)$row->partner_id];
+            }
+            return ['companyId'=>$companyId,'syntheticOnly'=>true,'partnerIds'=>$partners,'invoices'=>$data];
+        },1);
+    }
+
+    /** Return only bounded reviewed synthetic draft fields to the browser. */
+    public function draftDetail(int $companyId,int $invoiceId,int $actorId,string $permission): array
+    {
+        if (!in_array($permission,['invoices.write','invoices.approve'],true))
+            throw new \DomainException('Invalid workspace permission.');
+        $this->guard($companyId,$actorId,$permission);
+        return DB::transaction(function() use($companyId,$invoiceId,$actorId,$permission): array {
+            $s=$this->snapshot($companyId,$invoiceId,$actorId,$permission);
+            $invoice=DB::table('issued_invoices')->where('company_id',$companyId)->where('id',$invoiceId)->first();
+            $lines=DB::table('issued_invoice_lines')->where('issued_invoice_id',$invoiceId)->orderBy('line_no')->limit(101)->get();
+            $items=[];
+            foreach ($lines as $line) {
+                $quantity=(float)$line->quantity;$unit=(float)$line->unit_price*100;$rate=(float)$line->tax_rate*10;
+                if ($quantity<1 || $quantity>10000 || $quantity!==floor($quantity) ||
+                    $unit<1 || $unit>100000000 || abs($unit-round($unit))>0.00001 ||
+                    !in_array((int)round($rate),[0,95,220],true) || abs($rate-round($rate))>0.00001 ||
+                    (float)$line->discount_percent!==0.0)
+                    throw new \DomainException('Draft is not editable in this pilot.');
+                $items[]=['quantity'=>(int)$quantity,'unitCents'=>(int)round($unit),'taxPermille'=>(int)round($rate)];
+            }
+            [$header,$computed]=$this->draftValues($companyId,(int)$invoice->partner_id,$invoice->external_ref,
+                (string)$invoice->issue_date,(string)$invoice->due_date,$items);
+            foreach (['net_amount','tax_amount','gross_amount'] as $field)
+                if (abs((float)$header[$field]-(float)$invoice->$field)>0.00001)
+                    throw new \DomainException('Draft amounts differ from pilot calculation.');
+            foreach ($lines as $i=>$line)
+                foreach (['net_amount','tax_amount','gross_amount'] as $field)
+                    if (abs((float)$computed[$i][$field]-(float)$line->$field)>0.00001)
+                        throw new \DomainException('Draft line amounts differ from pilot calculation.');
+            $approval=$this->lastApproval($companyId,$invoiceId);
+            $approved=$approval && (json_decode($approval->metadata,true)['snapshot']??null)===$s['snapshot'];
+            return $s+['companyId'=>$companyId,'invoiceId'=>$invoiceId,'syntheticOnly'=>true,'status'=>'draft',
+                'reference'=>$invoice->external_ref,'partnerId'=>(int)$invoice->partner_id,'issueDate'=>(string)$invoice->issue_date,
+                'dueDate'=>(string)$invoice->due_date,'items'=>$items,'approvalRecorded'=>(bool)$approved,
+                'net'=>$header['net_amount'],'tax'=>$header['tax_amount'],'gross'=>$header['gross_amount']];
+        },1);
+    }
+
     private function lastApproval(int $companyId,int $invoiceId): ?object
     {
         return DB::table('audit_logs')->where('company_id',$companyId)
