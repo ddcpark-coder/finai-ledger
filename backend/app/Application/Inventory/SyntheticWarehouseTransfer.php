@@ -897,10 +897,11 @@ final class SyntheticWarehouseTransfer
         $this->require((bool)preg_match('/^SYN-VAL-WO-[0-9]{1,12}$/D',$reference) &&
             $good>=1 && $good<=10000 && $scrap>=0 && $scrap<=10000 &&
             $laborCents>=0 && $laborCents<=1000000000 && $overheadCents>=0 && $overheadCents<=1000000000 &&
-            in_array($action,['preview','apply'],true) &&
-            ($action==='preview'?$expected===null:is_string($expected) && (bool)preg_match('/^[a-f0-9]{64}$/D',$expected)));
-        return $this->transaction($company,$actor,'projects.write',function() use($company,$actor,$reference,$good,$scrap,$laborCents,$overheadCents,$action,$expected) {
-            $this->guard($company,$actor,'inventory.write');$this->guard($company,$actor,'inventory.read');
+            in_array($action,['preview','review','approve','apply'],true) &&
+            (in_array($action,['preview','review'],true)?$expected===null:is_string($expected) && (bool)preg_match('/^[a-f0-9]{64}$/D',$expected)));
+        return $this->transaction($company,$actor,in_array($action,['review','approve'],true)?'projects.approve':'projects.write',function() use($company,$actor,$reference,$good,$scrap,$laborCents,$overheadCents,$action,$expected) {
+            if (!in_array($action,['review','approve'],true)) $this->guard($company,$actor,'inventory.write');
+            $this->guard($company,$actor,'inventory.read');
             $row=$this->qaOperation($company,$reference);
             $this->require($row!==null && in_array($row->status,['production_reserved','production_completed'],true));
             $plan=$this->productionStored($company,$row);
@@ -912,15 +913,29 @@ final class SyntheticWarehouseTransfer
                     'laborCents'=>$laborCents,'overheadCents'=>$overheadCents];
                 return $this->qaStored($old,$company,$input,$expected)+['status'=>'production_completed','qaLedgerChanged'=>false,'replayed'=>true];
             }
-            $this->require($old===null);
             $p=$this->productionCompletionPlan($company,$row,$plan,$good,$scrap,$laborCents,$overheadCents);
-            if ($action==='preview') return $p;
+            if ($old) $this->require($old->status==='approved' && $this->qaStored($old,$company,$p['input'],$p['snapshot'])===$p);
+            if (in_array($action,['preview','review'],true)) return $p;
             $this->require(hash_equals($p['snapshot'],$expected));
+            if ($action==='approve') {
+                $this->require($plan['requiresApproval']);
+                if ($old) $this->require((int)$old->approved_by===$actor);
+                else DB::table('qa_valuation_operations')->insert(['company_id'=>$company,'reference'=>$completionRef,'snapshot'=>$expected,
+                    'plan'=>json_encode($p,JSON_THROW_ON_ERROR),'status'=>'approved','approved_by'=>$actor,'created_at'=>now(),'updated_at'=>now()]);
+                return $p+['status'=>'approved'];
+            }
+            if ($plan['requiresApproval']) {
+                $this->require($old!==null);
+                $this->guard($company,(int)$old->approved_by,'projects.approve');
+                $this->guard($company,(int)$old->approved_by,'inventory.read');
+            } else $this->require($old===null);
             foreach ($p['lines'] as $line) $this->qaSavePosition($company,$line['product'],$line['before'],$line['after']);
             $this->qaSavePosition($company,$p['outputProduct'],$p['outputBefore'],$p['outputAfter']);
             $this->require(DB::table('qa_valuation_operations')->where('id',$row->id)->where('status','production_reserved')
                 ->update(['status'=>'production_completed','updated_at'=>now()])===1);
-            DB::table('qa_valuation_operations')->insert(['company_id'=>$company,'reference'=>$completionRef,'snapshot'=>$expected,
+            if ($old) $this->require(DB::table('qa_valuation_operations')->where('id',$old->id)->where('status','approved')
+                ->update(['status'=>'applied','applied_by'=>$actor,'updated_at'=>now()])===1);
+            else DB::table('qa_valuation_operations')->insert(['company_id'=>$company,'reference'=>$completionRef,'snapshot'=>$expected,
                 'plan'=>json_encode($p,JSON_THROW_ON_ERROR),'status'=>'applied','applied_by'=>$actor,'created_at'=>now(),'updated_at'=>now()]);
             $this->qaAudit($company,$actor,$reference,'synthetic_inventory.production_completed',$expected);
             return $p+['status'=>'production_completed','qaLedgerChanged'=>true,'replayed'=>false];
