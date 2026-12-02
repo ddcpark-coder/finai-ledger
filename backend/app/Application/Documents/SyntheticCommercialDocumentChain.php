@@ -1,0 +1,320 @@
+<?php
+
+namespace App\Application\Documents;
+
+use App\Domain\Documents\DocumentApprovalPolicy;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Local/testing commercial chain, no real sending, receipt, stock or ledger operations.
+ * Special statuses deliberately cannot enter the existing real-document workflows.
+ */
+final class SyntheticCommercialDocumentChain
+{
+    private const MAP=[
+        'quote'=>['quotes','quote_lines','quote_id','SYN-Q-','quotes.write','quotes.approve'],
+        'sales_order'=>['sales_orders','sales_order_lines','sales_order_id','SYN-SO-','orders.write','orders.approve'],
+        'delivery_note'=>['delivery_notes','delivery_note_lines','delivery_note_id','SYN-DN-','orders.write','orders.approve'],
+        'purchase_order'=>['purchase_orders','purchase_order_lines','purchase_order_id','SYN-PO-','procurement.write','procurement.approve'],
+    ];
+    private function denyUnless(bool $ok): void
+    {
+        if (!$ok) throw new \DomainException('Synthetic commercial action refused.');
+    }
+    private function enabled(): void
+    {
+        $this->denyUnless(app()->environment('local','testing') &&
+            config('finai.synthetic_commercial_chain_enabled',false));
+    }
+    private function mapping(string $kind): array
+    {
+        $this->denyUnless(isset(self::MAP[$kind]));
+        return self::MAP[$kind];
+    }
+    private function permission(int $company,int $actor,string $permission): void
+    {
+        $this->enabled();
+        $this->denyUnless(DB::table('company_user as m')->join('companies as c','c.id','=','m.company_id')
+            ->join('users as u','u.id','=','m.user_id')->join('roles as r','r.id','=','m.role_id')
+            ->join('permission_role as pr','pr.role_id','=','r.id')->join('permissions as p','p.id','=','pr.permission_id')
+            ->where('m.company_id',$company)->where('m.user_id',$actor)->where('m.status','active')
+            ->where('c.active',true)->where('u.active',true)->whereNotNull('u.email_verified_at')
+            ->where('p.key',$permission)->where(fn($q)=>$q->whereNotIn('r.key',['owner','admin'])
+                ->orWhereNotNull('u.two_factor_confirmed_at'))->exists());
+    }
+    private function transaction(int $company,int $actor,array $permissions,callable $fn): mixed
+    {
+        $this->enabled();
+        return DB::transaction(function() use($company,$actor,$permissions,$fn) {
+            $this->denyUnless(DB::table('companies')->where('id',$company)->where('active',true)->lockForUpdate()->first()!==null);
+            foreach ($permissions as $permission) $this->permission($company,$actor,$permission);
+            return $fn();
+        },1);
+    }
+    private function partner(int $company,int $partner): void
+    {
+        $this->denyUnless(DB::table('partners')->where('company_id',$company)->where('id',$partner)
+            ->where('name','Synthetic issued invoice partner')->where('status','active')
+            ->whereNull('tax_number')->whereNull('vat_id')->whereNull('registration_number')->exists());
+    }
+    private function validDate(string $date): void
+    {
+        $this->denyUnless((bool)preg_match('/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/D',$date) &&
+            checkdate((int)substr($date,5,2),(int)substr($date,8,2),(int)substr($date,0,4)));
+    }
+    private function money(int $c): string
+    {
+        return intdiv($c,100).'.'.str_pad((string)($c%100),2,'0',STR_PAD_LEFT);
+    }
+    private function compute(array $items): array
+    {
+        $this->denyUnless(array_is_list($items) && count($items)>=1 && count($items)<=100);
+        $net=$tax=0;$lines=[];
+        foreach ($items as $i=>$item) {
+            $this->denyUnless(is_array($item) && count($item)===3 &&
+                is_int($item['quantity']??null) && $item['quantity']>=1 && $item['quantity']<=10000 &&
+                is_int($item['unitCents']??null) && $item['unitCents']>=1 && $item['unitCents']<=100000000 &&
+                in_array($item['taxPermille']??null,[0,95,220],true));
+            $n=$item['quantity']*$item['unitCents'];$t=intdiv($n*$item['taxPermille']+500,1000);
+            $net+=$n;$tax+=$t;
+            $lines[]=['line_no'=>$i+1,'description'=>'Synthetic commercial line','quantity'=>$item['quantity'],
+                'unit'=>'kos','unit_price'=>$this->money($item['unitCents']),'discount_percent'=>0,
+                'tax_rate'=>$this->money($item['taxPermille']*10),'net_amount'=>$this->money($n),
+                'tax_amount'=>$this->money($t),'gross_amount'=>$this->money($n+$t)];
+        }
+        return [['net_amount'=>$this->money($net),'tax_amount'=>$this->money($tax),'gross_amount'=>$this->money($net+$tax)],$lines];
+    }
+    private function event(int $company,int $actor,string $kind,int $id,string $event,array $metadata): void
+    {
+        DB::table('audit_logs')->insert(['company_id'=>$company,'actor_user_id'=>$actor,'entity_type'=>$kind,
+            'entity_id'=>(string)$id,'event_type'=>'synthetic_commercial.'.$event,
+            'metadata'=>json_encode($metadata,JSON_THROW_ON_ERROR),'created_at'=>now()]);
+    }
+    private function latest(int $company,string $kind,int $id,string $event): ?object
+    {
+        return DB::table('audit_logs')->where('company_id',$company)->where('entity_type',$kind)
+            ->where('entity_id',(string)$id)->where('event_type','synthetic_commercial.'.$event)
+            ->orderByDesc('id')->first();
+    }
+    private function fingerprint(object $row,iterable $lines): string
+    {
+        return hash('sha256',json_encode([$row,$lines],JSON_THROW_ON_ERROR));
+    }
+    private function load(int $company,string $kind,int $id,string $state): array
+    {
+        [$table,$lineTable,$fk,$prefix]=$this->mapping($kind);
+        $row=DB::table($table)->where('company_id',$company)->where('id',$id)->lockForUpdate()->first();
+        $this->denyUnless($row!==null && $row->status===$state &&
+            (bool)preg_match('/^'.preg_quote($prefix,'/').'[0-9]{1,16}$/D',(string)$row->number));
+        $this->partner($company,(int)$row->partner_id);
+        $this->denyUnless($this->latest($company,$kind,$id,'draft_created')!==null);
+        $lines=DB::table($lineTable)->where($fk,$id)->orderBy('line_no')->limit(101)->lockForUpdate()->get();
+        $this->denyUnless($lines->count()>=1 && $lines->count()<=100);
+        $items=[];
+        foreach ($lines as $i=>$line) {
+            $this->denyUnless((int)$line->line_no===$i+1 && $line->description==='Synthetic commercial line' &&
+                $line->unit==='kos' && ($line->product_id??null)===null && ($line->tax_code_id??null)===null);
+            $q=(float)($kind==='purchase_order'?$line->ordered_quantity:$line->quantity);
+            $this->denyUnless($q>=1 && $q<=10000 && $q===floor($q));
+            if ($kind==='delivery_note') continue;
+            $u=(float)$line->unit_price*100;$r=(float)$line->tax_rate*10;
+            $this->denyUnless(abs($u-round($u))<0.00001 && abs($r-round($r))<0.00001 &&
+                (float)($line->discount_percent??0)===0.0 && (float)($line->fulfilled_quantity??0)===0.0 &&
+                (float)($line->received_quantity??0)===0.0);
+            $items[]=['quantity'=>(int)$q,'unitCents'=>(int)round($u),'taxPermille'=>(int)round($r)];
+        }
+        if ($kind==='delivery_note') {
+            $this->denyUnless($row->recipient_name===null && $row->recipient_email===null && $row->delivery_address===null &&
+                $row->completed_at===null && $row->completed_by===null && $row->notes===null &&
+                !DB::table('delivery_receipts')->where('delivery_note_id',$id)->exists());
+        } else {
+            $this->denyUnless($row->currency==='EUR');
+            [$totals,$calculated]=$this->compute($items);
+            foreach ($totals as $field=>$value) $this->denyUnless(abs((float)$row->$field-(float)$value)<0.00001);
+            foreach ($lines as $i=>$line) foreach (['net_amount','tax_amount','gross_amount'] as $field)
+                $this->denyUnless(abs((float)$line->$field-(float)$calculated[$i][$field])<0.00001);
+        }
+        if ($kind==='quote') $this->denyUnless((int)$row->version===1);
+        if ($kind==='quote') $this->denyUnless($row->public_token_hash===null && $row->sent_at===null &&
+            $row->accepted_at===null && $row->rejected_at===null && $row->opportunity_id===null && $row->notes===null);
+        if ($kind==='sales_order') $this->denyUnless($row->opportunity_id===null && $row->completed_at===null &&
+            $row->delivery_address===null && $row->notes===null);
+        if ($kind==='purchase_order') $this->denyUnless($row->supplier_offer_id===null && $row->sales_order_id===null &&
+            $row->approved_at===null && $row->approved_by===null);
+        return [$row,$lines,$items];
+    }
+    private function verifyDerived(int $company,string $kind,object $row,iterable $lines,array $items): void
+    {
+        if (!in_array($kind,['sales_order','delivery_note'],true)) return;
+        $created=$this->latest($company,$kind,(int)$row->id,'draft_created');
+        $meta=json_decode($created->metadata,true,16,JSON_THROW_ON_ERROR);
+        if ($kind==='sales_order') {
+            [$parent,,$parentItems]=$this->source($company,'quote',(int)$row->quote_id,'synthetic_accepted','customer_acceptance_simulated');
+            $this->denyUnless(($meta['sourceId']??null)===(int)$row->quote_id &&
+                (int)$parent->partner_id===(int)$row->partner_id && $parentItems===$items &&
+                $row->order_date>=$parent->issue_date && $row->order_date<=$parent->valid_until);
+        } else {
+            [$parent,$parentLines,$parentItems]=$this->source($company,'sales_order',(int)$row->sales_order_id,'synthetic_released','released');
+            $this->verifyDerived($company,'sales_order',$parent,$parentLines,$parentItems);
+            $this->denyUnless(($meta['sourceId']??null)===(int)$row->sales_order_id &&
+                (int)$parent->partner_id===(int)$row->partner_id && count($parentItems)===count($lines) &&
+                $row->delivery_date>=$parent->order_date);
+            foreach ($lines as $i=>$line) $this->denyUnless((float)$line->quantity===(float)$parentItems[$i]['quantity']);
+        }
+    }
+    private function previewLocked(int $company,string $kind,int $id): array
+    {
+        [$row,$lines,$items]=$this->load($company,$kind,$id,'synthetic_draft');
+        $this->verifyDerived($company,$kind,$row,$lines,$items);
+        $policy=DocumentApprovalPolicy::forCompany($company);
+        $revision=$this->latest($company,$kind,$id,'draft_edited')?->id;
+        return ['companyId'=>$company,'documentId'=>$id,'kind'=>$kind,'syntheticOnly'=>true,
+            'requiresApproval'=>DocumentApprovalPolicy::requiresApproval($kind,$policy['defaultMode'],$policy['overrides']),
+            'policyVersion'=>$policy['version'],'snapshot'=>hash('sha256',json_encode([$policy,$row,$lines,$revision],JSON_THROW_ON_ERROR))];
+    }
+    public function preview(int $company,int $actor,string $kind,int $id,bool $asApprover=false): array
+    {
+        $map=$this->mapping($kind);
+        return $this->transaction($company,$actor,[$map[$asApprover?5:4]],fn()=>$this->previewLocked($company,$kind,$id));
+    }
+    public function createDraft(int $company,int $actor,string $kind,int $partner,string $reference,string $date,string $until,array $items): array
+    {
+        $this->denyUnless(in_array($kind,['quote','purchase_order'],true));
+        [$table,$lt,$fk,$prefix,$write]=$this->mapping($kind);
+        return $this->transaction($company,$actor,[$write],function() use($company,$actor,$kind,$partner,$reference,$date,$until,$items,$table,$lt,$fk,$prefix) {
+            $this->partner($company,$partner);$this->validDate($date);$this->validDate($until);
+            $this->denyUnless($until>=$date && (bool)preg_match('/^[0-9]{1,12}$/D',$reference));
+            $number=$prefix.$reference;
+            $this->denyUnless(!DB::table($table)->where('company_id',$company)->where('number',$number)->exists());
+            [$totals,$lines]=$this->compute($items);
+            $dates=$kind==='quote'?['issue_date'=>$date,'valid_until'=>$until]:['order_date'=>$date,'expected_delivery_date'=>$until];
+            $id=DB::table($table)->insertGetId($totals+$dates+['company_id'=>$company,'partner_id'=>$partner,'number'=>$number,
+                'currency'=>'EUR','status'=>'synthetic_draft','created_by'=>$actor,'created_at'=>now(),'updated_at'=>now()]);
+            $this->writeLines($kind,$lt,$fk,$id,$lines);
+            $this->event($company,$actor,$kind,$id,'draft_created',['syntheticOnly'=>true]);
+            return $this->previewLocked($company,$kind,$id);
+        });
+    }
+    private function writeLines(string $kind,string $table,string $fk,int $id,array $lines): void
+    {
+        foreach ($lines as $line) {
+            if ($kind==='purchase_order') {
+                $line['ordered_quantity']=$line['quantity'];unset($line['quantity'],$line['discount_percent']);
+            }
+            if ($kind==='delivery_note') $line=array_intersect_key($line,array_flip(['line_no','description','quantity','unit']));
+            DB::table($table)->insert($line+[$fk=>$id,'created_at'=>now(),'updated_at'=>now()]);
+        }
+    }
+    public function editDraft(int $company,int $actor,string $kind,int $id,string $expected,string $date,string $until,array $items): array
+    {
+        $this->denyUnless(in_array($kind,['quote','purchase_order'],true));
+        [$table,$lt,$fk,,$write]=$this->mapping($kind);
+        return $this->transaction($company,$actor,[$write],function() use($company,$actor,$kind,$id,$expected,$date,$until,$items,$table,$lt,$fk) {
+            $s=$this->previewLocked($company,$kind,$id);
+            $this->denyUnless(hash_equals($s['snapshot'],$expected));
+            $this->validDate($date);$this->validDate($until);$this->denyUnless($until>=$date);
+            [$totals,$lines]=$this->compute($items);
+            $dates=$kind==='quote'?['issue_date'=>$date,'valid_until'=>$until]:['order_date'=>$date,'expected_delivery_date'=>$until];
+            DB::table($table)->where('company_id',$company)->where('id',$id)->update($totals+$dates+['updated_at'=>now()]);
+            DB::table($lt)->where($fk,$id)->delete();
+            $this->writeLines($kind,$lt,$fk,$id,$lines);
+            $this->event($company,$actor,$kind,$id,'draft_edited',['previousSnapshot'=>$expected]);
+            return $this->previewLocked($company,$kind,$id);
+        });
+    }
+    public function approve(int $company,int $actor,string $kind,int $id,string $expected): void
+    {
+        $map=$this->mapping($kind);
+        $this->transaction($company,$actor,[$map[5]],function() use($company,$actor,$kind,$id,$expected) {
+            $s=$this->previewLocked($company,$kind,$id);
+            $this->denyUnless($s['requiresApproval'] && hash_equals($s['snapshot'],$expected));
+            $prior=$this->latest($company,$kind,$id,'approved');
+            if ($prior && (int)$prior->actor_user_id===$actor &&
+                (json_decode($prior->metadata,true)['snapshot']??null)===$expected) return;
+            $this->event($company,$actor,$kind,$id,'approved',$s);
+        });
+    }
+    public function release(int $company,int $actor,string $kind,int $id,string $expected): array
+    {
+        [$table,,,,$write,$approval]=$this->mapping($kind);
+        return $this->transaction($company,$actor,[$write],function() use($company,$actor,$kind,$id,$expected,$table,$approval) {
+            $s=$this->previewLocked($company,$kind,$id);
+            $this->denyUnless(hash_equals($s['snapshot'],$expected));
+            if ($s['requiresApproval']) {
+                $prior=$this->latest($company,$kind,$id,'approved');
+                $this->denyUnless($prior!==null && (json_decode($prior->metadata,true)['snapshot']??null)===$expected);
+                $this->permission($company,(int)$prior->actor_user_id,$approval);
+            }
+            [$row]=$this->load($company,$kind,$id,'synthetic_draft');
+            DB::table($table)->where('company_id',$company)->where('id',$id)->update(['status'=>'synthetic_released','updated_at'=>now()]);
+            [$row,$lines]=$this->load($company,$kind,$id,'synthetic_released');
+            $this->event($company,$actor,$kind,$id,'released',$s+['fingerprint'=>$this->fingerprint($row,$lines)]);
+            return ['documentId'=>$id,'kind'=>$kind,'syntheticOnly'=>true,'status'=>'synthetic_released','sent'=>false,'posted'=>false];
+        });
+    }
+    private function source(int $company,string $kind,int $id,string $state,string $event): array
+    {
+        $loaded=$this->load($company,$kind,$id,$state);
+        $proof=$this->latest($company,$kind,$id,$event);
+        $metadata=$proof?json_decode($proof->metadata,true,16,JSON_THROW_ON_ERROR):[];
+        $policy=DocumentApprovalPolicy::forCompany($company);
+        $this->denyUnless(($metadata['policyVersion']??null)===$policy['version'] &&
+            ($metadata['fingerprint']??null)===$this->fingerprint($loaded[0],$loaded[1]));
+        return $loaded;
+    }
+    public function simulateCustomerAcceptance(int $company,int $actor,int $quote): void
+    {
+        $this->transaction($company,$actor,['quotes.write'],function() use($company,$actor,$quote) {
+            $this->source($company,'quote',$quote,'synthetic_released','released');
+            DB::table('quotes')->where('company_id',$company)->where('id',$quote)->update(['status'=>'synthetic_accepted','updated_at'=>now()]);
+            [$row,$lines]=$this->load($company,'quote',$quote,'synthetic_accepted');
+            $this->event($company,$actor,'quote',$quote,'customer_acceptance_simulated',[
+                'policyVersion'=>DocumentApprovalPolicy::forCompany($company)['version'],'fingerprint'=>$this->fingerprint($row,$lines)]);
+        });
+    }
+    public function deriveDraft(int $company,int $actor,string $kind,int $sourceId,string $date): array
+    {
+        $this->denyUnless(in_array($kind,['sales_order','delivery_note'],true));
+        [$table,$lt,$fk,$prefix,$write]=$this->mapping($kind);
+        $permissions=$kind==='sales_order'?['quotes.read',$write]:['orders.read',$write];
+        return $this->transaction($company,$actor,$permissions,function() use($company,$actor,$kind,$sourceId,$date,$table,$lt,$fk,$prefix) {
+            $this->validDate($date);
+            if ($kind==='sales_order') {
+                [$source,,$items]=$this->source($company,'quote',$sourceId,'synthetic_accepted','customer_acceptance_simulated');
+                $this->denyUnless($date>=$source->issue_date && $date<=$source->valid_until);
+                $link=['quote_id'=>$sourceId,'order_date'=>$date];
+            } else {
+                [$source,,$items]=$this->source($company,'sales_order',$sourceId,'synthetic_released','released');
+                $this->source($company,'quote',(int)$source->quote_id,'synthetic_accepted','customer_acceptance_simulated');
+                $this->denyUnless($date>=$source->order_date);
+                $link=['sales_order_id'=>$sourceId,'delivery_date'=>$date];
+            }
+            $linkKey=$kind==='sales_order'?'quote_id':'sales_order_id';
+            $this->denyUnless(!DB::table($table)->where('company_id',$company)->where($linkKey,$sourceId)->exists());
+            [$totals,$lines]=$this->compute($items);
+            $header=$kind==='sales_order'?$totals+['currency'=>'EUR']:[];
+            $id=DB::table($table)->insertGetId($header+$link+['company_id'=>$company,'partner_id'=>$source->partner_id,
+                'number'=>$prefix.$sourceId,'status'=>'synthetic_draft','created_by'=>$actor,'created_at'=>now(),'updated_at'=>now()]);
+            $this->writeLines($kind,$lt,$fk,$id,$lines);
+            $this->event($company,$actor,$kind,$id,'draft_created',['sourceId'=>$sourceId,'syntheticOnly'=>true]);
+            return $this->previewLocked($company,$kind,$id);
+        });
+    }
+    /** A reviewed handoff, not an invoice, actual receipt or financial event. */
+    public function invoiceHandoff(int $company,int $actor,int $delivery): array
+    {
+        return $this->transaction($company,$actor,['orders.read','invoices.write'],function() use($company,$delivery) {
+            [$note,$noteLines]=$this->source($company,'delivery_note',$delivery,'synthetic_released','released');
+            $this->verifyDerived($company,'delivery_note',$note,$noteLines,[]);
+            [$order,,$items]=$this->source($company,'sales_order',(int)$note->sales_order_id,'synthetic_released','released');
+            [$quote]=$this->source($company,'quote',(int)$order->quote_id,'synthetic_accepted','customer_acceptance_simulated');
+            $this->denyUnless((int)$note->partner_id===(int)$order->partner_id &&
+                (int)$order->partner_id===(int)$quote->partner_id && count($items)===$noteLines->count());
+            foreach ($noteLines as $i=>$line) $this->denyUnless((float)$line->quantity===(float)$items[$i]['quantity']);
+            [$totals]=$this->compute($items);
+            return ['companyId'=>$company,'quoteId'=>(int)$quote->id,'salesOrderId'=>(int)$order->id,
+                'deliveryNoteId'=>$delivery,'partnerId'=>(int)$note->partner_id,'items'=>$items,'totals'=>$totals,
+                'syntheticOnly'=>true,'invoiceCreated'=>false,'receiptSigned'=>false,'sent'=>false,'posted'=>false];
+        });
+    }
+}
