@@ -67,6 +67,18 @@ test("Issued invoice pilot exact routes and CSRF confirmation",async()=>{
     assert.equal(calls[17].url,cb+"/proforma_invoice/43/action");
     assert.deepEqual(JSON.parse(calls[17].options.body),{action:"release",snapshot:"a".repeat(64),confirmed:true});
     assert.equal(calls.length,18);
+    await api.fetchDeliveryProgress(3,42);
+    assert.equal(calls[18].url,cb+"/sales_order/42/delivery-progress");
+    assert.equal(calls[18].options.cache,"no-store");
+    assert.throws(()=>api.createPartialDelivery(3,42,"51","2026-11-12",[0,0]));
+    assert.throws(()=>api.createPartialDelivery(3,42,"51","2026-11-12",[1.5,2]));
+    assert.throws(()=>api.createPartialDelivery(3,42,"51","2026-11-12",[-1,2]));
+    await assert.rejects(api.authRequest("GET","/api/companies/3/demo/commercial-documents/delivery_note/partial"));
+    await api.createPartialDelivery(3,42,"51","2026-11-12",[4,0]);
+    assert.equal(calls[20].url,cb+"/delivery_note/partial");
+    assert.equal(calls[20].options.headers["X-XSRF-TOKEN"],"synthetic-csrf");
+    assert.deepEqual(JSON.parse(calls[20].options.body),{sourceId:42,reference:"51",date:"2026-11-12",allocation:[4,0],confirmed:true});
+    assert.equal(calls.length,21);
   }finally{
     globalThis.fetch=oldFetch;
     if(oldDoc)Object.defineProperty(globalThis,"document",oldDoc);else delete globalThis.document;
