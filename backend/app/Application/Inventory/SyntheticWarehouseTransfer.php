@@ -159,6 +159,7 @@ final class SyntheticWarehouseTransfer
         $row=DB::table('qa_valuation_positions')->where('company_id',$company)->where('product_id',$product)
             ->where('warehouse_id',$place['warehouseId'])->where('warehouse_location_id',$place['locationId'])
             ->lockForUpdate()->first();
+        $this->require(!$row || (is_int($row->quantity) && is_int($row->value) && is_int($row->version)));
         $version=$row?(int)$row->version:0;
         $this->require($version>=0 && $version<2147483647 && (!$row || $version>0));
         return $place+StockValuation::state($row?(int)$row->quantity:0,$row?(int)$row->value:0)+['version'=>$version];
@@ -265,7 +266,7 @@ final class SyntheticWarehouseTransfer
             $old=$this->qaOperation($company,$reference);
             if ($old && $old->status==='applied') {
                 $this->require((int)$old->applied_by===$actor);
-                return $this->qaStored($old,$company,$input,$expected)+['status'=>'applied','qaLedgerChanged'=>true];
+                return $this->qaStored($old,$company,$input,$expected)+['status'=>'applied','qaLedgerChanged'=>false,'replayed'=>true];
             }
             $plan=$this->qaPlan($company,$input);
             $this->require(hash_equals($plan['snapshot'],$expected));
@@ -281,7 +282,7 @@ final class SyntheticWarehouseTransfer
             else DB::table('qa_valuation_operations')->insert(['company_id'=>$company,'reference'=>$reference,
                 'snapshot'=>$expected,'plan'=>json_encode($plan,JSON_THROW_ON_ERROR),'status'=>'applied','applied_by'=>$actor,
                 'created_at'=>now(),'updated_at'=>now()]);
-            return $plan+['status'=>'applied','qaLedgerChanged'=>true];
+            return $plan+['status'=>'applied','qaLedgerChanged'=>true,'replayed'=>false];
         });
     }
 
