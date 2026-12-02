@@ -38,6 +38,15 @@ test("Issued invoice pilot exact routes and CSRF confirmation",async()=>{
     assert.deepEqual(JSON.parse(calls[7].options.body),{action:"approve",confirmed:true,snapshot:"a".repeat(64)});
     assert.deepEqual(JSON.parse(calls[9].options.body),{action:"simulate_delivery",confirmed:true});
     assert.equal(calls.length,10);
+    assert.throws(()=>api.createIssuedPilotFromDelivery(3,"42","SYN-OUT-31","2026-11-12","2026-11-30"));
+    assert.throws(()=>api.createIssuedPilotFromDelivery(3,42,"SYN-OUT-31","2026-11-30","2026-11-12"));
+    await assert.rejects(api.authRequest("GET","/api/companies/3/demo/issued-invoices/from-delivery"));
+    await api.createIssuedPilotFromDelivery(3,42,"SYN-OUT-31","2026-11-12","2026-11-30");
+    assert.equal(calls[11].url,base+"/from-delivery");
+    assert.equal(calls[11].options.method,"POST");
+    assert.equal(calls[11].options.headers["X-XSRF-TOKEN"],"synthetic-csrf");
+    assert.deepEqual(JSON.parse(calls[11].options.body),{deliveryId:42,reference:"SYN-OUT-31",issueDate:"2026-11-12",dueDate:"2026-11-30",confirmed:true});
+    assert.equal(calls.length,12);
   }finally{
     globalThis.fetch=oldFetch;
     if(oldDoc)Object.defineProperty(globalThis,"document",oldDoc);else delete globalThis.document;
