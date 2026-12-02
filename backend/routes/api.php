@@ -100,6 +100,10 @@ Route::middleware(['auth:web','verified',RequirePrivilegedTwoFactor::class,'thro
 
     Route::get('/companies/{companyId}/demo/commercial-documents/sales_order/{documentId}/delivery-progress',
         [\App\Http\Controllers\Api\SyntheticCommercialController::class,'progress'])->whereNumber('companyId')->whereNumber('documentId');
+    Route::post('/companies/{companyId}/demo/commercial-documents/delivery_note/{documentId}/cancel-partial',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'cancelPartial'])->whereNumber('companyId')->whereNumber('documentId');
+    Route::post('/companies/{companyId}/demo/commercial-documents/delivery_note/{documentId}/revise-partial',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'revisePartial'])->whereNumber('companyId')->whereNumber('documentId');
     Route::post('/companies/{companyId}/demo/commercial-documents/delivery_note/partial',
         [\App\Http\Controllers\Api\SyntheticCommercialController::class,'partialDelivery'])->whereNumber('companyId');
 
