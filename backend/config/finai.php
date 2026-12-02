@@ -30,6 +30,8 @@ return [
     'synthetic_business_graph_enabled' => (bool) env('FINAI_SYNTHETIC_BUSINESS_GRAPH_ENABLED', false),
     // Optional LOCAL/TESTING persistent synthetic CRM demo; off by default.
     'synthetic_crm_persistence_enabled' => (bool) env('FINAI_SYNTHETIC_CRM_PERSISTENCE_ENABLED', false),
+    // R3.3: synthetic warehouse inspection and non-posting transfer simulation.
+    'synthetic_warehouse_transfer_enabled' => (bool) env('FINAI_SYNTHETIC_WAREHOUSE_TRANSFER_ENABLED', false),
     // R3.2: local/testing commercial document chain, no public route or side effects.
     'synthetic_commercial_chain_enabled' => (bool) env('FINAI_SYNTHETIC_COMMERCIAL_CHAIN_ENABLED', false),
     // R3: policy-aware outgoing invoice pilot, no public route.
