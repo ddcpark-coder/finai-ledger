@@ -30,10 +30,12 @@ final class SyntheticPolicyInvoiceIssue
             })->exists()) throw new \DomainException('Invoice action not permitted.');
     }
 
-    private function snapshot(int $companyId,int $invoiceId): array
+    private function snapshot(int $companyId,int $invoiceId,int $actorId,string $permission): array
     {
         if (!DB::table('companies')->where('id',$companyId)->where('active',true)->lockForUpdate()->first())
             throw new \DomainException('Company unavailable.');
+        // Establish the consistent read only after acquiring the company lock.
+        $this->guard($companyId,$actorId,$permission);
         $policy=DocumentApprovalPolicy::forCompany($companyId);
         $invoice=DB::table('issued_invoices')->where('company_id',$companyId)
             ->where('id',$invoiceId)->lockForUpdate()->first();
@@ -56,7 +58,8 @@ final class SyntheticPolicyInvoiceIssue
         $year=(int)substr((string)$invoice->issue_date,0,4);
         $sequence=DB::table('invoice_sequences')->where('company_id',$companyId)
             ->where('key','sales_invoice')->where('year',$year)->lockForUpdate()->first();
-        if (!$sequence || $sequence->prefix!=='SYN-OUT-')
+        if (!$sequence || $sequence->prefix!=='SYN-OUT-' || (int)$sequence->next_number<1 ||
+            (int)$sequence->next_number>999999999999 || (int)$sequence->padding<1 || (int)$sequence->padding>12)
             throw new \DomainException('Dedicated synthetic sequence required.');
         return [
             'requiresApproval'=>DocumentApprovalPolicy::requiresApproval('issued_invoice',$policy['defaultMode'],$policy['overrides']),
@@ -68,15 +71,14 @@ final class SyntheticPolicyInvoiceIssue
     public function preview(int $companyId,int $invoiceId,int $actorId): array
     {
         $this->guard($companyId,$actorId,'invoices.write');
-        return DB::transaction(fn()=>$this->snapshot($companyId,$invoiceId),1);
+        return DB::transaction(fn()=>$this->snapshot($companyId,$invoiceId,$actorId,'invoices.write'),1);
     }
 
     public function approve(int $companyId,int $invoiceId,int $actorId,string $expected): void
     {
         $this->guard($companyId,$actorId,'invoices.approve');
         DB::transaction(function() use($companyId,$invoiceId,$actorId,$expected): void {
-            $s=$this->snapshot($companyId,$invoiceId);
-            $this->guard($companyId,$actorId,'invoices.approve');
+            $s=$this->snapshot($companyId,$invoiceId,$actorId,'invoices.approve');
             if (!$s['requiresApproval'] || !hash_equals($s['snapshot'],$expected))
                 throw new \DomainException('Approval not required or draft changed.');
             $last=$this->lastApproval($companyId,$invoiceId);
@@ -102,8 +104,7 @@ final class SyntheticPolicyInvoiceIssue
     {
         $this->guard($companyId,$actorId,'invoices.write');
         return DB::transaction(function() use($companyId,$invoiceId,$actorId,$expected): array {
-            $s=$this->snapshot($companyId,$invoiceId);
-            $this->guard($companyId,$actorId,'invoices.write');
+            $s=$this->snapshot($companyId,$invoiceId,$actorId,'invoices.write');
             if (!hash_equals($s['snapshot'],$expected))
                 throw new \DomainException('Invoice or policy changed.');
             if ($s['requiresApproval']) {
