@@ -124,6 +124,20 @@ def check_key(sshfd):
     require(len(matches)==1 and matches[0].endswith(' finai-dedicated-deploy'))
     return sha(content)
 
+def replace_gate(a,rootfd,old,new,postcheck):
+    """Replace only the pinned file; restore on failed in-lock verification."""
+    try:
+        a.replace_verified(rootfd,GATE,old,new,0o700)
+        require(read(rootfd,GATE,0o700)==new)
+        postcheck()
+    except BaseException:
+        observed=read(rootfd,GATE,0o700)
+        if observed==new:
+            a.replace_verified(rootfd,GATE,new,old,0o700)
+        require(read(rootfd,GATE,0o700)==old)
+        print('FINAI_AUTOMATION_V2_ROLLBACK=PASS',flush=True)
+        raise
+
 def status_check():
     r=subprocess.run([sys.executable,'-I','-B',str(ROOT/GATE)],
         env={'HOME':str(HOME),'PATH':'/usr/bin:/bin','LANG':'C','SSH_ORIGINAL_COMMAND':'finai:api:status:v1'},
@@ -210,17 +224,9 @@ def main():
         require(read(rootfd,GATE,0o700)==old_gate and read(privatefd,'active-release.json',0o600)==current
             and check_key(sshfd)==key_sha)
         phase='gate_switch'
-        try:
-            a.replace_verified(rootfd,GATE,old_gate,candidate[GATE],0o700)
-            require(read(rootfd,GATE,0o700)==candidate[GATE])
+        def verify_unchanged():
             require(check_key(sshfd)==key_sha and read(privatefd,'active-release.json',0o600)==current)
-        except BaseException:
-            observed=read(rootfd,GATE,0o700)
-            if observed==candidate[GATE]:
-                a.replace_verified(rootfd,GATE,candidate[GATE],old_gate,0o700)
-            require(read(rootfd,GATE,0o700)==old_gate)
-            print('FINAI_AUTOMATION_V2_ROLLBACK=PASS',flush=True)
-            raise
+        replace_gate(a,rootfd,old_gate,candidate[GATE],verify_unchanged)
         switched=True
         # The real forced command takes this same lock. Release first; status is read only.
         fcntl.flock(lock,fcntl.LOCK_UN);locked=False
