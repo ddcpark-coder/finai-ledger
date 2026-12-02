@@ -102,6 +102,20 @@ final class SyntheticCommercialDocumentChain
     {
         return hash('sha256',json_encode([$row,$lines],JSON_THROW_ON_ERROR));
     }
+    /** Preserve legacy whole-delivery fingerprints; bind partial allocations to the audit proof. */
+    private function partialProof(int $company,string $kind,int $id): ?array
+    {
+        if ($kind!=='delivery_note') return null;
+        $event=$this->latest($company,$kind,$id,'draft_created');
+        $meta=$event?json_decode($event->metadata,true,16,JSON_THROW_ON_ERROR):[];
+        return array_key_exists('allocation',$meta)?[(int)$event->id,$meta]:null;
+    }
+    private function releaseFingerprint(int $company,string $kind,object $row,iterable $lines): string
+    {
+        $proof=$this->partialProof($company,$kind,(int)$row->id);
+        return $proof===null?$this->fingerprint($row,$lines):
+            hash('sha256',json_encode([$row,$lines,$proof],JSON_THROW_ON_ERROR));
+    }
     private function load(int $company,string $kind,int $id,string $state): array
     {
         [$table,$lineTable,$fk,$prefix]=$this->mapping($kind);
@@ -270,9 +284,12 @@ final class SyntheticCommercialDocumentChain
         $this->verifyDerived($company,$kind,$row,$lines,$items);
         $policy=DocumentApprovalPolicy::forCompany($company);
         $revision=$this->latest($company,$kind,$id,'draft_edited')?->id;
+        $parts=[$policy,$row,$lines,$revision];
+        $partial=$this->partialProof($company,$kind,$id);
+        if ($partial!==null) $parts[]=$partial;
         return ['companyId'=>$company,'documentId'=>$id,'kind'=>$kind,'syntheticOnly'=>true,
             'requiresApproval'=>DocumentApprovalPolicy::requiresApproval($kind,$policy['defaultMode'],$policy['overrides']),
-            'policyVersion'=>$policy['version'],'snapshot'=>hash('sha256',json_encode([$policy,$row,$lines,$revision],JSON_THROW_ON_ERROR))];
+            'policyVersion'=>$policy['version'],'snapshot'=>hash('sha256',json_encode($parts,JSON_THROW_ON_ERROR))];
     }
     /** Narrow browser list. No raw partner details, notes or audit metadata. */
     public function workspace(int $company,int $actor,string $kind,bool $asApprover=false): array
@@ -415,7 +432,7 @@ final class SyntheticCommercialDocumentChain
             [$row]=$this->load($company,$kind,$id,'synthetic_draft');
             DB::table($table)->where('company_id',$company)->where('id',$id)->update(['status'=>'synthetic_released','updated_at'=>now()]);
             [$row,$lines]=$this->load($company,$kind,$id,'synthetic_released');
-            $this->event($company,$actor,$kind,$id,'released',$s+['fingerprint'=>$this->fingerprint($row,$lines)]);
+            $this->event($company,$actor,$kind,$id,'released',$s+['fingerprint'=>$this->releaseFingerprint($company,$kind,$row,$lines)]);
             return ['documentId'=>$id,'kind'=>$kind,'syntheticOnly'=>true,'status'=>'synthetic_released','sent'=>false,'posted'=>false];
         });
     }
@@ -426,7 +443,7 @@ final class SyntheticCommercialDocumentChain
         $metadata=$proof?json_decode($proof->metadata,true,16,JSON_THROW_ON_ERROR):[];
         $policy=DocumentApprovalPolicy::forCompany($company);
         $this->denyUnless(($metadata['policyVersion']??null)===$policy['version'] &&
-            ($metadata['fingerprint']??null)===$this->fingerprint($loaded[0],$loaded[1]));
+            ($metadata['fingerprint']??null)===$this->releaseFingerprint($company,$kind,$loaded[0],$loaded[1]));
         return $loaded;
     }
     public function simulateCustomerAcceptance(int $company,int $actor,int $quote): void
@@ -496,9 +513,11 @@ final class SyntheticCommercialDocumentChain
             [$quote]=$this->source($company,'quote',(int)$order->quote_id,'synthetic_accepted','customer_acceptance_simulated');
             [$items,,$partial]=$this->deliveryItems($company,$note,$noteLines,$order,$items);
             [$totals]=$this->compute($items);
+            $parts=[$note,$noteLines,$order,$quote];
+            if ($partial) $parts[]=$this->partialProof($company,'delivery_note',$delivery);
             return ['companyId'=>$company,'quoteId'=>(int)$quote->id,'salesOrderId'=>(int)$order->id,
                 'deliveryNoteId'=>$delivery,'partnerId'=>(int)$note->partner_id,'items'=>$items,'totals'=>$totals,
-                'deliveryDate'=>(string)$note->delivery_date,'partial'=>$partial,'sourceFingerprint'=>hash('sha256',json_encode([$note,$noteLines,$order,$quote],JSON_THROW_ON_ERROR)),
+                'deliveryDate'=>(string)$note->delivery_date,'partial'=>$partial,'sourceFingerprint'=>hash('sha256',json_encode($parts,JSON_THROW_ON_ERROR)),
                 'syntheticOnly'=>true,'invoiceCreated'=>false,'receiptSigned'=>false,'sent'=>false,'posted'=>false];
     }
 }
