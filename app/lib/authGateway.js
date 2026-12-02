@@ -21,7 +21,7 @@ export async function authRequest(method,path,payload=null){
     (method==="POST"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/pending-invoices\/[1-9][0-9]*\/confirm$/.test(path));
   const approvalSettings=["GET","PUT"].includes(method)&&/^\/api\/companies\/[1-9][0-9]*\/settings\/document-approvals$/.test(path);
   const issuedPilot=(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/issued-invoices(?:\/[1-9][0-9]*)?\?view=(write|approve)$/.test(path))||
-    (method==="POST"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/issued-invoices(?:\/[1-9][0-9]*\/action)?$/.test(path))||
+    (method==="POST"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/issued-invoices(?:\/from-delivery|\/[1-9][0-9]*\/action)?$/.test(path))||
     (method==="PUT"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/issued-invoices\/[1-9][0-9]*$/.test(path));
   if(!issuedPilot&&!approvalSettings&&!pendingReview&&!invoiceList&&!invoiceReview&&!(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/admin\/members\?page=[1-9][0-9]*$/.test(path))&&!/^\/(api\/me(?:\/active-company)?|login|logout|two-factor-challenge|user\/[a-z-]+)$/.test(path)){
     throw new Error("Nepodprta prijavna pot.");
@@ -117,4 +117,11 @@ export function confirmIssuedPilotAction(companyId,invoiceId,action,snapshot=nul
   if(!["approve","issue","simulate_delivery"].includes(action)||
     (action==="simulate_delivery"?snapshot!==null:typeof snapshot!=="string"||!/^[a-f0-9]{64}$/.test(snapshot)))throw new Error("Neveljavna potrditev.");
   return authRequest("POST",issuedPath(companyId,invoiceId)+"/action",{action,confirmed:true,...(snapshot===null?{}:{snapshot})});
+}
+
+export function createIssuedPilotFromDelivery(companyId,deliveryId,reference,issueDate,dueDate){
+  if(!Number.isSafeInteger(deliveryId)||deliveryId<1||typeof reference!=="string"||!/^SYN-OUT-[0-9]{1,12}$/.test(reference)||
+    ![issueDate,dueDate].every(d=>typeof d==="string"&&/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(d))||dueDate<issueDate)
+    throw new Error("Neveljavna izbira dobavnice.");
+  return authRequest("POST",issuedPath(companyId)+"/from-delivery",{deliveryId,reference,issueDate,dueDate,confirmed:true});
 }

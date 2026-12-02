@@ -234,7 +234,8 @@ export default function AuthWorkspace(){
         {process.env.NEXT_PUBLIC_FINAI_SYNTHETIC_ISSUED_INVOICES_ENABLED==="true"&&companyStatus==="ready"&&activeCompany&&
           (activeCompany.permissions?.includes("invoices.write")||activeCompany.permissions?.includes("invoices.approve"))&&
           <IssuedInvoicePilot key={"issued:"+activeCompany.id} companyId={Number(activeCompany.id)}
-            canWrite={activeCompany.permissions.includes("invoices.write")} canApprove={activeCompany.permissions.includes("invoices.approve")}/>}
+            canWrite={activeCompany.permissions.includes("invoices.write")} canApprove={activeCompany.permissions.includes("invoices.approve")}
+            canReadOrders={activeCompany.permissions.includes("orders.read")}/>}
         <button className="primary" disabled={busy} onClick={logout}>Varna odjava</button>
       </>}
       {error&&<div className="error" role="alert">{error}</div>}

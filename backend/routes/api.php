@@ -103,6 +103,8 @@ Route::middleware(['auth:web','verified',RequirePrivilegedTwoFactor::class,'thro
         [\App\Http\Controllers\Api\SyntheticIssuedInvoiceController::class,'index'])->whereNumber('companyId');
     Route::post('/companies/{companyId}/demo/issued-invoices',
         [\App\Http\Controllers\Api\SyntheticIssuedInvoiceController::class,'store'])->whereNumber('companyId');
+    Route::post('/companies/{companyId}/demo/issued-invoices/from-delivery',
+        [\App\Http\Controllers\Api\SyntheticIssuedInvoiceController::class,'fromDelivery'])->whereNumber('companyId');
     Route::get('/companies/{companyId}/demo/issued-invoices/{invoiceId}',
         [\App\Http\Controllers\Api\SyntheticIssuedInvoiceController::class,'show'])->whereNumber('companyId')->whereNumber('invoiceId');
     Route::put('/companies/{companyId}/demo/issued-invoices/{invoiceId}',
