@@ -26,7 +26,9 @@ export async function authRequest(method,path,payload=null){
   const commercialPilot=(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/commercial-documents\/(quote|proforma_invoice|sales_order|purchase_order|delivery_note)(?:\/[1-9][0-9]*)?\?view=(write|approve)$/.test(path))||
     (method==="POST"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/commercial-documents\/(?:(?:quote|purchase_order)|(?:proforma_invoice|sales_order|delivery_note)\/derive|(?:quote|proforma_invoice|sales_order|purchase_order|delivery_note)\/[1-9][0-9]*\/action)$/.test(path))||
     (method==="PUT"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/commercial-documents\/(quote|purchase_order)\/[1-9][0-9]*$/.test(path));
-  if(!commercialPilot&&!issuedPilot&&!approvalSettings&&!pendingReview&&!invoiceList&&!invoiceReview&&!(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/admin\/members\?page=[1-9][0-9]*$/.test(path))&&!/^\/(api\/me(?:\/active-company)?|login|logout|two-factor-challenge|user\/[a-z-]+)$/.test(path)){
+  const partialDelivery=(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/commercial-documents\/sales_order\/[1-9][0-9]*\/delivery-progress$/.test(path))||
+    (method==="POST"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/commercial-documents\/delivery_note\/partial$/.test(path));
+  if(!partialDelivery&&!commercialPilot&&!issuedPilot&&!approvalSettings&&!pendingReview&&!invoiceList&&!invoiceReview&&!(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/admin\/members\?page=[1-9][0-9]*$/.test(path))&&!/^\/(api\/me(?:\/active-company)?|login|logout|two-factor-challenge|user\/[a-z-]+)$/.test(path)){
     throw new Error("Nepodprta prijavna pot.");
   }
   let token;
@@ -150,4 +152,15 @@ export function commercialAction(companyId,kind,id,action,snapshot=null){
     (action==="simulate_acceptance"?kind!=="quote"||snapshot!==null:typeof snapshot!=="string"||!/^[a-f0-9]{64}$/.test(snapshot)))
     throw new Error("Neveljavna potrditev.");
   return authRequest("POST",commercialPath(companyId,kind,id)+"/action",{action,confirmed:true,...(snapshot===null?{}:{snapshot})});
+}
+
+export function fetchDeliveryProgress(companyId,orderId){
+  return authRequest("GET",commercialPath(companyId,"sales_order",orderId)+"/delivery-progress");
+}
+export function createPartialDelivery(companyId,sourceId,reference,date,allocation){
+  if(!Number.isSafeInteger(sourceId)||sourceId<1||typeof reference!=="string"||!/^[0-9]{1,12}$/.test(reference)||
+    typeof date!=="string"||!/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(date)||
+    !Array.isArray(allocation)||allocation.length<1||allocation.length>100||
+    !allocation.every(q=>Number.isSafeInteger(q)&&q>=0&&q<=10000)||!allocation.some(q=>q>0))throw Error("Neveljavne količine.");
+  return authRequest("POST",commercialPath(companyId,"delivery_note")+"/partial",{sourceId,reference,date,allocation,confirmed:true});
 }
