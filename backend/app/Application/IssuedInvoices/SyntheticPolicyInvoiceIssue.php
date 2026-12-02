@@ -11,7 +11,7 @@ final class SyntheticPolicyInvoiceIssue
 {
     public function __construct(private IssueInvoice $issue) {}
 
-    private function guard(int $companyId,int $actorId,string $permission): void
+    public function guard(int $companyId,int $actorId,string $permission): void
     {
         if (!app()->environment('local','testing') ||
             !config('finai.synthetic_issued_invoice_policy_enabled',false))
@@ -72,6 +72,13 @@ final class SyntheticPolicyInvoiceIssue
     {
         $this->guard($companyId,$actorId,'invoices.write');
         return DB::transaction(fn()=>$this->snapshot($companyId,$invoiceId,$actorId,'invoices.write'),1);
+    }
+
+    /** Approvers can inspect the exact snapshot independently of writer permission. */
+    public function approvalPreview(int $companyId,int $invoiceId,int $actorId): array
+    {
+        $this->guard($companyId,$actorId,'invoices.approve');
+        return DB::transaction(fn()=>$this->snapshot($companyId,$invoiceId,$actorId,'invoices.approve'),1);
     }
 
     public function approve(int $companyId,int $invoiceId,int $actorId,string $expected): void
