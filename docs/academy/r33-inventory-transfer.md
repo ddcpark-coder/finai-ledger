@@ -1,0 +1,7 @@
+# R3.3A — večskladiščna evidenca in simulacija prenosa
+
+Samo aplikacijski lokalni/testni pilot, z izrecno zastavico finai.synthetic_warehouse_transfer_enabled=true. Brez javnih poti ali spletnega vmesnika. Namenski testni artikel SYN-STOCK, skladišče SYN-WH in lokacija SYN-LOC. Pravica inventory.read omogoča pregled; inventory.write pripravo in simulacijo prenosa. inventory.approve je testna pravica, še ni dodeljena produkcijskim uporabnikom.
+
+Prikaz količin uporablja celoštevilsko skalo 10000 (42500 pomeni 4,25 enote). Prikaz zaloge, rezervacije, razpoložljive in pričakovane količine je omejen na 100 lokacij. Neveljavno stanje se zavrne. Prenos prikaže predvideni razpoložljivi količini na izvoru in cilju; ne sme poseči v rezervacije ali tuj tenant. Nastavitev stock_transfer določa neposredni način ali notranjo odobritev. Odobritev velja samo za isti posnetek in referenco. Spremenjeno stanje zahteva nov posnetek oziroma pri že odobreni referenci novo referenco. Simulacija zabeleži revizijski dogodek, ne spreminja zalog, rezervacij, vrednosti ali glavne knjige. Ne pomeni dejanskega prenosa. Ponovitev enakega zahtevka istega uporabnika vrne enak rezultat, dokler je stanje nespremenjeno.
+
+Pred dejanskim prenosom je treba urediti stroškovno vrednotenje, sočasnost, produkcijska dovoljenja, povezavo z dokumenti in namenski uporabniški vmesnik. Obstoječe jedro ima osnovne operacije, ni pa potrjeno za produkcijsko vrednotenje. Ni novih migracij in trenutno ni potreben ročni poseg.
