@@ -4,6 +4,7 @@ namespace App\Application\Inventory;
 
 use App\Domain\Documents\DocumentApprovalPolicy;
 use App\Domain\Inventory\StockValuation;
+use App\Application\Documents\SyntheticCommercialDocumentChain;
 use Illuminate\Support\Facades\DB;
 
 /** Application-only, synthetic stock inspection and non-posting transfer simulation. */
@@ -232,7 +233,12 @@ final class SyntheticWarehouseTransfer
     {
         $this->qaGuard();
         $input=$this->qaInputs($product,$kind,$warehouse,$location,$quantity,$cost,$targetWarehouse,$targetLocation,$reference);
-        $this->transaction($company,$actor,'inventory.approve',function() use($company,$actor,$input,$reference,$expected) {
+        $this->transaction($company,$actor,'inventory.approve',fn()=>$this->qaApproveLocked($company,$actor,$input,$expected));
+    }
+
+    private function qaApproveLocked(int $company,int $actor,array $input,string $expected): void
+    {
+            $reference=$input['reference'];
             $plan=$this->qaPlan($company,$input);
             $this->require($plan['requiresApproval'] && hash_equals($plan['snapshot'],$expected));
             $old=$this->qaOperation($company,$reference);
@@ -244,7 +250,6 @@ final class SyntheticWarehouseTransfer
             DB::table('qa_valuation_operations')->insert(['company_id'=>$company,'reference'=>$reference,'snapshot'=>$expected,
                 'plan'=>json_encode($plan,JSON_THROW_ON_ERROR),'approved_by'=>$actor,'status'=>'approved',
                 'created_at'=>now(),'updated_at'=>now()]);
-        });
     }
 
     private function qaSavePosition(int $company,int $product,array $before,array $after): void
@@ -262,7 +267,12 @@ final class SyntheticWarehouseTransfer
     {
         $this->qaGuard();
         $input=$this->qaInputs($product,$kind,$warehouse,$location,$quantity,$cost,$targetWarehouse,$targetLocation,$reference);
-        return $this->transaction($company,$actor,'inventory.write',function() use($company,$actor,$input,$reference,$expected) {
+        return $this->transaction($company,$actor,'inventory.write',fn()=>$this->qaApplyLocked($company,$actor,$input,$expected));
+    }
+
+    private function qaApplyLocked(int $company,int $actor,array $input,string $expected): array
+    {
+            $reference=$input['reference'];
             $old=$this->qaOperation($company,$reference);
             if ($old && $old->status==='applied') {
                 $this->require((int)$old->applied_by===$actor);
@@ -274,6 +284,11 @@ final class SyntheticWarehouseTransfer
                 $this->require($old->status==='approved' && $plan['requiresApproval'] &&
                     $this->qaStored($old,$company,$input,$expected)===$plan);
                 $this->guard($company,(int)$old->approved_by,'inventory.approve');
+                if (isset($input['source'])) {
+                    $proof=$input['source'];
+                    $this->require(app(SyntheticCommercialDocumentChain::class)->inventorySourceProof(
+                        $company,(int)$old->approved_by,$proof['kind'],$proof['documentId'])===$proof);
+                }
             } else $this->require(!$plan['requiresApproval']);
             $this->qaSavePosition($company,$input['product'],$plan['fromBefore'],$plan['fromAfter']);
             if ($plan['toBefore']!==null) $this->qaSavePosition($company,$input['product'],$plan['toBefore'],$plan['toAfter']);
@@ -283,6 +298,50 @@ final class SyntheticWarehouseTransfer
                 'snapshot'=>$expected,'plan'=>json_encode($plan,JSON_THROW_ON_ERROR),'status'=>'applied','applied_by'=>$actor,
                 'created_at'=>now(),'updated_at'=>now()]);
             return $plan+['status'=>'applied','qaLedgerChanged'=>true,'replayed'=>false];
+    }
+
+    /**
+     * Explicit single-line QA mapping. Commercial pilot lines deliberately have
+     * no product ID. Never infer a real SKU or claim a receipt/reservation.
+     * Reserved document references cannot be passed to standalone QA methods.
+     */
+    public function qaDocumentAction(int $company,int $actor,string $documentKind,int $documentId,int $product,
+        int $warehouse,int $location,string $action,?string $expected=null): array
+    {
+        $this->qaGuard();
+        $this->require(in_array($documentKind,['purchase_order','delivery_note'],true) && $documentId>0 &&
+            in_array($action,['preview','review','approve','apply'],true) &&
+            (in_array($action,['preview','review'],true)?$expected===null:
+                (is_string($expected) && (bool)preg_match('/^[a-f0-9]{64}$/D',$expected))));
+        $permission=in_array($action,['review','approve'],true)?'inventory.approve':'inventory.write';
+        return $this->transaction($company,$actor,$permission,function() use($company,$actor,$documentKind,$documentId,$product,$warehouse,$location,$action,$expected) {
+            $source=app(SyntheticCommercialDocumentChain::class)->inventorySourceProof($company,$actor,$documentKind,$documentId);
+            $master=$this->product($company,$product);
+            $this->require(DB::table('units_of_measure')->where('company_id',$company)
+                ->where('id',$master->unit_of_measure_id)->where('code','SYN-KOS')->exists());
+            $item=$source['item'];
+            $receipt=$documentKind==='purchase_order';
+            // Quantity is whole units; price is net cents, not gross or tax.
+            $quantity=$item['quantity']*10000;
+            $cost=$receipt?$item['unitCents']*100:null;
+            $input=$this->qaInputs($product,$receipt?'receipt':'issue',$warehouse,$location,$quantity,$cost,null,null,'SYN-VAL-1');
+            $input['reference']=($receipt?'SYN-VAL-PO-':'SYN-VAL-DN-').$documentId;
+            $input['source']=$source;
+            $input['mapping']='explicit_single_line_synthetic';
+            if ($action==='approve') {
+                $this->qaApproveLocked($company,$actor,$input,$expected);
+                return ['companyId'=>$company,'reference'=>$input['reference'],'status'=>'approved','syntheticOnly'=>true,'posted'=>false];
+            }
+            if ($action==='apply') return $this->qaApplyLocked($company,$actor,$input,$expected);
+            // Once applied, a different mapping cannot generate a new usable plan.
+            $old=$this->qaOperation($company,$input['reference']);
+            if ($old) {
+                $this->require($old->status==='approved');
+                $plan=$this->qaPlan($company,$input);
+                $this->require($this->qaStored($old,$company,$input,$plan['snapshot'])===$plan);
+                return $plan;
+            }
+            return $this->qaPlan($company,$input);
         });
     }
 

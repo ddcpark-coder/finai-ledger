@@ -633,6 +633,25 @@ final class SyntheticCommercialDocumentChain
         });
     }
 
+    /** Narrow, single-line source proof for the isolated inventory QA ledger. */
+    public function inventorySourceProof(int $company,int $actor,string $kind,int $id): array
+    {
+        $this->denyUnless(in_array($kind,['purchase_order','delivery_note'],true) && $id>0);
+        $permission=$kind==='purchase_order'?'procurement.read':'orders.read';
+        return $this->transaction($company,$actor,[$permission],function() use($company,$kind,$id) {
+            if ($kind==='purchase_order') {
+                [$row,$lines,$items]=$this->source($company,$kind,$id,'synthetic_released','released');
+                $fingerprint=$this->releaseFingerprint($company,$kind,$row,$lines);
+            } else {
+                $source=$this->handoffLocked($company,$id);
+                $items=$source['items'];$fingerprint=$source['sourceFingerprint'];
+            }
+            $this->denyUnless(count($items)===1);
+            return ['companyId'=>$company,'kind'=>$kind,'documentId'=>$id,'item'=>$items[0],
+                'sourceFingerprint'=>$fingerprint,'syntheticOnly'=>true];
+        });
+    }
+
     /** A reviewed handoff, not an invoice, actual receipt or financial event. */
     public function invoiceHandoff(int $company,int $actor,int $delivery): array
     {

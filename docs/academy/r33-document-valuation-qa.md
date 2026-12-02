@@ -1,0 +1,9 @@
+# R3.3C1 — povezava dokumentov s testnim vrednotenjem
+
+Izključno lokalna/testna SQLite zbirka s QA tabelama iz R3.3B2, obema skladiščnima zastavicama in zastavico sintetične poslovne verige. Brez javnega API-ja ali uporabniškega vmesnika. Ne uporabljaj resničnih dokumentov.
+
+qaDocumentAction sprejme vrsto purchase_order ali delivery_note, ID izdanega sintetičnega dokumenta, namenski artikel SYN-STOCK z enoto SYN-KOS in skladiščno lokacijo. Gre za izrecno sintetično preslikavo, saj trenutne poslovne postavke še nimajo ID-ja artikla. Podprta je ena postavka na dokument. Prevzem celotnega nabavnega naročila uporabi količino in neto ceno iz dokumenta; izdaja iz izdane dobavnice (tudi delne) uporabi količino dobavnice in natančno trenutno vrednost zaloge. Prodajna cena ne določa vrednosti izdaje.
+
+Dejanja preview, review, approve in apply. Pisec potrebuje inventory.write, odobritelj inventory.approve, oba ustrezno bralno pravico procurement.read ali orders.read. Politiki receipt_note in other_document določata notranjo odobritev. Odobritev velja samo za natančen posnetek izvora, artikla, lokacije, vrednosti in verzije. Pri apply se vir in pravice ponovno preverijo. Vsak izvor ima namensko referenco, ki se ne more uporabiti v generični QA operaciji. Ponovitev enakega že izvedenega zahtevka vrne zgodovinski rezultat brez druge spremembe. Ob zastarelem odobrenem posnetku operacija ostane blokirana; namenski preklic ali ponovna odobritev še ni implementirana.
+
+Ne nastajajo dejanske prevzemnice v goods_receipts, premiki zalog, rezervacije ali knjižbe. Večpostavčna preslikava, delni nabavni prevzemi, rezervacije po artiklih, dejansko skladiščno vrednotenje, sočasnost, obnovitev po ponovnem zagonu in produkcijski podatkovni model ostajajo naslednje naloge. Ni novih strežniških migracij ali potrebnega ročnega posega.
