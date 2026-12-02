@@ -443,4 +443,68 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         config(['finai.synthetic_commercial_chain_enabled'=>false]);
         $this->getJson($url)->assertNotFound();
     }
+
+    public function test_synthetic_multiwarehouse_transfer_preview_and_policy_simulation(): void
+    {
+        $this->artisan('migrate',['--path'=>'database/migrations/2026_11_03_000016_create_inventory_tables.php','--force'=>true])->assertExitCode(0);
+        config(['finai.synthetic_warehouse_transfer_enabled'=>true]);
+        $company=Company::create(['name'=>'Synthetic warehouses','active'=>true]);
+        $other=Company::create(['name'=>'Synthetic other warehouse','active'=>true]);
+        $writer=$this->actor($company,'warehouse-writer',['inventory.read','inventory.write']);
+        $approver=$this->actor($company,'warehouse-approver',['inventory.approve']);
+        $reader=$this->actor($company,'warehouse-reader',['inventory.read']);
+        $outsider=$this->actor($other,'warehouse-outsider',['inventory.read','inventory.write']);
+        $unit=DB::table('units_of_measure')->insertGetId(['company_id'=>$company->id,'code'=>'SYN-KOS','name'=>'Synthetic unit']);
+        $product=DB::table('products')->insertGetId(['company_id'=>$company->id,'unit_of_measure_id'=>$unit,
+            'sku'=>'SYN-STOCK-1','name'=>'Synthetic inventory product','track_inventory'=>true]);
+        $a=DB::table('warehouses')->insertGetId(['company_id'=>$company->id,'code'=>'SYN-WH-1','name'=>'Synthetic A']);
+        $b=DB::table('warehouses')->insertGetId(['company_id'=>$company->id,'code'=>'SYN-WH-2','name'=>'Synthetic B']);
+        $c=DB::table('warehouses')->insertGetId(['company_id'=>$other->id,'code'=>'SYN-WH-3','name'=>'Synthetic foreign']);
+        $al=DB::table('warehouse_locations')->insertGetId(['warehouse_id'=>$a,'code'=>'SYN-LOC-1']);
+        $bl=DB::table('warehouse_locations')->insertGetId(['warehouse_id'=>$b,'code'=>'SYN-LOC-1']);
+        $cl=DB::table('warehouse_locations')->insertGetId(['warehouse_id'=>$c,'code'=>'SYN-LOC-1']);
+        $balance=DB::table('inventory_balances')->insertGetId(['company_id'=>$company->id,'product_id'=>$product,
+            'warehouse_id'=>$a,'warehouse_location_id'=>$al,'on_hand'=>12.125,'reserved'=>2.125,'available'=>10]);
+        DB::table('inventory_balances')->insert(['company_id'=>$company->id,'product_id'=>$product,
+            'warehouse_id'=>$b,'warehouse_location_id'=>$bl,'on_hand'=>3.5,'available'=>3.5]);
+        $s=app(\App\Application\Inventory\SyntheticWarehouseTransfer::class);
+        $view=$s->availability($company->id,$reader->id,$product);
+        $this->assertSame(['onHand'=>156250,'reserved'=>21250,'available'=>135000,'incoming'=>0],$view['totals']);
+        $this->assertCount(2,$view['locations']);
+        $args=[$company->id,$writer->id,$product,$a,$al,$b,$bl,42500,'SYN-TR-1'];
+        $this->denied(fn()=>$s->availability($company->id,$outsider->id,$product));
+        $this->denied(fn()=>$s->preview($company->id,$reader->id,$product,$a,$al,$b,$bl,42500,'SYN-TR-1'));
+        $this->denied(fn()=>$s->preview($company->id,$writer->id,$product,$a,$al,$c,$cl,42500,'SYN-TR-1'));
+        $this->denied(fn()=>$s->preview($company->id,$writer->id,$product,$a,$al,$b,$bl,100001,'SYN-TR-1'));
+        $p=$s->preview(...$args);
+        $this->assertTrue($p['requiresApproval']);
+        $this->assertSame(57500,$p['projectedFromAvailable']);
+        $this->assertSame(77500,$p['projectedToAvailable']);
+        $this->denied(fn()=>$s->simulate(...[...$args,$p['snapshot']]));
+        $approveArgs=$args;$approveArgs[1]=$approver->id;
+        $this->assertSame($p,$s->preview(...[...$approveArgs,true]));
+        $s->approve(...[...$approveArgs,$p['snapshot']]);
+        DB::table('inventory_balances')->where('id',$balance)->update(['on_hand'=>12.625,'available'=>10.5]);
+        $this->denied(fn()=>$s->simulate(...[...$args,$p['snapshot']]));
+        DB::table('inventory_balances')->where('id',$balance)->update(['on_hand'=>12.125,'available'=>10]);
+        $r=$s->simulate(...[...$args,$p['snapshot']]);
+        $this->assertFalse($r['stockChanged']);
+        $this->assertSame($r,$s->simulate(...[...$args,$p['snapshot']]));
+        DB::table('company_document_approval_policies')->insert(['company_id'=>$company->id,'default_mode'=>'direct','overrides'=>'{}','version'=>1]);
+        $changed=$s->preview(...$args);
+        $this->denied(fn()=>$s->simulate(...[...$args,$changed['snapshot']]));
+        $args[8]='SYN-TR-2';$direct=$s->preview(...$args);
+        $this->assertFalse($direct['requiresApproval']);
+        $this->assertFalse($s->simulate(...[...$args,$direct['snapshot']])['posted']);
+        $this->assertSame($view,$s->availability($company->id,$reader->id,$product));
+        $this->assertDatabaseCount('inventory_movements',0);
+        $this->assertDatabaseCount('inventory_reservations',0);
+        $this->assertDatabaseCount('journals',0);
+        $this->assertSame(2,DB::table('audit_logs')->where('event_type','synthetic_inventory.transfer_simulated')->count());
+        $previous=app()->environment();app()->instance('env','production');
+        try {$this->denied(fn()=>$s->availability($company->id,$reader->id,$product));}
+        finally {app()->instance('env',$previous);}
+        config(['finai.synthetic_warehouse_transfer_enabled'=>false]);
+        $this->denied(fn()=>$s->availability($company->id,$reader->id,$product));
+    }
 }
