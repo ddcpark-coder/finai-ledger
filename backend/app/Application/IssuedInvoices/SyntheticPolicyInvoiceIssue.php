@@ -11,7 +11,7 @@ final class SyntheticPolicyInvoiceIssue
 {
     public function __construct(private IssueInvoice $issue) {}
 
-    public function guard(int $companyId,int $actorId,string $permission): void
+    private function guard(int $companyId,int $actorId,string $permission): void
     {
         if (!app()->environment('local','testing') ||
             !config('finai.synthetic_issued_invoice_policy_enabled',false))
@@ -64,7 +64,9 @@ final class SyntheticPolicyInvoiceIssue
         return [
             'requiresApproval'=>DocumentApprovalPolicy::requiresApproval('issued_invoice',$policy['defaultMode'],$policy['overrides']),
             'policyVersion'=>$policy['version'],
-            'snapshot'=>hash('sha256',json_encode([$policy,$invoice,$lines],JSON_THROW_ON_ERROR)),
+            'snapshot'=>hash('sha256',json_encode([$policy,$invoice,$lines,
+                DB::table('audit_logs')->where('company_id',$companyId)->where('entity_type','issued_invoice')
+                    ->where('entity_id',(string)$invoiceId)->whereIn('event_type',['synthetic_issued_invoice.draft_created','synthetic_issued_invoice.draft_edited'])->max('id')],JSON_THROW_ON_ERROR)),
         ];
     }
 
@@ -100,6 +102,137 @@ final class SyntheticPolicyInvoiceIssue
         },1);
     }
 
+    /** Fixed synthetic partner marker; no addresses, contact data or actual delivery. */
+    private function syntheticPartner(int $companyId,int $partnerId): void
+    {
+        if (!DB::table('partners')->where('company_id',$companyId)->where('id',$partnerId)
+            ->where('name','Synthetic issued invoice partner')->where('status','active')
+            ->whereNull('tax_number')->whereNull('vat_id')->whereNull('registration_number')->exists())
+            throw new \DomainException('Dedicated synthetic partner required.');
+    }
+
+    private function lockCompany(int $companyId,int $actorId): void
+    {
+        if (!DB::table('companies')->where('id',$companyId)->where('active',true)->lockForUpdate()->first())
+            throw new \DomainException('Company unavailable.');
+        $this->guard($companyId,$actorId,'invoices.write');
+    }
+
+    private function draftValues(int $companyId,int $partnerId,string $reference,string $issueDate,string $dueDate,array $items): array
+    {
+        $this->syntheticPartner($companyId,$partnerId);
+        if (!preg_match('/^SYN-OUT-[0-9]{1,12}$/D',$reference) || count($items)<1 || count($items)>100 || !array_is_list($items))
+            throw new \DomainException('Invalid synthetic draft.');
+        foreach ([$issueDate,$dueDate] as $date) {
+            if (!preg_match('/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/D',$date) ||
+                !checkdate((int)substr($date,5,2),(int)substr($date,8,2),(int)substr($date,0,4)))
+                throw new \DomainException('Invalid date.');
+        }
+        if ($dueDate<$issueDate) throw new \DomainException('Due date precedes issue date.');
+        $money=static fn(int $c): string=>intdiv($c,100).'.'.str_pad((string)($c%100),2,'0',STR_PAD_LEFT);
+        $net=$tax=0; $lines=[];
+        foreach ($items as $i=>$item) {
+            if (!is_array($item) || count($item)!==3 || !isset($item['quantity'],$item['unitCents'],$item['taxPermille']) ||
+                !is_int($item['quantity']) || $item['quantity']<1 || $item['quantity']>10000 ||
+                !is_int($item['unitCents']) || $item['unitCents']<1 || $item['unitCents']>100000000 ||
+                !in_array($item['taxPermille'],[0,95,220],true))
+                throw new \DomainException('Invalid synthetic item.');
+            $n=$item['quantity']*$item['unitCents'];
+            $t=intdiv($n*$item['taxPermille']+500,1000);
+            $net+=$n;$tax+=$t;
+            $lines[]=['line_no'=>$i+1,'description'=>'Synthetic invoice line','quantity'=>$item['quantity'],
+                'unit_price'=>$money($item['unitCents']),'discount_percent'=>0,'net_amount'=>$money($n),
+                'tax_rate'=>$money($item['taxPermille']*10),'tax_amount'=>$money($t),'gross_amount'=>$money($n+$t),
+                'created_at'=>now(),'updated_at'=>now()];
+        }
+        return [['partner_id'=>$partnerId,'external_ref'=>$reference,'issue_date'=>$issueDate,'due_date'=>$dueDate,
+            'currency'=>'EUR','net_amount'=>$money($net),'tax_amount'=>$money($tax),'gross_amount'=>$money($net+$tax)],$lines];
+    }
+
+    private function record(int $companyId,int $actorId,int $invoiceId,string $event,array $metadata): void
+    {
+        DB::table('audit_logs')->insert(['company_id'=>$companyId,'actor_user_id'=>$actorId,
+            'event_type'=>$event,'entity_type'=>'issued_invoice','entity_id'=>(string)$invoiceId,
+            'metadata'=>json_encode($metadata,JSON_THROW_ON_ERROR),'created_at'=>now()]);
+    }
+
+    public function createDraft(int $companyId,int $actorId,int $partnerId,string $reference,string $issueDate,string $dueDate,array $items): array
+    {
+        $this->guard($companyId,$actorId,'invoices.write');
+        return DB::transaction(function() use($companyId,$actorId,$partnerId,$reference,$issueDate,$dueDate,$items): array {
+            $this->lockCompany($companyId,$actorId);
+            [$header,$lines]=$this->draftValues($companyId,$partnerId,$reference,$issueDate,$dueDate,$items);
+            if (DB::table('issued_invoices')->where('company_id',$companyId)->where('external_ref',$reference)->exists())
+                throw new \DomainException('Synthetic draft reference already exists.');
+            $id=DB::table('issued_invoices')->insertGetId($header+['company_id'=>$companyId,'created_by'=>$actorId,
+                'status'=>'draft','created_at'=>now(),'updated_at'=>now()]);
+            DB::table('issued_invoice_lines')->insert(array_map(fn($line)=>$line+['issued_invoice_id'=>$id],$lines));
+            $this->record($companyId,$actorId,$id,'synthetic_issued_invoice.draft_created',['syntheticOnly'=>true]);
+            return ['invoiceId'=>$id,'syntheticOnly'=>true,'status'=>'draft']+
+                $this->snapshot($companyId,$id,$actorId,'invoices.write');
+        },1);
+    }
+
+    public function editDraft(int $companyId,int $invoiceId,int $actorId,string $expected,int $partnerId,string $issueDate,string $dueDate,array $items): array
+    {
+        $this->guard($companyId,$actorId,'invoices.write');
+        return DB::transaction(function() use($companyId,$invoiceId,$actorId,$expected,$partnerId,$issueDate,$dueDate,$items): array {
+            $s=$this->snapshot($companyId,$invoiceId,$actorId,'invoices.write');
+            if (!hash_equals($s['snapshot'],$expected)) throw new \DomainException('Invoice or policy changed.');
+            $invoice=DB::table('issued_invoices')->where('company_id',$companyId)->where('id',$invoiceId)->first();
+            $this->syntheticPartner($companyId,(int)$invoice->partner_id);
+            [$header,$lines]=$this->draftValues($companyId,$partnerId,$invoice->external_ref,$issueDate,$dueDate,$items);
+            DB::table('issued_invoices')->where('company_id',$companyId)->where('id',$invoiceId)->update($header+['updated_at'=>now()]);
+            DB::table('issued_invoice_lines')->where('issued_invoice_id',$invoiceId)->delete();
+            DB::table('issued_invoice_lines')->insert(array_map(fn($line)=>$line+['issued_invoice_id'=>$invoiceId],$lines));
+            // Audit revision participates in every subsequent approval fingerprint.
+            $this->record($companyId,$actorId,$invoiceId,'synthetic_issued_invoice.draft_edited',['previousSnapshot'=>$expected]);
+            return ['invoiceId'=>$invoiceId,'syntheticOnly'=>true,'status'=>'draft']+
+                $this->snapshot($companyId,$invoiceId,$actorId,'invoices.write');
+        },1);
+    }
+
+    private function issuedFingerprint(object $invoice,iterable $lines): string
+    {
+        return hash('sha256',json_encode([$invoice,$lines],JSON_THROW_ON_ERROR));
+    }
+
+    /** No transport, address lookup, queue, sent_at update or actual send. */
+    public function simulateDelivery(int $companyId,int $invoiceId,int $actorId): array
+    {
+        $this->guard($companyId,$actorId,'invoices.write');
+        return DB::transaction(function() use($companyId,$invoiceId,$actorId): array {
+            $this->lockCompany($companyId,$actorId);
+            $invoice=DB::table('issued_invoices')->where('company_id',$companyId)->where('id',$invoiceId)->lockForUpdate()->first();
+            if (!$invoice || $invoice->status!=='issued' || $invoice->sent_at!==null || $invoice->journal_id!==null ||
+                $invoice->currency!=='EUR' || !preg_match('/^SYN-OUT-[0-9]{1,12}$/D',(string)$invoice->number) ||
+                !preg_match('/^SYN-OUT-[0-9]{1,12}$/D',(string)$invoice->external_ref))
+                throw new \DomainException('Only unsent synthetic issued invoices are allowed.');
+            $this->syntheticPartner($companyId,(int)$invoice->partner_id);
+            $lines=DB::table('issued_invoice_lines')->where('issued_invoice_id',$invoiceId)->orderBy('line_no')->limit(101)->lockForUpdate()->get();
+            if ($lines->count()<1 || $lines->count()>100) throw new \DomainException('Invalid synthetic lines.');
+            $proof=DB::table('audit_logs')->where('company_id',$companyId)->where('entity_type','issued_invoice')
+                ->where('entity_id',(string)$invoiceId)->where('event_type','synthetic_issued_invoice.policy_issued')->orderByDesc('id')->first();
+            $metadata=$proof?json_decode($proof->metadata,true,16,JSON_THROW_ON_ERROR):[];
+            $policy=DocumentApprovalPolicy::forCompany($companyId);
+            if (($metadata['policyVersion']??null)!==$policy['version'] ||
+                ($metadata['issuedFingerprint']??null)!==$this->issuedFingerprint($invoice,$lines))
+                throw new \DomainException('Issued document or policy changed; renewed review required.');
+            $previous=DB::table('invoice_deliveries')->where('issued_invoice_id',$invoiceId)->lockForUpdate()->get();
+            if ($previous->count()>0) {
+                if ($previous->count()!==1 || $previous->first()->channel!=='synthetic' ||
+                    $previous->first()->status!=='simulated' || $previous->first()->recipient!==null)
+                    throw new \DomainException('Unexpected delivery history.');
+                $delivery=(int)$previous->first()->id;
+            } else {
+                $delivery=DB::table('invoice_deliveries')->insertGetId(['issued_invoice_id'=>$invoiceId,
+                    'channel'=>'synthetic','status'=>'simulated','recipient'=>null,'attempted_at'=>now(),'created_at'=>now(),'updated_at'=>now()]);
+                $this->record($companyId,$actorId,$invoiceId,'synthetic_issued_invoice.delivery_simulated',['deliveryId'=>$delivery]);
+            }
+            return ['invoiceId'=>$invoiceId,'deliveryId'=>$delivery,'syntheticOnly'=>true,'status'=>'simulated','sent'=>false,'posted'=>false];
+        },1);
+    }
+
     private function lastApproval(int $companyId,int $invoiceId): ?object
     {
         return DB::table('audit_logs')->where('company_id',$companyId)
@@ -121,6 +254,9 @@ final class SyntheticPolicyInvoiceIssue
                 $this->guard($companyId,(int)$approval->actor_user_id,'invoices.approve');
             }
             $this->issue->execute($invoiceId,$actorId);
+            $issued=DB::table('issued_invoices')->where('company_id',$companyId)->where('id',$invoiceId)->first();
+            $issuedLines=DB::table('issued_invoice_lines')->where('issued_invoice_id',$invoiceId)->orderBy('line_no')->get();
+            $s['issuedFingerprint']=$this->issuedFingerprint($issued,$issuedLines);
             DB::table('audit_logs')->insert([
                 'company_id'=>$companyId,'actor_user_id'=>$actorId,
                 'event_type'=>'synthetic_issued_invoice.policy_issued','entity_type'=>'issued_invoice',
