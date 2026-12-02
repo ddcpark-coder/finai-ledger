@@ -127,4 +127,68 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertDatabaseHas('purchase_orders',['id'=>$id,'status'=>'synthetic_released','approved_at'=>null,'gross_amount'=>1.10]);
         $this->assertDatabaseCount('goods_receipts',0);
     }
+
+    public function test_verified_delivery_creates_one_source_bound_invoice_and_requires_its_own_approval(): void
+    {
+        config(['finai.synthetic_issued_invoice_policy_enabled'=>true]);
+        $company=Company::create(['name'=>'Synthetic linked invoice','active'=>true]);
+        $other=Company::create(['name'=>'Synthetic foreign company','active'=>true]);
+        $writer=$this->actor($company,'link-writer',['quotes.write','quotes.read','orders.write','orders.read','invoices.write']);
+        $approver=$this->actor($company,'link-approver',['invoices.approve']);
+        $outsider=$this->actor($other,'link-outsider',['orders.read','invoices.write']);
+        $partner=$this->partner($company);
+        DB::table('company_document_approval_policies')->insert(['company_id'=>$company->id,'default_mode'=>'direct',
+            'overrides'=>json_encode(['issued_invoice'=>'approval_required']),'version'=>1]);
+        DB::table('invoice_sequences')->insert(['company_id'=>$company->id,'key'=>'sales_invoice','year'=>2026,'prefix'=>'SYN-OUT-','next_number'=>1,'padding'=>4]);
+        $chain=app(SyntheticCommercialDocumentChain::class);
+        $service=app(\App\Application\IssuedInvoices\SyntheticPolicyInvoiceIssue::class);
+        $items=[['quantity'=>2,'unitCents'=>27500,'taxPermille'=>220]];
+        $q=$chain->createDraft($company->id,$writer->id,'quote',$partner,'31','2026-11-10','2026-11-30',$items);
+        $chain->release($company->id,$writer->id,'quote',$q['documentId'],$q['snapshot']);
+        $chain->simulateCustomerAcceptance($company->id,$writer->id,$q['documentId']);
+        $o=$chain->deriveDraft($company->id,$writer->id,'sales_order',$q['documentId'],'2026-11-11');
+        $chain->release($company->id,$writer->id,'sales_order',$o['documentId'],$o['snapshot']);
+        $d=$chain->deriveDraft($company->id,$writer->id,'delivery_note',$o['documentId'],'2026-11-12');
+        $did=$d['documentId'];
+        $this->denied(fn()=>$service->createFromDelivery($company->id,$writer->id,$did,'SYN-OUT-31','2026-11-12','2026-11-30'));
+        $chain->release($company->id,$writer->id,'delivery_note',$did,$d['snapshot']);
+        $this->denied(fn()=>$service->createFromDelivery($company->id,$outsider->id,$did,'SYN-OUT-31','2026-11-12','2026-11-30'));
+        $this->denied(fn()=>$service->createFromDelivery($company->id,$writer->id,$did,'SYN-OUT-31','2026-11-11','2026-11-30'));
+        $this->assertDatabaseCount('issued_invoices',0);
+        config(['sanctum.stateful'=>['localhost']]);
+        $this->withHeader('Origin','http://localhost');
+        $url="/api/companies/{$company->id}/demo/issued-invoices/from-delivery";
+        $payload=['deliveryId'=>$did,'reference'=>'SYN-OUT-31','issueDate'=>'2026-11-12','dueDate'=>'2026-11-30','confirmed'=>true];
+        $this->actingAs($writer,'web')->withSession(['active_company_id'=>$company->id]);
+        $this->postJson($url,$payload+['items'=>$items])->assertUnprocessable();
+        $draft=$this->postJson($url,$payload)->assertOk()->assertJsonPath('data.sourceLinked',true)->json('data');
+        $id=$draft['invoiceId'];
+        $this->assertTrue($draft['requiresApproval']);
+        $this->postJson($url,array_replace($payload,['reference'=>'SYN-OUT-32']))->assertConflict();
+        $this->assertDatabaseCount('issued_invoices',1);
+        $this->assertDatabaseHas('issued_invoices',['id'=>$id,'sales_order_id'=>$o['documentId'],'partner_id'=>$partner,
+            'service_date'=>'2026-11-12','gross_amount'=>671,'status'=>'draft','number'=>null]);
+        $this->assertDatabaseHas('issued_invoice_lines',['issued_invoice_id'=>$id,'quantity'=>2,'net_amount'=>550,'tax_amount'=>121]);
+        $detail=$service->draftDetail($company->id,$id,$approver->id,'invoices.approve');
+        $this->assertSame($items,$detail['items']);
+        $this->assertTrue($detail['sourceLinked']);
+        $this->denied(fn()=>$service->editDraft($company->id,$id,$writer->id,$draft['snapshot'],$partner,'2026-11-12','2026-11-30',$items));
+        $this->denied(fn()=>$service->issue($company->id,$id,$writer->id,$draft['snapshot']));
+        $service->approve($company->id,$id,$approver->id,$draft['snapshot']);
+        DB::table('delivery_note_lines')->where('delivery_note_id',$did)->update(['quantity'=>3]);
+        $this->denied(fn()=>$service->issue($company->id,$id,$writer->id,$draft['snapshot']));
+        DB::table('delivery_note_lines')->where('delivery_note_id',$did)->update(['quantity'=>2]);
+        $issued=$service->issue($company->id,$id,$writer->id,$draft['snapshot']);
+        $this->assertSame('SYN-OUT-0001',$issued['number']);
+        DB::table('delivery_note_lines')->where('delivery_note_id',$did)->update(['quantity'=>3]);
+        $this->denied(fn()=>$service->simulateDelivery($company->id,$id,$writer->id));
+        $this->assertDatabaseCount('invoice_deliveries',0);
+        DB::table('delivery_note_lines')->where('delivery_note_id',$did)->update(['quantity'=>2]);
+        $sent=$service->simulateDelivery($company->id,$id,$writer->id);
+        $this->assertFalse($sent['sent']);
+        $this->assertFalse($sent['posted']);
+        $this->assertSame($sent,$service->simulateDelivery($company->id,$id,$writer->id));
+        foreach (['journals','delivery_receipts','document_deliveries','sales_order_reservations'] as $table)
+            $this->assertDatabaseCount($table,0);
+    }
 }
