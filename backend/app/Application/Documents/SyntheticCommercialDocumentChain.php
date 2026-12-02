@@ -209,11 +209,18 @@ final class SyntheticCommercialDocumentChain
         $rows=DB::table('delivery_notes')->where('sales_order_id',$order->id)->orderBy('id')->limit(101)->lockForUpdate()->get();
         $this->denyUnless($rows->count()<=100);
         $allocated=$released=$tax=array_fill(0,count($items),0);
-        $mode=null;$ids=[];
+        $mode=null;$ids=[];$cancelled=[];
         foreach ($rows as $candidate) {
             $this->denyUnless((int)$candidate->company_id===$company &&
-                in_array($candidate->status,['synthetic_draft','synthetic_released'],true));
+                in_array($candidate->status,['synthetic_draft','synthetic_released','synthetic_cancelled'],true));
             $id=(int)$candidate->id;
+            if ($candidate->status==='synthetic_cancelled') {
+                [$row,$lines]=$this->cancelledDelivery($company,$id);
+                [,,$partial]=$this->deliveryItems($company,$row,$lines,$order,$items);
+                $this->denyUnless($partial);
+                $cancelled[]=$id;
+                continue;
+            }
             [$row,$lines]=$candidate->status==='synthetic_released'?
                 $this->source($company,'delivery_note',$id,'synthetic_released','released'):
                 $this->load($company,'delivery_note',$id,'synthetic_draft');
@@ -237,7 +244,7 @@ final class SyntheticCommercialDocumentChain
             $result[]=['lineNo'=>$i+1,'ordered'=>$item['quantity'],'reservedDraft'=>$allocated[$i]-$released[$i],
                 'released'=>$released[$i],'remaining'=>$remaining,'notYetReleased'=>$item['quantity']-$released[$i]];
         }
-        return ['mode'=>$mode,'deliveryIds'=>$ids,'lines'=>$result];
+        return ['mode'=>$mode,'deliveryIds'=>$ids,'cancelledDeliveryIds'=>$cancelled,'lines'=>$result];
     }
 
     public function deliveryProgress(int $company,int $actor,int $orderId): array
@@ -257,7 +264,7 @@ final class SyntheticCommercialDocumentChain
             [$order,$orderLines,$items]=$this->source($company,'sales_order',$orderId,'synthetic_released','released');
             $this->verifyDerived($company,'sales_order',$order,$orderLines,$items);
             $state=$this->allocationState($company,$order,$items);
-            $this->denyUnless($state['mode']!=='whole' && count($state['deliveryIds'])<100 &&
+            $this->denyUnless($state['mode']!=='whole' && count($state['deliveryIds'])+count($state['cancelledDeliveryIds'])<100 &&
                 $date>=$order->order_date && (bool)preg_match('/^[0-9]{1,12}$/D',$reference) &&
                 array_is_list($allocation) && count($allocation)===count($items));
             $number='SYN-DN-'.$reference;
@@ -275,6 +282,57 @@ final class SyntheticCommercialDocumentChain
             $this->event($company,$actor,'delivery_note',$id,'draft_created',
                 ['sourceId'=>$orderId,'syntheticOnly'=>true,'allocation'=>$allocation]);
             return $this->previewLocked($company,'delivery_note',$id);
+        });
+    }
+
+    /** Cancelled partial drafts remain immutable audit evidence, never an invoice source. */
+    private function cancelledDelivery(int $company,int $id): array
+    {
+        [$row,$lines]=$this->load($company,'delivery_note',$id,'synthetic_cancelled');
+        $proof=$this->latest($company,'delivery_note',$id,'draft_cancelled');
+        $meta=$proof?json_decode($proof->metadata,true,16,JSON_THROW_ON_ERROR):[];
+        $this->denyUnless($this->partialProof($company,'delivery_note',$id)!==null &&
+            $this->latest($company,'delivery_note',$id,'released')===null &&
+            ($meta['fingerprint']??null)===$this->releaseFingerprint($company,'delivery_note',$row,$lines));
+        return [$row,$lines];
+    }
+
+    private function cancelPartialLocked(int $company,int $actor,int $id,string $expected,string $reason): int
+    {
+        $this->denyUnless(in_array($reason,['quantity_change','duplicate_draft','no_longer_needed'],true));
+        $s=$this->previewLocked($company,'delivery_note',$id);
+        $this->denyUnless(hash_equals($s['snapshot'],$expected) &&
+            $this->partialProof($company,'delivery_note',$id)!==null &&
+            $this->latest($company,'delivery_note',$id,'released')===null);
+        [$row]=$this->load($company,'delivery_note',$id,'synthetic_draft');
+        $orderId=(int)$row->sales_order_id;
+        DB::table('delivery_notes')->where('company_id',$company)->where('id',$id)
+            ->where('status','synthetic_draft')->update(['status'=>'synthetic_cancelled','updated_at'=>now()]);
+        [$row,$lines]=$this->load($company,'delivery_note',$id,'synthetic_cancelled');
+        $this->event($company,$actor,'delivery_note',$id,'draft_cancelled',
+            ['previousSnapshot'=>$expected,'reason'=>$reason,'fingerprint'=>$this->releaseFingerprint($company,'delivery_note',$row,$lines)]);
+        [$order,,$items]=$this->source($company,'sales_order',$orderId,'synthetic_released','released');
+        $this->allocationState($company,$order,$items);
+        return $orderId;
+    }
+
+    public function cancelPartialDelivery(int $company,int $actor,int $id,string $expected,string $reason): array
+    {
+        return $this->transaction($company,$actor,['orders.read','orders.write'],function() use($company,$actor,$id,$expected,$reason) {
+            $orderId=$this->cancelPartialLocked($company,$actor,$id,$expected,$reason);
+            return ['companyId'=>$company,'documentId'=>$id,'salesOrderId'=>$orderId,'kind'=>'delivery_note',
+                'status'=>'synthetic_cancelled','syntheticOnly'=>true,'sent'=>false,'posted'=>false];
+        });
+    }
+
+    /** A replacement has a new reference and a new approval; failure rolls back cancellation too. */
+    public function revisePartialDelivery(int $company,int $actor,int $id,string $expected,string $reference,string $date,array $allocation): array
+    {
+        return $this->transaction($company,$actor,['orders.read','orders.write'],function() use($company,$actor,$id,$expected,$reference,$date,$allocation) {
+            $orderId=$this->cancelPartialLocked($company,$actor,$id,$expected,'quantity_change');
+            $new=$this->derivePartialDelivery($company,$actor,$orderId,$reference,$date,$allocation);
+            $this->event($company,$actor,'delivery_note',$new['documentId'],'draft_replacement',['replacesId'=>$id,'previousSnapshot'=>$expected]);
+            return $new+['replacesId'=>$id];
         });
     }
 
@@ -301,12 +359,13 @@ final class SyntheticCommercialDocumentChain
                 ->orderBy('id')->limit(50)->pluck('id')->map(fn($id)=>(int)$id)->all();
             $rows=DB::table($table)->where('company_id',$company)->whereIn('partner_id',$partners)
                 ->where('number','like',$prefix.'%')->whereIn('status',$asApprover?['synthetic_draft']:
-                    ['synthetic_draft','synthetic_released','synthetic_accepted'])
+                    ['synthetic_draft','synthetic_released','synthetic_accepted','synthetic_cancelled'])
                 ->orderByDesc('id')->limit(100)->get();
             $documents=[];
             foreach ($rows as $row) {
                 if (!preg_match('/^'.preg_quote($prefix,'/').'[0-9]{1,16}$/D',(string)$row->number) ||
                     ($row->status==='synthetic_accepted' && $kind!=='quote') ||
+                    ($row->status==='synthetic_cancelled' && $kind!=='delivery_note') ||
                     !$this->latest($company,$kind,(int)$row->id,'draft_created')) continue;
                 $documents[]=['documentId'=>(int)$row->id,'number'=>$row->number,'status'=>$row->status,
                     'partnerId'=>(int)$row->partner_id];
@@ -320,12 +379,16 @@ final class SyntheticCommercialDocumentChain
         $map=$this->mapping($kind);
         return $this->transaction($company,$actor,[$map[$asApprover?5:4]],function() use($company,$kind,$id,$asApprover) {
             $row=DB::table($this->mapping($kind)[0])->where('company_id',$company)->where('id',$id)->lockForUpdate()->first();
-            $this->denyUnless($row!==null && in_array($row->status,['synthetic_draft','synthetic_released','synthetic_accepted'],true) &&
+            $this->denyUnless($row!==null && in_array($row->status,['synthetic_draft','synthetic_released','synthetic_accepted','synthetic_cancelled'],true) &&
                 (!$asApprover || $row->status==='synthetic_draft') &&
-                ($row->status!=='synthetic_accepted' || $kind==='quote'));
+                ($row->status!=='synthetic_accepted' || $kind==='quote') &&
+                ($row->status!=='synthetic_cancelled' || $kind==='delivery_note'));
             $state=$row->status;
-            [$row,$lines,$items]=$state==='synthetic_draft'?$this->load($company,$kind,$id,$state):
-                $this->source($company,$kind,$id,$state,$state==='synthetic_accepted'?'customer_acceptance_simulated':'released');
+            [$row,$lines,$items]=match($state) {
+                'synthetic_draft'=>$this->load($company,$kind,$id,$state),
+                'synthetic_cancelled'=>[...$this->cancelledDelivery($company,$id),[]],
+                default=>$this->source($company,$kind,$id,$state,$state==='synthetic_accepted'?'customer_acceptance_simulated':'released'),
+            };
             $this->verifyDerived($company,$kind,$row,$lines,$items);
             $draft=$state==='synthetic_draft'?$this->previewLocked($company,$kind,$id):null;
             $approval=$draft?$this->latest($company,$kind,$id,'approved'):null;
@@ -352,6 +415,8 @@ final class SyntheticCommercialDocumentChain
                 'date'=>$date,'until'=>$until,'items'=>$items,'totals'=>$totals,'snapshot'=>$draft['snapshot']??null,
                 'requiresApproval'=>$draft['requiresApproval']??null,'approvalRecorded'=>(bool)$approved,
                 'editable'=>$state==='synthetic_draft' && in_array($kind,['quote','purchase_order'],true),
+                'partialAllocation'=>$kind==='delivery_note'?($this->partialProof($company,$kind,$id)[1]['allocation']??null):null,
+                'replacesId'=>$kind==='delivery_note'?(json_decode($this->latest($company,$kind,$id,'draft_replacement')?->metadata??'{}',true)['replacesId']??null):null,
                 'sent'=>false,'posted'=>false];
         });
     }
