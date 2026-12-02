@@ -1,6 +1,6 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
-import {fetchIssuedPilot,fetchIssuedPilotDraft,createIssuedPilotDraft,editIssuedPilotDraft,confirmIssuedPilotAction} from "../lib/authGateway";
+import {fetchIssuedPilot,fetchIssuedPilotDraft,createIssuedPilotDraft,createIssuedPilotFromDelivery,editIssuedPilotDraft,confirmIssuedPilotAction} from "../lib/authGateway";
 
 const positive=n=>Number.isSafeInteger(n)&&n>0;
 const refOK=v=>typeof v==="string"&&/^SYN-OUT-[0-9]{1,12}$/.test(v);
@@ -11,7 +11,7 @@ const emptyItem=()=>({quantity:1,unitCents:10000,taxPermille:220});
 const itemOK=i=>positive(i.quantity)&&i.quantity<=10000&&positive(i.unitCents)&&i.unitCents<=100000000&&[0,95,220].includes(i.taxPermille);
 const money=v=>Number(v).toLocaleString("sl-SI",{minimumFractionDigits:2,maximumFractionDigits:2})+" EUR";
 
-export default function IssuedInvoicePilot({companyId,canWrite,canApprove}){
+export default function IssuedInvoicePilot({companyId,canWrite,canApprove,canReadOrders=false}){
   const view=canWrite?"write":"approve";
   const [rows,setRows]=useState([]),[partners,setPartners]=useState([]),[selected,setSelected]=useState(null);
   const [detail,setDetail]=useState(null),[form,setForm]=useState(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
@@ -39,7 +39,7 @@ export default function IssuedInvoicePilot({companyId,canWrite,canApprove}){
     if(!valid())return;
     if(d?.companyId!==companyId||d.invoiceId!==id||d.syntheticOnly!==true||d.status!=="draft"||
       !refOK(d.reference)||!hashOK(d.snapshot)||!positive(d.partnerId)||!dateOK(d.issueDate)||!dateOK(d.dueDate)||
-      typeof d.requiresApproval!=="boolean"||typeof d.approvalRecorded!=="boolean"||
+      typeof d.requiresApproval!=="boolean"||typeof d.approvalRecorded!=="boolean"||typeof d.sourceLinked!=="boolean"||
       !Array.isArray(d.items)||d.items.length<1||d.items.length>100||!d.items.every(itemOK)||
       ![d.net,d.tax,d.gross].every(amountOK))throw Error("Invalid draft");
     setSelected(id);setDetail(d);setForm(null);
@@ -52,6 +52,10 @@ export default function IssuedInvoicePilot({companyId,canWrite,canApprove}){
     setSelected(null);setDetail(null);setNotice("");
     setForm({partnerId:partners[0],reference:"",issueDate:"",dueDate:"",items:[emptyItem()]});
   };
+  const createLinked=()=>{
+    setSelected(null);setDetail(null);setNotice("");
+    setForm({linked:true,deliveryId:"",reference:"",issueDate:"",dueDate:""});
+  };
   const edit=()=>{
     setNotice("");
     setForm({partnerId:detail.partnerId,issueDate:detail.issueDate,dueDate:detail.dueDate,
@@ -60,6 +64,13 @@ export default function IssuedInvoicePilot({companyId,canWrite,canApprove}){
   const save=e=>{
     e.preventDefault();
     run(async valid=>{
+      if(form.linked){
+        const d=(await createIssuedPilotFromDelivery(companyId,Number(form.deliveryId),form.reference,form.issueDate,form.dueDate))?.data;
+        if(!valid())return;
+        if(d?.companyId!==companyId||!positive(d.invoiceId)||d.syntheticOnly!==true||d.sourceLinked!==true||d.status!=="draft")throw Error("Unconfirmed conversion");
+        await load(valid);if(valid()){await inspect(d.invoiceId,valid);if(valid())setNotice("Osnutek iz dobavnice je shranjen; postavke so prevzete s strežnika.");}
+        return;
+      }
       const {invoiceId,...payload}=form;
       if(!partners.includes(payload.partnerId)||!dateOK(payload.issueDate)||!dateOK(payload.dueDate)||
         payload.dueDate<payload.issueDate||!payload.items.length||!payload.items.every(itemOK)||
@@ -87,12 +98,22 @@ export default function IssuedInvoicePilot({companyId,canWrite,canApprove}){
     <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
       <button type="button" disabled={busy} onClick={()=>run(load)}>Osveži seznam</button>
       {canWrite&&<button type="button" disabled={busy||!partners.length} onClick={create}>Nov testni račun</button>}
+      {canWrite&&canReadOrders&&<button type="button" disabled={busy} onClick={createLinked}>Račun iz dobavnice</button>}
     </div>
     {!partners.length&&<p>Ni pripravljenega sintetičnega partnerja. Potrebna je lokalna testna priprava.</p>}
     <div style={{display:"grid",gap:6,marginTop:12,maxHeight:240,overflow:"auto"}}>
       {rows.map(r=><button type="button" key={r.invoiceId} disabled={busy} aria-pressed={selected===r.invoiceId} onClick={()=>choose(r)}>{r.reference} · {r.status==="draft"?"Osnutek":r.number}</button>)}
     </div>
-    {form&&<form onSubmit={save}>
+    {form?.linked&&<form onSubmit={save}>
+      <p>Partnerja in postavke prevzame strežnik iz celotne preverjene testne dobavnice.</p>
+      <label>ID sintetične dobavnice<input required type="number" step={1} min={1} max={Number.MAX_SAFE_INTEGER} value={form.deliveryId} onChange={e=>update("deliveryId",e.target.value)}/></label>
+      <label>Testna referenca (SYN-OUT-123)<input required maxLength={20} value={form.reference} onChange={e=>update("reference",e.target.value)}/></label>
+      <label>Datum izdaje<input type="date" required value={form.issueDate} onChange={e=>update("issueDate",e.target.value)}/></label>
+      <label>Rok plačila<input type="date" required value={form.dueDate} onChange={e=>update("dueDate",e.target.value)}/></label>
+      <button type="submit" className="primary" disabled={busy}>Potrdi izdelavo iz dobavnice</button>
+      <button type="button" disabled={busy} onClick={()=>setForm(null)}>Prekliči</button>
+    </form>}
+    {form&&!form.linked&&<form onSubmit={save}>
       {!form.invoiceId&&<label>Testna referenca (SYN-OUT-123)<input required maxLength={20} value={form.reference} onChange={e=>update("reference",e.target.value)}/></label>}
       <label>Testni partner<select required value={form.partnerId} disabled={busy} onChange={e=>update("partnerId",Number(e.target.value))}>{partners.map(id=><option key={id} value={id}>Sintetični partner #{id}</option>)}</select></label>
       <label>Datum izdaje<input type="date" required value={form.issueDate} onChange={e=>update("issueDate",e.target.value)}/></label>
@@ -115,7 +136,8 @@ export default function IssuedInvoicePilot({companyId,canWrite,canApprove}){
       <p>Neto {money(detail.net)} · testni DDV {money(detail.tax)} · skupaj {money(detail.gross)}</p>
       <p>{detail.requiresApproval?(detail.approvalRecorded?"Odobritev trenutnega osnutka je zabeležena.":"Zahtevana je notranja odobritev."):"Neposredna izdaja brez dodatne odobritve."}</p>
       <div style={{display:"grid",gap:8}}>
-        {canWrite&&<button type="button" disabled={busy} onClick={edit}>Uredi osnutek</button>}
+        {detail.sourceLinked===true&&<p>Osnutek je vezan na dobavnico; v tem pilotu ga ni mogoče urejati.</p>}
+        {canWrite&&detail.sourceLinked===false&&<button type="button" disabled={busy} onClick={edit}>Uredi osnutek</button>}
         {canApprove&&detail.requiresApproval&&!detail.approvalRecorded&&<button type="button" disabled={busy} onClick={()=>action("approve",detail.invoiceId,detail.snapshot)}>Potrdi odobritev</button>}
         {canWrite&&(!detail.requiresApproval||detail.approvalRecorded)&&<button type="button" disabled={busy} onClick={()=>action("issue",detail.invoiceId,detail.snapshot)}>Potrdi testno izdajo</button>}
       </div>
