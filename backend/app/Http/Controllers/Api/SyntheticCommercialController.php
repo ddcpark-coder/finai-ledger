@@ -1,0 +1,100 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Application\Documents\SyntheticCommercialDocumentChain;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
+
+final class SyntheticCommercialController
+{
+    private function actor(Request $request,int $company): int
+    {
+        abort_unless(app()->environment('local','testing') &&
+            config('finai.synthetic_commercial_chain_enabled',false),404);
+        Gate::authorize('company.access',$company);
+        abort_unless($request->hasSession() &&
+            (int)$request->session()->get('active_company_id')===$company,403);
+        return (int)$request->user()->id;
+    }
+    private function reply(callable $fn): JsonResponse
+    {
+        try {$data=$fn();}
+        catch (\DomainException|\InvalidArgumentException) {abort(409,'Testno dejanje ni bilo izvedeno. Osveži dokument.');}
+        return response()->json(['data'=>$data])->header('Cache-Control','private, no-store');
+    }
+    private function view(Request $request): bool
+    {
+        return $request->validate(['view'=>['required','in:write,approve']])['view']==='approve';
+    }
+    public function index(Request $request,int $companyId,string $kind,SyntheticCommercialDocumentChain $s): JsonResponse
+    {
+        $actor=$this->actor($request,$companyId);$view=$this->view($request);
+        return $this->reply(fn()=>$s->workspace($companyId,$actor,$kind,$view));
+    }
+    public function show(Request $request,int $companyId,string $kind,int $documentId,SyntheticCommercialDocumentChain $s): JsonResponse
+    {
+        $actor=$this->actor($request,$companyId);$view=$this->view($request);
+        return $this->reply(fn()=>$s->detail($companyId,$actor,$kind,$documentId,$view));
+    }
+    private function input(Request $request,bool $create): array
+    {
+        return $request->validate([
+            'reference'=>$create?['required','string','regex:/^[0-9]{1,12}$/D']:['prohibited'],
+            'partnerId'=>$create?['required','integer','min:1','max:9007199254740991']:['prohibited'],
+            'snapshot'=>$create?['prohibited']:['required','string','regex:/^[a-f0-9]{64}$/D'],
+            'date'=>['required','date_format:Y-m-d'],'until'=>['required','date_format:Y-m-d'],
+            'items'=>['required','array','min:1','max:100'],
+            'items.*'=>['required','array:quantity,unitCents,taxPermille'],
+            'items.*.quantity'=>['required','integer','min:1','max:10000'],
+            'items.*.unitCents'=>['required','integer','min:1','max:100000000'],
+            'items.*.taxPermille'=>['required','integer','in:0,95,220'],
+        ]);
+    }
+    private function items(array $input): array
+    {
+        abort_unless(array_is_list($input['items']),422);
+        return array_map(fn($i)=>['quantity'=>(int)$i['quantity'],'unitCents'=>(int)$i['unitCents'],
+            'taxPermille'=>(int)$i['taxPermille']],$input['items']);
+    }
+    public function store(Request $request,int $companyId,string $kind,SyntheticCommercialDocumentChain $s): JsonResponse
+    {
+        $actor=$this->actor($request,$companyId);$input=$this->input($request,true);
+        return $this->reply(fn()=>$s->createDraft($companyId,$actor,$kind,(int)$input['partnerId'],
+            $input['reference'],$input['date'],$input['until'],$this->items($input)));
+    }
+    public function update(Request $request,int $companyId,string $kind,int $documentId,SyntheticCommercialDocumentChain $s): JsonResponse
+    {
+        $actor=$this->actor($request,$companyId);$input=$this->input($request,false);
+        return $this->reply(fn()=>$s->editDraft($companyId,$actor,$kind,$documentId,$input['snapshot'],
+            $input['date'],$input['until'],$this->items($input)));
+    }
+    public function derive(Request $request,int $companyId,string $kind,SyntheticCommercialDocumentChain $s): JsonResponse
+    {
+        $actor=$this->actor($request,$companyId);
+        $input=$request->validate(['sourceId'=>['required','integer','min:1','max:9007199254740991'],
+            'date'=>['required','date_format:Y-m-d'],'confirmed'=>['required','accepted'],
+            'items'=>['prohibited'],'partnerId'=>['prohibited'],'totals'=>['prohibited']]);
+        return $this->reply(fn()=>$s->deriveDraft($companyId,$actor,$kind,(int)$input['sourceId'],$input['date']));
+    }
+    public function action(Request $request,int $companyId,string $kind,int $documentId,SyntheticCommercialDocumentChain $s): JsonResponse
+    {
+        $actor=$this->actor($request,$companyId);
+        $input=$request->validate(['action'=>['required','in:approve,release,simulate_acceptance'],
+            'snapshot'=>['required_unless:action,simulate_acceptance','prohibited_if:action,simulate_acceptance','string','regex:/^[a-f0-9]{64}$/D'],
+            'confirmed'=>['required','accepted']]);
+        return $this->reply(function() use($companyId,$kind,$documentId,$actor,$input,$s) {
+            if ($input['action']==='approve') {
+                $s->approve($companyId,$actor,$kind,$documentId,$input['snapshot']);$status='approved';
+            } elseif ($input['action']==='release') {
+                $s->release($companyId,$actor,$kind,$documentId,$input['snapshot']);$status='synthetic_released';
+            } else {
+                abort_unless($kind==='quote',422);
+                $s->simulateCustomerAcceptance($companyId,$actor,$documentId);$status='synthetic_accepted';
+            }
+            return ['companyId'=>$companyId,'kind'=>$kind,'documentId'=>$documentId,'status'=>$status,
+                'syntheticOnly'=>true,'sent'=>false,'posted'=>false];
+        });
+    }
+}

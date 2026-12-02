@@ -23,7 +23,10 @@ export async function authRequest(method,path,payload=null){
   const issuedPilot=(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/issued-invoices(?:\/[1-9][0-9]*)?\?view=(write|approve)$/.test(path))||
     (method==="POST"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/issued-invoices(?:\/from-delivery|\/[1-9][0-9]*\/action)?$/.test(path))||
     (method==="PUT"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/issued-invoices\/[1-9][0-9]*$/.test(path));
-  if(!issuedPilot&&!approvalSettings&&!pendingReview&&!invoiceList&&!invoiceReview&&!(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/admin\/members\?page=[1-9][0-9]*$/.test(path))&&!/^\/(api\/me(?:\/active-company)?|login|logout|two-factor-challenge|user\/[a-z-]+)$/.test(path)){
+  const commercialPilot=(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/commercial-documents\/(quote|proforma_invoice|sales_order|purchase_order|delivery_note)(?:\/[1-9][0-9]*)?\?view=(write|approve)$/.test(path))||
+    (method==="POST"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/commercial-documents\/(?:(?:quote|purchase_order)|(?:proforma_invoice|sales_order|delivery_note)\/derive|(?:quote|proforma_invoice|sales_order|purchase_order|delivery_note)\/[1-9][0-9]*\/action)$/.test(path))||
+    (method==="PUT"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/commercial-documents\/(quote|purchase_order)\/[1-9][0-9]*$/.test(path));
+  if(!commercialPilot&&!issuedPilot&&!approvalSettings&&!pendingReview&&!invoiceList&&!invoiceReview&&!(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/admin\/members\?page=[1-9][0-9]*$/.test(path))&&!/^\/(api\/me(?:\/active-company)?|login|logout|two-factor-challenge|user\/[a-z-]+)$/.test(path)){
     throw new Error("Nepodprta prijavna pot.");
   }
   let token;
@@ -124,4 +127,27 @@ export function createIssuedPilotFromDelivery(companyId,deliveryId,reference,iss
     ![issueDate,dueDate].every(d=>typeof d==="string"&&/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(d))||dueDate<issueDate)
     throw new Error("Neveljavna izbira dobavnice.");
   return authRequest("POST",issuedPath(companyId)+"/from-delivery",{deliveryId,reference,issueDate,dueDate,confirmed:true});
+}
+
+function commercialPath(companyId,kind,documentId=null){
+  if(!Number.isSafeInteger(companyId)||companyId<1||!["quote","proforma_invoice","sales_order","purchase_order","delivery_note"].includes(kind)||
+    (documentId!==null&&(!Number.isSafeInteger(documentId)||documentId<1)))throw new Error("Neveljavna izbira dokumenta.");
+  return "/api/companies/"+companyId+"/demo/commercial-documents/"+kind+(documentId===null?"":"/"+documentId);
+}
+export function fetchCommercialPilot(companyId,kind,view){return authRequest("GET",commercialPath(companyId,kind)+issuedView(view));}
+export function fetchCommercialDetail(companyId,kind,id,view){return authRequest("GET",commercialPath(companyId,kind,id)+issuedView(view));}
+export function saveCommercialDraft(companyId,kind,id,payload){
+  if(!["quote","purchase_order"].includes(kind))throw new Error("Dokument je vezan na vir.");
+  return authRequest(id===null?"POST":"PUT",commercialPath(companyId,kind,id),payload);
+}
+export function deriveCommercialDraft(companyId,kind,sourceId,date){
+  if(!["proforma_invoice","sales_order","delivery_note"].includes(kind)||!Number.isSafeInteger(sourceId)||sourceId<1||
+    typeof date!=="string"||!/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(date))throw new Error("Neveljaven izvor dokumenta.");
+  return authRequest("POST",commercialPath(companyId,kind)+"/derive",{sourceId,date,confirmed:true});
+}
+export function commercialAction(companyId,kind,id,action,snapshot=null){
+  if(!["approve","release","simulate_acceptance"].includes(action)||
+    (action==="simulate_acceptance"?kind!=="quote"||snapshot!==null:typeof snapshot!=="string"||!/^[a-f0-9]{64}$/.test(snapshot)))
+    throw new Error("Neveljavna potrditev.");
+  return authRequest("POST",commercialPath(companyId,kind,id)+"/action",{action,confirmed:true,...(snapshot===null?{}:{snapshot})});
 }

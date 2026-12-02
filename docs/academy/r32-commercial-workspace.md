@@ -1,0 +1,11 @@
+# R3.2B2 — poslovni dokumenti in predračuni
+
+Samo lokalno/testno okolje. Backend: finai.synthetic_commercial_chain_enabled=true. Frontend build: NEXT_PUBLIC_FINAI_SYNTHETIC_COMMERCIAL_ENABLED=true. Javna prijava in resnični podatki ostanejo onemogočeni. Potrebna je preverjena seja, aktivno podjetje, ustrezna dovoljenja in v testni bazi namenski sintetični partner. Za račune iz dobavnic veljajo še obstoječe zastavice in namenska številčna serija.
+
+V razdelku Poslovni dokumenti izberi vrsto dokumenta. Ponudbe in nabavna naročila: nov osnutek, številčni del reference, partner, datuma, postavke; cena v centih, testni DDV 0/9,5/22 %. Osnutek je mogoče urejati, dokler ni testno izdan. Vsaka sprememba razveljavi staro odobritev.
+
+Ponudba: po testni izdaji lahko izrecno simuliraš sprejem kupca. To ni dejanski sprejem. Nato v Predračunih ali Prodajnih naročilih izberi Izdelaj iz vira, vnesi ID ponudbe in datum. Iz naročila po testni izdaji izdelaj dobavnico. Iz dobavnice po testni izdaji lahko v ločenem modulu Izdani računi ustvariš povezan osnutek računa. Izvorni podatki se prevzamejo s strežnika, brez ponovnega vnosa. Predračun ni nadomestilo za ponudbo ali račun, niti pogoj za naročilo.
+
+Vsaka vrsta ima svojo politiko notranje odobritve. Pisec potrebuje quotes.write, orders.write ali procurement.write, za izpeljavo tudi ustrezno bralno pravico vira. Odobritelj potrebuje quotes.approve, orders.approve ali procurement.approve. Kdor ima obe pravici, lahko izbere pogled izdelave ali odobritev. Brez dodatne notranje odobritve je testna izdaja dovoljena le ob ustrezni politiki in pravicah. Podpis prevzema in dejanska dostava nista izvedena.
+
+Predračun je v tej omejeni sintetični fazi shranjen v obstoječi tabeli ponudb, vendar ima ločeno oznako SYN-PF, revizijski tip in politiko. Ni ga mogoče obravnavati kot sprejeto ponudbo. Izveden je samo iz sprejete sintetične ponudbe, največ eden na izvor. Produkcijski podatkovni model, samostojni predračuni, revizije, delne dobave, mobilni podpis in realna dostava še niso implementirani. Ni sprememb zalog, knjiženja, davčne potrditve ali novih migracij. Seznam je omejen na 100 dokumentov/50 testnih partnerjev na vrsto; izvor se izbere z ID, ne z avtomatiziranim iskalnikom.

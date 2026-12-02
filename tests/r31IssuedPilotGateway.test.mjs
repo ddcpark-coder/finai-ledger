@@ -47,6 +47,26 @@ test("Issued invoice pilot exact routes and CSRF confirmation",async()=>{
     assert.equal(calls[11].options.headers["X-XSRF-TOKEN"],"synthetic-csrf");
     assert.deepEqual(JSON.parse(calls[11].options.body),{deliveryId:42,reference:"SYN-OUT-31",issueDate:"2026-11-12",dueDate:"2026-11-30",confirmed:true});
     assert.equal(calls.length,12);
+    const cb="https://api.example.test/api/companies/3/demo/commercial-documents";
+    await api.fetchCommercialPilot(3,"proforma_invoice","approve");
+    await api.fetchCommercialDetail(3,"quote",42,"write");
+    assert.equal(calls[12].url,cb+"/proforma_invoice?view=approve");
+    assert.equal(calls[13].url,cb+"/quote/42?view=write");
+    assert.throws(()=>api.fetchCommercialPilot(3,"unknown","write"));
+    assert.throws(()=>api.deriveCommercialDraft(3,"quote",42,"2026-11-12"));
+    assert.throws(()=>api.saveCommercialDraft(3,"proforma_invoice",null,{}));
+    assert.throws(()=>api.commercialAction(3,"proforma_invoice",42,"simulate_acceptance"));
+    for(const [method,path] of [["DELETE","/quote/42"],["POST","/proforma_invoice"],["GET","/quote/42"],["POST","/quote/derive"],["PUT","/delivery_note/42"]])
+      await assert.rejects(api.authRequest(method,"/api/companies/3/demo/commercial-documents"+path,{}));
+    assert.equal(calls.length,14);
+    await api.deriveCommercialDraft(3,"proforma_invoice",42,"2026-11-12");
+    assert.equal(calls[15].url,cb+"/proforma_invoice/derive");
+    assert.equal(calls[15].options.headers["X-XSRF-TOKEN"],"synthetic-csrf");
+    assert.deepEqual(JSON.parse(calls[15].options.body),{sourceId:42,date:"2026-11-12",confirmed:true});
+    await api.commercialAction(3,"proforma_invoice",43,"release","a".repeat(64));
+    assert.equal(calls[17].url,cb+"/proforma_invoice/43/action");
+    assert.deepEqual(JSON.parse(calls[17].options.body),{action:"release",snapshot:"a".repeat(64),confirmed:true});
+    assert.equal(calls.length,18);
   }finally{
     globalThis.fetch=oldFetch;
     if(oldDoc)Object.defineProperty(globalThis,"document",oldDoc);else delete globalThis.document;
