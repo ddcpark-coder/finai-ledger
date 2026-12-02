@@ -886,4 +886,72 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         foreach (['inventory_balances','inventory_movements','inventory_reservations','journals'] as $table)
             $this->assertDatabaseCount($table,0);
     }
+
+    public function test_production_reservation_and_atomic_completion_with_scrap_and_actual_cost(): void
+    {
+        $this->artisan('migrate',['--path'=>'database/migrations/2026_11_03_000016_create_inventory_tables.php','--force'=>true])->assertExitCode(0);
+        config(['finai.synthetic_warehouse_transfer_enabled'=>true,'finai.synthetic_persistent_valuation_enabled'=>true]);
+        $this->artisan('migrate',['--path'=>'tests/fixtures/valuation-migrations/2026_12_02_000001_create_qa_valuation_tables.php','--force'=>true])->assertExitCode(0);
+        $company=Company::create(['name'=>'Synthetic execution','active'=>true]);
+        $other=Company::create(['name'=>'Synthetic other execution','active'=>true]);
+        $writer=$this->actor($company,'execution-writer',['projects.write','inventory.read','inventory.write']);
+        $approver=$this->actor($company,'execution-approver',['projects.approve','inventory.read']);
+        $outsider=$this->actor($other,'execution-outsider',['projects.write','inventory.read','inventory.write']);
+        $unit=DB::table('units_of_measure')->insertGetId(['company_id'=>$company->id,'code'=>'SYN-KOS','name'=>'Synthetic unit']);
+        $products=[];
+        foreach ([1,2,3] as $i) $products[]=DB::table('products')->insertGetId(['company_id'=>$company->id,'unit_of_measure_id'=>$unit,
+            'sku'=>'SYN-STOCK-'.$i,'name'=>'Synthetic inventory product','track_inventory'=>true]);
+        [$a,$b,$output]=$products;
+        $warehouse=DB::table('warehouses')->insertGetId(['company_id'=>$company->id,'code'=>'SYN-WH-1','name'=>'Synthetic A']);
+        $location=DB::table('warehouse_locations')->insertGetId(['warehouse_id'=>$warehouse,'code'=>'SYN-LOC-1']);
+        DB::table('company_document_approval_policies')->insert(['company_id'=>$company->id,'default_mode'=>'direct',
+            'overrides'=>json_encode(['production_order'=>'approval_required']),'version'=>1]);
+        $s=app(\App\Application\Inventory\SyntheticWarehouseTransfer::class);
+        $s->qaDefineBom($company->id,$writer->id,$output,1,[['product'=>$a,'perUnit'=>20000],['product'=>$b,'perUnit'=>5000]]);
+        foreach ([[$a,100000,125000,'301'],[$b,50000,80000,'302']] as [$product,$qty,$cost,$ref]) {
+            $r=[$company->id,$writer->id,$product,'receipt',$warehouse,$location,$qty,$cost,null,null,'SYN-VAL-'.$ref];
+            $p=$s->qaPreview(...$r);$s->qaApply(...[...$r,$p['snapshot']]);
+        }
+        $map=array_fill(0,2,['warehouse'=>$warehouse,'location'=>$location]);
+        $args=[$company->id,$writer->id,$output,1,4,$warehouse,$location,$map,2000,1000,'SYN-VAL-WO-301'];
+        $p=$s->qaProductionOrder(...[...$args,'preview']);$ap=$args;$ap[1]=$approver->id;
+        $s->qaProductionOrder(...[...$ap,'approve',$p['snapshot']]);
+        $s->qaProductionOrder(...[...$args,'plan',$p['snapshot']]);
+        $ref=$args[10];$reserve=[$company->id,$writer->id,$ref,$p['snapshot']];
+        $this->denied(fn()=>$s->qaProductionReservation($company->id,$outsider->id,$ref,$p['snapshot'],'reserve'));
+        $this->assertSame('production_reserved',$s->qaProductionReservation(...[...$reserve,'reserve'])['status']);
+        $v=$s->qaAvailability($company->id,$writer->id,$a,$warehouse,$location);
+        $this->assertSame(80000,$v['reserved']);$this->assertSame(20000,$v['available']);
+        $this->assertSame(12500000000,$v['value']);
+        $this->denied(fn()=>$s->qaPreview($company->id,$writer->id,$a,'issue',$warehouse,$location,30000,null,null,null,'SYN-VAL-303'));
+        $complete=[$company->id,$writer->id,$ref,3,1,2500,1000];
+        $c=$s->qaProductionComplete(...[...$complete,'preview']);
+        $this->assertSame(15100000000,$c['actualValue']);
+        $this->assertSame(500000000,$c['variance']);
+        $this->assertSame(30000,$c['outputAfter']['quantity']);
+        $this->denied(fn()=>$s->qaProductionComplete(...[...$complete,'apply',$c['snapshot']]));
+        $ca=$complete;$ca[1]=$approver->id;
+        $this->assertSame($c,$s->qaProductionComplete(...[...$ca,'review']));
+        $s->qaProductionComplete(...[...$ca,'approve',$c['snapshot']]);
+        $changed=$complete;$changed[5]=1100;
+        $this->denied(fn()=>$s->qaProductionComplete(...[...$changed,'apply',$c['snapshot']]));
+        $done=$s->qaProductionComplete(...[...$complete,'apply',$c['snapshot']]);
+        $this->assertSame('production_completed',$done['status']);
+        $this->assertTrue($s->qaProductionComplete(...[...$complete,'apply',$c['snapshot']])['replayed']);
+        $v=$s->qaAvailability($company->id,$writer->id,$a,$warehouse,$location);
+        $this->assertSame(20000,$v['quantity']);$this->assertSame(0,$v['reserved']);
+        $this->assertSame(2500000000,$v['value']);
+        $this->assertSame(2400000000,$s->qaReadPosition($company->id,$writer->id,$b,$warehouse,$location)['value']);
+        $this->assertSame(15100000000,$s->qaReadPosition($company->id,$writer->id,$output,$warehouse,$location)['value']);
+        $this->denied(fn()=>$s->qaProductionReservation(...[...$reserve,'release']));
+        $args[4]=1;$args[10]='SYN-VAL-WO-302';
+        $p2=$s->qaProductionOrder(...[...$args,'preview']);$ap=$args;$ap[1]=$approver->id;
+        $s->qaProductionOrder(...[...$ap,'approve',$p2['snapshot']]);$s->qaProductionOrder(...[...$args,'plan',$p2['snapshot']]);
+        $res=[$company->id,$writer->id,$args[10],$p2['snapshot']];
+        $s->qaProductionReservation(...[...$res,'reserve']);
+        $this->assertSame('production_released',$s->qaProductionReservation(...[...$res,'release'])['status']);
+        $this->assertSame(20000,$s->qaAvailability($company->id,$writer->id,$a,$warehouse,$location)['available']);
+        foreach (['inventory_balances','inventory_movements','inventory_reservations','journals'] as $table)
+            $this->assertDatabaseCount($table,0);
+    }
 }
