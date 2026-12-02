@@ -527,4 +527,73 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         config(['finai.synthetic_warehouse_transfer_enabled'=>false]);
         $this->denied(fn()=>$s->availability($company->id,$reader->id,$product));
     }
+
+    public function test_persistent_qa_valuation_receipts_issues_transfers_and_approval_replay(): void
+    {
+        $this->artisan('migrate',['--path'=>'database/migrations/2026_11_03_000016_create_inventory_tables.php','--force'=>true])->assertExitCode(0);
+        config(['finai.synthetic_warehouse_transfer_enabled'=>true,'finai.synthetic_persistent_valuation_enabled'=>true]);
+        $this->artisan('migrate',['--path'=>'tests/fixtures/valuation-migrations/2026_12_02_000001_create_qa_valuation_tables.php','--force'=>true])->assertExitCode(0);
+        $company=Company::create(['name'=>'Synthetic persistent valuation','active'=>true]);
+        $other=Company::create(['name'=>'Synthetic other valuation','active'=>true]);
+        $writer=$this->actor($company,'valuation-writer',['inventory.read','inventory.write']);
+        $approver=$this->actor($company,'valuation-approver',['inventory.approve']);
+        $outsider=$this->actor($other,'valuation-outsider',['inventory.read','inventory.write']);
+        $unit=DB::table('units_of_measure')->insertGetId(['company_id'=>$company->id,'code'=>'SYN-KOS','name'=>'Synthetic unit']);
+        $product=DB::table('products')->insertGetId(['company_id'=>$company->id,'unit_of_measure_id'=>$unit,
+            'sku'=>'SYN-STOCK-1','name'=>'Synthetic inventory product','track_inventory'=>true]);
+        $a=DB::table('warehouses')->insertGetId(['company_id'=>$company->id,'code'=>'SYN-WH-1','name'=>'Synthetic A']);
+        $b=DB::table('warehouses')->insertGetId(['company_id'=>$company->id,'code'=>'SYN-WH-2','name'=>'Synthetic B']);
+        $c=DB::table('warehouses')->insertGetId(['company_id'=>$other->id,'code'=>'SYN-WH-3','name'=>'Synthetic foreign']);
+        $al=DB::table('warehouse_locations')->insertGetId(['warehouse_id'=>$a,'code'=>'SYN-LOC-1']);
+        $bl=DB::table('warehouse_locations')->insertGetId(['warehouse_id'=>$b,'code'=>'SYN-LOC-1']);
+        $cl=DB::table('warehouse_locations')->insertGetId(['warehouse_id'=>$c,'code'=>'SYN-LOC-1']);
+        DB::table('company_document_approval_policies')->insert(['company_id'=>$company->id,'default_mode'=>'direct',
+            'overrides'=>json_encode(['stock_transfer'=>'approval_required']),'version'=>1]);
+        $s=app(\App\Application\Inventory\SyntheticWarehouseTransfer::class);
+        $r=[$company->id,$writer->id,$product,'receipt',$a,$al,100000,100000,null,null,'SYN-VAL-1'];
+        $p=$s->qaPreview(...$r);
+        $this->assertFalse($p['requiresApproval']);
+        $this->assertTrue($s->qaApply(...[...$r,$p['snapshot']])['qaLedgerChanged']);
+        $this->assertTrue($s->qaApply(...[...$r,$p['snapshot']])['replayed']);
+        $r2=[$company->id,$writer->id,$product,'receipt',$a,$al,50000,160000,null,null,'SYN-VAL-2'];
+        $p2=$s->qaPreview(...$r2);$s->qaApply(...[...$r2,$p2['snapshot']]);
+        $r3=[$company->id,$writer->id,$product,'receipt',$b,$bl,20000,80000,null,null,'SYN-VAL-3'];
+        $p3=$s->qaPreview(...$r3);$s->qaApply(...[...$r3,$p3['snapshot']]);
+        $s=app(\App\Application\Inventory\SyntheticWarehouseTransfer::class);
+        $view=$s->qaReadPosition($company->id,$writer->id,$product,$a,$al);
+        $this->assertSame(18000000000,$view['value']);$this->assertSame(120000,$view['averageCost']);
+        $this->assertSame(2,$view['version']);
+        $this->denied(fn()=>$s->qaReadPosition($company->id,$outsider->id,$product,$a,$al));
+        $this->denied(fn()=>$s->qaPreview($company->id,$writer->id,$product,'transfer',$a,$al,40000,null,$c,$cl,'SYN-VAL-4'));
+        $tr=[$company->id,$writer->id,$product,'transfer',$a,$al,40000,null,$b,$bl,'SYN-VAL-4'];
+        $tp=$s->qaPreview(...$tr);
+        $this->denied(fn()=>$s->qaApply(...[...$tr,$tp['snapshot']]));
+        $ap=$tr;$ap[1]=$approver->id;
+        $s->qaApprove(...[...$ap,$tp['snapshot']]);
+        $s->qaApprove(...[...$ap,$tp['snapshot']]);
+        $issue=[$company->id,$writer->id,$product,'issue',$a,$al,10000,null,null,null,'SYN-VAL-5'];
+        $ip=$s->qaPreview(...$issue);$s->qaApply(...[...$issue,$ip['snapshot']]);
+        $this->denied(fn()=>$s->qaApply(...[...$tr,$tp['snapshot']]));
+        $tr[10]='SYN-VAL-6';$ap=$tr;$ap[1]=$approver->id;
+        $tp=$s->qaPreview(...$tr);$s->qaApprove(...[...$ap,$tp['snapshot']]);
+        $applied=$s->qaApply(...[...$tr,$tp['snapshot']]);
+        $this->assertSame(4800000000,$applied['movementValue']);
+        $this->assertFalse($applied['stockChanged']);
+        $this->assertFalse($applied['posted']);
+        $from=$s->qaReadPosition($company->id,$writer->id,$product,$a,$al);
+        $to=$s->qaReadPosition($company->id,$writer->id,$product,$b,$bl);
+        $this->assertSame(12000000000,$from['value']);
+        $this->assertSame(6400000000,$to['value']);
+        $this->assertSame(106667,$to['averageCost']);
+        $this->assertSame(18400000000,$from['value']+$to['value']);
+        $this->assertFalse($s->qaApply(...[...$tr,$tp['snapshot']])['qaLedgerChanged']);
+        $this->assertSame($to,$s->qaReadPosition($company->id,$writer->id,$product,$b,$bl));
+        $tr[6]=10000;$this->denied(fn()=>$s->qaApply(...[...$tr,$tp['snapshot']]));
+        $this->assertDatabaseCount('qa_valuation_positions',2);
+        $this->assertDatabaseCount('qa_valuation_operations',6);
+        foreach (['inventory_balances','inventory_movements','inventory_reservations','journals'] as $table)
+            $this->assertDatabaseCount($table,0);
+        config(['finai.synthetic_persistent_valuation_enabled'=>false]);
+        $this->denied(fn()=>$s->qaReadPosition($company->id,$writer->id,$product,$a,$al));
+    }
 }
