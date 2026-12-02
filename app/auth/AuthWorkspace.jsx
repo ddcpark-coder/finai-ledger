@@ -6,6 +6,7 @@ import DocumentApprovalSettings from "./DocumentApprovalSettings";
 import ApprovedInvoiceReview from "./ApprovedInvoiceReview";
 import PendingInvoiceReview from "./PendingInvoiceReview";
 import IssuedInvoicePilot from "./IssuedInvoicePilot";
+import CommercialPilot from "./CommercialPilot";
 import {authApiConfigured,authRequest,fetchAuthMe,fetchActiveCompany,selectActiveCompany} from "../lib/authGateway";
 
 export default function AuthWorkspace(){
@@ -231,6 +232,9 @@ export default function AuthWorkspace(){
         {process.env.NEXT_PUBLIC_FINAI_DOCUMENT_APPROVAL_SETTINGS_ENABLED==="true"&&companyStatus==="ready"&&activeCompany&&
           ["owner","admin"].includes(activeCompany.role)&&activeCompany.permissions?.includes("settings.manage")&&
           <DocumentApprovalSettings key={activeCompany.id} companyId={Number(activeCompany.id)}/>}
+        {process.env.NEXT_PUBLIC_FINAI_SYNTHETIC_COMMERCIAL_ENABLED==="true"&&companyStatus==="ready"&&activeCompany&&
+          ["quotes.write","quotes.approve","orders.write","orders.approve","procurement.write","procurement.approve"].some(p=>activeCompany.permissions?.includes(p))&&
+          <CommercialPilot key={"commercial:"+activeCompany.id} companyId={Number(activeCompany.id)} permissions={activeCompany.permissions}/>}
         {process.env.NEXT_PUBLIC_FINAI_SYNTHETIC_ISSUED_INVOICES_ENABLED==="true"&&companyStatus==="ready"&&activeCompany&&
           (activeCompany.permissions?.includes("invoices.write")||activeCompany.permissions?.includes("invoices.approve"))&&
           <IssuedInvoicePilot key={"issued:"+activeCompany.id} companyId={Number(activeCompany.id)}
