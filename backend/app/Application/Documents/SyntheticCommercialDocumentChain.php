@@ -644,11 +644,12 @@ final class SyntheticCommercialDocumentChain
 
     public function inventoryBatchSourceProof(int $company,int $actor,string $kind,int $id): array
     {
-        $this->denyUnless(in_array($kind,['purchase_order','delivery_note'],true) && $id>0);
+        $this->denyUnless(in_array($kind,['purchase_order','delivery_note','sales_order'],true) && $id>0);
         $permission=$kind==='purchase_order'?'procurement.read':'orders.read';
         return $this->transaction($company,$actor,[$permission],function() use($company,$kind,$id) {
-            if ($kind==='purchase_order') {
+            if (in_array($kind,['purchase_order','sales_order'],true)) {
                 [$row,$lines,$items]=$this->source($company,$kind,$id,'synthetic_released','released');
+                $this->verifyDerived($company,$kind,$row,$lines,$items);
                 $fingerprint=$this->releaseFingerprint($company,$kind,$row,$lines);
             } else {
                 $source=$this->handoffLocked($company,$id);
