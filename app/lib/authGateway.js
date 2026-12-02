@@ -26,7 +26,7 @@ export async function authRequest(method,path,payload=null){
   const commercialPilot=(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/commercial-documents\/(quote|proforma_invoice|sales_order|purchase_order|delivery_note)(?:\/[1-9][0-9]*)?\?view=(write|approve)$/.test(path))||
     (method==="POST"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/commercial-documents\/(?:(?:quote|purchase_order)|(?:proforma_invoice|sales_order|delivery_note)\/derive|(?:quote|proforma_invoice|sales_order|purchase_order|delivery_note)\/[1-9][0-9]*\/action)$/.test(path))||
     (method==="PUT"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/commercial-documents\/(quote|purchase_order)\/[1-9][0-9]*$/.test(path));
-  const partialDelivery=(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/commercial-documents\/sales_order\/[1-9][0-9]*\/delivery-progress$/.test(path))||
+  const partialDelivery=(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/commercial-documents\/sales_order\/[1-9][0-9]*\/(?:delivery-progress|invoice-progress)$/.test(path))||
     (method==="POST"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/commercial-documents\/delivery_note\/(?:partial|[1-9][0-9]*\/(?:cancel-partial|revise-partial))$/.test(path));
   if(!partialDelivery&&!commercialPilot&&!issuedPilot&&!approvalSettings&&!pendingReview&&!invoiceList&&!invoiceReview&&!(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/admin\/members\?page=[1-9][0-9]*$/.test(path))&&!/^\/(api\/me(?:\/active-company)?|login|logout|two-factor-challenge|user\/[a-z-]+)$/.test(path)){
     throw new Error("Nepodprta prijavna pot.");
@@ -175,4 +175,8 @@ export function revisePartialDraft(companyId,id,snapshot,reference,date,allocati
     !Array.isArray(allocation)||allocation.length<1||allocation.length>100||
     !allocation.every(q=>Number.isSafeInteger(q)&&q>=0&&q<=10000)||!allocation.some(q=>q>0))throw Error("Neveljavna revizija.");
   return authRequest("POST",commercialPath(companyId,"delivery_note",id)+"/revise-partial",{snapshot,reference,date,allocation,confirmed:true});
+}
+
+export function fetchOrderInvoiceProgress(companyId,orderId){
+  return authRequest("GET",commercialPath(companyId,"sales_order",orderId)+"/invoice-progress");
 }
