@@ -78,6 +78,22 @@ final class SyntheticCommercialController
             'items'=>['prohibited'],'partnerId'=>['prohibited'],'totals'=>['prohibited']]);
         return $this->reply(fn()=>$s->deriveDraft($companyId,$actor,$kind,(int)$input['sourceId'],$input['date']));
     }
+    public function progress(Request $request,int $companyId,int $documentId,SyntheticCommercialDocumentChain $s): JsonResponse
+    {
+        $actor=$this->actor($request,$companyId);
+        return $this->reply(fn()=>$s->deliveryProgress($companyId,$actor,$documentId));
+    }
+    public function partialDelivery(Request $request,int $companyId,SyntheticCommercialDocumentChain $s): JsonResponse
+    {
+        $actor=$this->actor($request,$companyId);
+        $input=$request->validate(['sourceId'=>['required','integer','min:1','max:9007199254740991'],
+            'reference'=>['required','string','regex:/^[0-9]{1,12}$/D'],'date'=>['required','date_format:Y-m-d'],
+            'allocation'=>['required','array','min:1','max:100'],'allocation.*'=>['required','integer','min:0','max:10000'],
+            'confirmed'=>['required','accepted'],'items'=>['prohibited'],'totals'=>['prohibited'],'partnerId'=>['prohibited']]);
+        abort_unless(array_is_list($input['allocation']),422);
+        return $this->reply(fn()=>$s->derivePartialDelivery($companyId,$actor,(int)$input['sourceId'],
+            $input['reference'],$input['date'],array_map(fn($q)=>(int)$q,$input['allocation'])));
+    }
     public function action(Request $request,int $companyId,string $kind,int $documentId,SyntheticCommercialDocumentChain $s): JsonResponse
     {
         $actor=$this->actor($request,$companyId);
