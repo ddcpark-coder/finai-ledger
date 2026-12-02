@@ -254,6 +254,8 @@ final class SyntheticWarehouseTransfer
                 $this->require($action==='reserve' && $old->status==='reserved' && (int)$old->applied_by===$actor);
                 return $this->qaStored($old,$company,$input,$expected)+['status'=>'reserved','replayed'=>true];
             }
+            // This slice reserves the whole order before any delivery has been derived.
+            $this->require(!DB::table('delivery_notes')->where('sales_order_id',$order)->exists());
             $this->require(DB::table('qa_valuation_operations')->where('company_id',$company)
                 ->where('reference','like','SYN-VAL-RS-%')->where('status','reserved')->count()<100);
             $lines=[];
