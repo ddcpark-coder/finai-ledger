@@ -278,6 +278,14 @@ try {
     if (($argv[5]??'')==='ci' && getenv('CI')==='true' && getenv('GITHUB_ACTIONS')==='true') {
         fwrite(STDERR,get_class($e).': '.$e->getMessage().PHP_EOL);
     }
+    if (($argv[5]??'')==='host') {
+        echo 'FINAI_EXCEPTION_CLASS='.get_class($e).PHP_EOL;
+        echo 'FINAI_EXCEPTION_LINE='.(int)$e->getLine().PHP_EOL;
+        if ($e instanceof PDOException && isset($e->errorInfo[1]))
+            echo 'FINAI_DB_DRIVER_CODE='.(int)$e->errorInfo[1].PHP_EOL;
+        if (preg_match('/^Guard refused at runner line [0-9]+$/D',$e->getMessage()))
+            echo 'FINAI_GUARD='.$e->getMessage().PHP_EOL;
+    }
     exit(1);
 }
 '''
@@ -392,8 +400,12 @@ def main():
         ddl_started=True
         result=subprocess.run([a.PHP,'-r',PHP_MIGRATE,str(release),str(a.SHARED),
             str(release/MIGRATION),json.dumps(names),'host'],
-            stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=ENV,timeout=90,check=True)
-        require(result.stdout==b'PASS')
+            stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=ENV,timeout=90,check=False)
+        if result.returncode:
+            for line in result.stdout.decode('ascii',errors='replace').splitlines():
+                if re.fullmatch(r'FINAI_EXCEPTION_CLASS=[A-Za-z0-9_\\]+|FINAI_EXCEPTION_LINE=[0-9]+|FINAI_DB_DRIVER_CODE=[0-9]+|FINAI_GUARD=Guard refused at runner line [0-9]+',line):
+                    print(line,flush=True)
+        require(result.returncode==0 and result.stdout==b'PASS')
         print('FINAI_000027_DDL=PASS',flush=True)
         print('FINAI_DB_SCHEMA=123_TABLES_27_MIGRATIONS',flush=True)
         phase='unchanged_data_after'
