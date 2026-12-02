@@ -76,11 +76,15 @@ def verify_gate_delta(old,new,modules):
 def directory(path,private=True):
     require(path.resolve(strict=True)==path)
     m=path.lstat()
-    require(stat.S_ISDIR(m.st_mode) and m.st_uid==UID and not m.st_mode&(0o077 if private else 0o022)
+    # Only the existing deployment root may be traverse-only (0711).
+    # All secret-bearing directories retain private permissions.
+    allowed_modes={0o700,0o711} if path==ROOT and not private else {0o700}
+    require(stat.S_ISDIR(m.st_mode) and m.st_uid==UID and stat.S_IMODE(m.st_mode) in allowed_modes
         and not any(k.startswith('system.posix_acl') for k in os.listxattr(path,follow_symlinks=False)))
     fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     s=os.fstat(fd)
-    if (m.st_dev,m.st_ino)!=(s.st_dev,s.st_ino):
+    if ((m.st_dev,m.st_ino)!=(s.st_dev,s.st_ino) or s.st_uid!=UID
+            or not stat.S_ISDIR(s.st_mode) or stat.S_IMODE(s.st_mode) not in allowed_modes):
         os.close(fd);raise Stop('directory changed')
     return fd
 
@@ -153,9 +157,13 @@ def main():
             and Path(pwd.getpwuid(UID).pw_dir)==HOME and socket.gethostname().split('.')[0]=='lcp-86'
             and Path('/var/.cagefs/.cagefs.token').exists())
         os.umask(0o077)
-        rootfd=directory(ROOT);fds.append(rootfd)
+        phase='deploy_directory'
+        rootfd=directory(ROOT,private=False);fds.append(rootfd)
+        phase='private_directory'
         privatefd=directory(PRIVATE);fds.append(privatefd)
+        phase='automation_v1_directory'
         oldfd=directory(OLD);fds.append(oldfd)
+        phase='ssh_directory'
         sshfd=directory(HOME/'.ssh');fds.append(sshfd)
         phase='lock'
         lock=os.open('.finai-gate.lock',os.O_RDWR|os.O_NOFOLLOW,dir_fd=rootfd);fds.append(lock)
