@@ -40,10 +40,12 @@ final class SyntheticPolicyInvoiceIssue
         $invoice=DB::table('issued_invoices')->where('company_id',$companyId)
             ->where('id',$invoiceId)->lockForUpdate()->first();
         if (!$invoice || $invoice->status!=='draft' || $invoice->number!==null ||
-            $invoice->journal_id!==null || $invoice->currency!=='EUR' ||
+            $invoice->journal_id!==null || $invoice->sent_at!==null || $invoice->paid_at!==null ||
+            $invoice->issued_by!==null || $invoice->issued_at!==null || $invoice->currency!=='EUR' ||
             !preg_match('/^SYN-OUT-[0-9]{1,12}$/D',(string)$invoice->external_ref) ||
             !DB::table('partners')->where('id',$invoice->partner_id)->where('company_id',$companyId)->exists())
             throw new \DomainException('Only linked synthetic drafts are allowed.');
+        $this->syntheticPartner($companyId,(int)$invoice->partner_id);
         IssuedInvoiceValidator::assertReadyToIssue((array)$invoice);
         $lines=DB::table('issued_invoice_lines')->where('issued_invoice_id',$invoiceId)
             ->orderBy('line_no')->limit(101)->lockForUpdate()->get();
