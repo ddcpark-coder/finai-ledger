@@ -3,6 +3,7 @@
 namespace App\Application\Inventory;
 
 use App\Domain\Documents\DocumentApprovalPolicy;
+use App\Domain\Inventory\StockValuation;
 use Illuminate\Support\Facades\DB;
 
 /** Application-only, synthetic stock inspection and non-posting transfer simulation. */
@@ -106,6 +107,45 @@ final class SyntheticWarehouseTransfer
         return $this->transaction($company,$actor,$asApprover?'inventory.approve':'inventory.write',
             fn()=>$this->previewLocked($company,$product,$fw,$fl,$tw,$tl,$quantity,$reference));
     }
+    /** Existing rounded average_cost is only an illustrative opening basis. */
+    private function openingLocked(int $company,int $product,array $location): array
+    {
+        $row=DB::table('inventory_balances')->where('company_id',$company)->where('product_id',$product)
+            ->where('warehouse_id',$location['warehouseId'])->where('warehouse_location_id',$location['locationId'])
+            ->lockForUpdate()->first();
+        $quantity=$row?$this->units($row->on_hand):0;
+        $cost=$row && $row->average_cost!==null?$this->units($row->average_cost):null;
+        return StockValuation::opening($quantity,$cost);
+    }
+
+    /** Separate read-only projection; not an approval snapshot or stock transaction. */
+    public function valuationPreview(int $company,int $actor,int $product,int $fw,int $fl,int $tw,int $tl,int $quantity,string $reference): array
+    {
+        return $this->transaction($company,$actor,'inventory.write',function() use($company,$product,$fw,$fl,$tw,$tl,$quantity,$reference) {
+            $plan=$this->previewLocked($company,$product,$fw,$fl,$tw,$tl,$quantity,$reference);
+            $from=$this->openingLocked($company,$product,$plan['from']);
+            $to=$this->openingLocked($company,$product,$plan['to']);
+            $valuation=StockValuation::transfer($from['quantity'],$from['value'],$to['quantity'],$to['value'],$quantity);
+            return ['companyId'=>$company,'productId'=>$product,'reference'=>$reference,
+                'quantityScale'=>10000,'unitCostScale'=>10000,'valueScale'=>100000000,'currency'=>'EUR',
+                'syntheticOnly'=>true,'stockChanged'=>false,'posted'=>false,'openingBasis'=>'rounded_average_cost',
+                'fromBefore'=>$from,'toBefore'=>$to]+$valuation;
+        });
+    }
+
+    public function receiptValuationPreview(int $company,int $actor,int $product,int $warehouse,int $location,int $quantity,int $cost): array
+    {
+        return $this->transaction($company,$actor,'inventory.write',function() use($company,$product,$warehouse,$location,$quantity,$cost) {
+            $this->availabilityLocked($company,$product);
+            $place=$this->location($company,$warehouse,$location);
+            $before=$this->openingLocked($company,$product,$place);
+            return ['companyId'=>$company,'productId'=>$product,'warehouseId'=>$warehouse,'locationId'=>$location,
+                'quantityScale'=>10000,'unitCostScale'=>10000,'valueScale'=>100000000,'currency'=>'EUR',
+                'syntheticOnly'=>true,'stockChanged'=>false,'posted'=>false,'openingBasis'=>'rounded_average_cost',
+                'before'=>$before]+StockValuation::receipt($before['quantity'],$before['value'],$quantity,$cost);
+        });
+    }
+
     private function prior(int $company,string $reference,string $event): ?object
     {
         $rows=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_stock_transfer')
