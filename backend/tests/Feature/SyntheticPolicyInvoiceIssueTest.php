@@ -280,7 +280,12 @@ final class SyntheticPolicyInvoiceIssueTest extends TestCase
         $this->getJson($url.'?view=write')->assertNotFound();
         config(['finai.synthetic_issued_invoice_policy_enabled'=>true]);
         $previous=app()->environment();app()->instance('env','production');
-        try {$this->postJson($url,$payload)->assertNotFound();}
-        finally {app()->instance('env',$previous);}
+        try {
+            $this->getJson($url.'?view=write')->assertNotFound();
+            // The real production environment also enforces CSRF on writes.
+            $csrf=\Illuminate\Support\Str::random(40);
+            $this->withSession(['_token'=>$csrf,'active_company_id'=>$company->id])
+                ->withHeader('X-CSRF-TOKEN',$csrf)->postJson($url,$payload)->assertNotFound();
+        } finally {app()->instance('env',$previous);}
     }
 }
