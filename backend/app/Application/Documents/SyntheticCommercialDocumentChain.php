@@ -107,6 +107,7 @@ final class SyntheticCommercialDocumentChain
         $this->denyUnless($row!==null && $row->status===$state &&
             (bool)preg_match('/^'.preg_quote($prefix,'/').'[0-9]{1,16}$/D',(string)$row->number));
         $this->partner($company,(int)$row->partner_id);
+        $this->denyUnless($this->latest($company,$kind,$id,'draft_created')!==null);
         $lines=DB::table($lineTable)->where($fk,$id)->orderBy('line_no')->limit(101)->lockForUpdate()->get();
         $this->denyUnless($lines->count()>=1 && $lines->count()<=100);
         $items=[];
@@ -133,7 +134,7 @@ final class SyntheticCommercialDocumentChain
             foreach ($lines as $i=>$line) foreach (['net_amount','tax_amount','gross_amount'] as $field)
                 $this->denyUnless(abs((float)$line->$field-(float)$calculated[$i][$field])<0.00001);
         }
-        if ($kind==='quote') $this->denyUnless($row->version===1 || (int)$row->version===1);
+        if ($kind==='quote') $this->denyUnless((int)$row->version===1);
         if ($kind==='quote') $this->denyUnless($row->public_token_hash===null && $row->sent_at===null &&
             $row->accepted_at===null && $row->rejected_at===null && $row->opportunity_id===null && $row->notes===null);
         if ($kind==='sales_order') $this->denyUnless($row->opportunity_id===null && $row->completed_at===null &&
@@ -142,9 +143,29 @@ final class SyntheticCommercialDocumentChain
             $row->approved_at===null && $row->approved_by===null);
         return [$row,$lines,$items];
     }
+    private function verifyDerived(int $company,string $kind,object $row,iterable $lines,array $items): void
+    {
+        if (!in_array($kind,['sales_order','delivery_note'],true)) return;
+        $created=$this->latest($company,$kind,(int)$row->id,'draft_created');
+        $meta=json_decode($created->metadata,true,16,JSON_THROW_ON_ERROR);
+        if ($kind==='sales_order') {
+            [$parent,,$parentItems]=$this->source($company,'quote',(int)$row->quote_id,'synthetic_accepted','customer_acceptance_simulated');
+            $this->denyUnless(($meta['sourceId']??null)===(int)$row->quote_id &&
+                (int)$parent->partner_id===(int)$row->partner_id && $parentItems===$items &&
+                $row->order_date>=$parent->issue_date && $row->order_date<=$parent->valid_until);
+        } else {
+            [$parent,$parentLines,$parentItems]=$this->source($company,'sales_order',(int)$row->sales_order_id,'synthetic_released','released');
+            $this->verifyDerived($company,'sales_order',$parent,$parentLines,$parentItems);
+            $this->denyUnless(($meta['sourceId']??null)===(int)$row->sales_order_id &&
+                (int)$parent->partner_id===(int)$row->partner_id && count($parentItems)===count($lines) &&
+                $row->delivery_date>=$parent->order_date);
+            foreach ($lines as $i=>$line) $this->denyUnless((float)$line->quantity===(float)$parentItems[$i]['quantity']);
+        }
+    }
     private function previewLocked(int $company,string $kind,int $id): array
     {
-        [$row,$lines]=$this->load($company,$kind,$id,'synthetic_draft');
+        [$row,$lines,$items]=$this->load($company,$kind,$id,'synthetic_draft');
+        $this->verifyDerived($company,$kind,$row,$lines,$items);
         $policy=DocumentApprovalPolicy::forCompany($company);
         $revision=$this->latest($company,$kind,$id,'draft_edited')?->id;
         return ['companyId'=>$company,'documentId'=>$id,'kind'=>$kind,'syntheticOnly'=>true,
@@ -225,8 +246,6 @@ final class SyntheticCommercialDocumentChain
                 $this->permission($company,(int)$prior->actor_user_id,$approval);
             }
             [$row]=$this->load($company,$kind,$id,'synthetic_draft');
-            if ($kind==='sales_order') $this->source($company,'quote',(int)$row->quote_id,'synthetic_accepted','customer_acceptance_simulated');
-            if ($kind==='delivery_note') $this->source($company,'sales_order',(int)$row->sales_order_id,'synthetic_released','released');
             DB::table($table)->where('company_id',$company)->where('id',$id)->update(['status'=>'synthetic_released','updated_at'=>now()]);
             [$row,$lines]=$this->load($company,$kind,$id,'synthetic_released');
             $this->event($company,$actor,$kind,$id,'released',$s+['fingerprint'=>$this->fingerprint($row,$lines)]);
@@ -286,6 +305,7 @@ final class SyntheticCommercialDocumentChain
     {
         return $this->transaction($company,$actor,['orders.read','invoices.write'],function() use($company,$delivery) {
             [$note,$noteLines]=$this->source($company,'delivery_note',$delivery,'synthetic_released','released');
+            $this->verifyDerived($company,'delivery_note',$note,$noteLines,[]);
             [$order,,$items]=$this->source($company,'sales_order',(int)$note->sales_order_id,'synthetic_released','released');
             [$quote]=$this->source($company,'quote',(int)$order->quote_id,'synthetic_accepted','customer_acceptance_simulated');
             $this->denyUnless((int)$note->partner_id===(int)$order->partner_id &&
