@@ -640,6 +640,141 @@ final class SyntheticWarehouseTransfer
         });
     }
 
+    /** Immutable, one-level synthetic BOM versions. Quantities use the existing 1e4 scale. */
+    public function qaDefineBom(int $company,int $actor,int $output,int $version,array $components): array
+    {
+        $this->qaGuard();
+        $this->require($version>=1 && $version<=100 && array_is_list($components) &&
+            count($components)>=1 && count($components)<=40);
+        return $this->transaction($company,$actor,'projects.write',function() use($company,$actor,$output,$version,$components) {
+            $this->guard($company,$actor,'inventory.read');
+            $this->productionPiece($company,$output);
+            $canonical=[];$seen=[];
+            foreach ($components as $m) {
+                $this->require(is_array($m) && count($m)===2 && is_int($m['product']??null) &&
+                    is_int($m['perUnit']??null) && $m['product']!==$output && $m['perUnit']>0 &&
+                    $m['perUnit']<=100000000 && !isset($seen[$m['product']]));
+                $this->productionPiece($company,$m['product']);
+                $seen[$m['product']]=true;
+                $canonical[]=['product'=>$m['product'],'perUnit'=>$m['perUnit']];
+            }
+            $reference='SYN-VAL-BOM-'.$output.'-'.$version;
+            $input=['reference'=>$reference,'output'=>$output,'version'=>$version,'components'=>$canonical];
+            $old=$this->qaOperation($company,$reference);
+            if ($old) {
+                $this->require($old->status==='bom_defined' && (int)$old->applied_by===$actor);
+                return $this->qaStored($old,$company,$input,$old->snapshot)+['replayed'=>true];
+            }
+            $this->require($version===1 || $this->qaOperation($company,'SYN-VAL-BOM-'.$output.'-'.($version-1))?->status==='bom_defined');
+            $this->require(!$this->qaOperation($company,'SYN-VAL-BOM-'.$output.'-'.($version+1)));
+            $plan=['companyId'=>$company,'input'=>$input,'syntheticOnly'=>true,'stockChanged'=>false,'posted'=>false];
+            $plan['snapshot']=hash('sha256',json_encode($plan,JSON_THROW_ON_ERROR));
+            DB::table('qa_valuation_operations')->insert(['company_id'=>$company,'reference'=>$reference,'snapshot'=>$plan['snapshot'],
+                'plan'=>json_encode($plan,JSON_THROW_ON_ERROR),'status'=>'bom_defined','applied_by'=>$actor,'created_at'=>now(),'updated_at'=>now()]);
+            return $plan+['replayed'=>false];
+        });
+    }
+
+    private function productionPiece(int $company,int $product): void
+    {
+        $master=$this->product($company,$product);
+        $this->require(DB::table('units_of_measure')->where('company_id',$company)->where('id',$master->unit_of_measure_id)
+            ->where('code','SYN-KOS')->exists());
+    }
+
+    private function productionPlan(int $company,int $output,int $version,int $units,int $warehouse,int $location,array $mapping,
+        int $laborCents,int $overheadCents,string $reference): array
+    {
+        $this->productionPiece($company,$output);
+        $this->location($company,$warehouse,$location);
+        $bom=$this->qaOperation($company,'SYN-VAL-BOM-'.$output.'-'.$version);
+        $this->require($bom!==null && $bom->status==='bom_defined' &&
+            !$this->qaOperation($company,'SYN-VAL-BOM-'.$output.'-'.($version+1)));
+        $data=json_decode($bom->plan,true,32,JSON_THROW_ON_ERROR);
+        $input=$data['input']??null;
+        $this->require(is_array($input) && ($input['reference']??null)===$bom->reference &&
+            ($input['output']??null)===$output && ($input['version']??null)===$version &&
+            is_array($input['components']??null) && array_is_list($input['components']) &&
+            count($input['components'])>=1 && count($input['components'])<=40);
+        $this->qaStored($bom,$company,$input,$bom->snapshot);
+        $components=$input['components'];
+        $this->require(array_is_list($mapping) && count($mapping)===count($components));
+        $canonical=[];$lines=[];$total=0;$ready=true;$seen=[];
+        foreach ($components as $i=>$c) {
+            $m=$mapping[$i];
+            $this->require(is_int($c['product']??null) && $c['product']!==$output && !isset($seen[$c['product']]) &&
+                is_int($c['perUnit']??null) && $c['perUnit']>0 && $c['perUnit']<=100000000 &&
+                is_array($m) && count($m)===2 && is_int($m['warehouse']??null) && is_int($m['location']??null));
+            $seen[$c['product']]=true;
+            $this->productionPiece($company,$c['product']);
+            $place=$this->location($company,$m['warehouse'],$m['location']);
+            $pos=$this->qaPosition($company,$c['product'],$place);
+            $required=$c['perUnit']*$units;
+            $this->require($required>0 && $required<=StockValuation::MAX_QUANTITY);
+            $available=$this->qaUnreserved($company,$c['product'],$pos);
+            $shortage=max(0,$required-$available);
+            $value=$shortage===0?StockValuation::issue($pos['quantity'],$pos['value'],$required)['issuedValue']:null;
+            if ($value===null) $ready=false;
+            else $total+=$value;
+            $canonical[]=['warehouse'=>$m['warehouse'],'location'=>$m['location']];
+            $lines[]=['lineNo'=>$i+1,'product'=>$c['product'],'required'=>$required,'available'=>$available,
+                'shortage'=>$shortage,'position'=>$pos,'materialValue'=>$value];
+        }
+        // 40 lines of <=1e17 value plus bounded labour/overhead stay within signed int64.
+        $extra=($laborCents+$overheadCents)*1000000;
+        $policy=DocumentApprovalPolicy::forCompany($company);
+        $plan=['companyId'=>$company,'input'=>['reference'=>$reference,'output'=>$output,'version'=>$version,
+            'units'=>$units,'warehouse'=>$warehouse,'location'=>$location,'mapping'=>$canonical,
+            'laborCents'=>$laborCents,'overheadCents'=>$overheadCents,'bomSnapshot'=>$bom->snapshot],
+            'lines'=>$lines,'ready'=>$ready,'materialValue'=>$ready?$total:null,'laborAndOverheadValue'=>$extra,
+            'plannedTotalValue'=>$ready?$total+$extra:null,'valueScale'=>100000000,'quantityScale'=>10000,
+            'policy'=>$policy,'requiresApproval'=>DocumentApprovalPolicy::requiresApproval('production_order',$policy['defaultMode'],$policy['overrides']),
+            'syntheticOnly'=>true,'stockChanged'=>false,'posted'=>false];
+        return $plan+['snapshot'=>hash('sha256',json_encode($plan,JSON_THROW_ON_ERROR))];
+    }
+
+    /** Planning only: no reservations, stock consumption, output receipt or accounting. */
+    public function qaProductionOrder(int $company,int $actor,int $output,int $version,int $units,int $warehouse,int $location,
+        array $mapping,int $laborCents,int $overheadCents,string $reference,string $action,?string $expected=null): array
+    {
+        $this->qaGuard();
+        $this->require($version>=1 && $version<=100 && $units>=1 && $units<=10000 &&
+            $laborCents>=0 && $laborCents<=1000000000 && $overheadCents>=0 && $overheadCents<=1000000000 &&
+            (bool)preg_match('/^SYN-VAL-WO-[0-9]{1,12}$/D',$reference) &&
+            in_array($action,['preview','review','approve','plan'],true) &&
+            (in_array($action,['preview','review'],true)?$expected===null:is_string($expected) && (bool)preg_match('/^[a-f0-9]{64}$/D',$expected)));
+        $permission=in_array($action,['review','approve'],true)?'projects.approve':'projects.write';
+        return $this->transaction($company,$actor,$permission,function() use($company,$actor,$output,$version,$units,$warehouse,$location,$mapping,$laborCents,$overheadCents,$reference,$action,$expected) {
+            $this->guard($company,$actor,'inventory.read');
+            $plan=$this->productionPlan($company,$output,$version,$units,$warehouse,$location,$mapping,$laborCents,$overheadCents,$reference);
+            $old=$this->qaOperation($company,$reference);
+            if ($old && $old->status==='production_planned') {
+                $this->require($action==='plan' && (int)$old->applied_by===$actor);
+                return $this->qaStored($old,$company,$plan['input'],$expected)+['status'=>'production_planned','replayed'=>true];
+            }
+            if ($old) $this->require($old->status==='approved' && $this->qaStored($old,$company,$plan['input'],$plan['snapshot'])===$plan);
+            if (in_array($action,['preview','review'],true)) return $plan;
+            $this->require($plan['ready'] && hash_equals($plan['snapshot'],$expected));
+            $record=['company_id'=>$company,'reference'=>$reference,'snapshot'=>$expected,'plan'=>json_encode($plan,JSON_THROW_ON_ERROR),
+                'created_at'=>now(),'updated_at'=>now()];
+            if ($action==='approve') {
+                $this->require($plan['requiresApproval']);
+                if ($old) $this->require((int)$old->approved_by===$actor);
+                else DB::table('qa_valuation_operations')->insert($record+['status'=>'approved','approved_by'=>$actor]);
+                return $plan+['status'=>'approved'];
+            }
+            if ($plan['requiresApproval']) {
+                $this->require($old!==null);
+                $this->guard($company,(int)$old->approved_by,'projects.approve');
+                $this->guard($company,(int)$old->approved_by,'inventory.read');
+            } else $this->require($old===null);
+            if ($old) $this->require(DB::table('qa_valuation_operations')->where('id',$old->id)->where('status','approved')
+                ->update(['status'=>'production_planned','applied_by'=>$actor,'updated_at'=>now()])===1);
+            else DB::table('qa_valuation_operations')->insert($record+['status'=>'production_planned','applied_by'=>$actor]);
+            return $plan+['status'=>'production_planned','replayed'=>false];
+        });
+    }
+
     public function qaReadPosition(int $company,int $actor,int $product,int $warehouse,int $location): array
     {
         $this->qaGuard();
