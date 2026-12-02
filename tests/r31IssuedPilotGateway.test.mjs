@@ -79,6 +79,17 @@ test("Issued invoice pilot exact routes and CSRF confirmation",async()=>{
     assert.equal(calls[20].options.headers["X-XSRF-TOKEN"],"synthetic-csrf");
     assert.deepEqual(JSON.parse(calls[20].options.body),{sourceId:42,reference:"51",date:"2026-11-12",allocation:[4,0],confirmed:true});
     assert.equal(calls.length,21);
+    assert.throws(()=>api.cancelPartialDraft(3,43,"bad","no_longer_needed"));
+    assert.throws(()=>api.cancelPartialDraft(3,43,"a".repeat(64),"unknown"));
+    assert.throws(()=>api.revisePartialDraft(3,43,"a".repeat(64),"72","2026-11-13",[0]));
+    await api.revisePartialDraft(3,43,"a".repeat(64),"72","2026-11-13",[6]);
+    assert.equal(calls[22].url,cb+"/delivery_note/43/revise-partial");
+    assert.deepEqual(JSON.parse(calls[22].options.body),{snapshot:"a".repeat(64),reference:"72",date:"2026-11-13",allocation:[6],confirmed:true});
+    await api.cancelPartialDraft(3,44,"b".repeat(64),"no_longer_needed");
+    assert.equal(calls[24].url,cb+"/delivery_note/44/cancel-partial");
+    assert.equal(calls[24].options.headers["X-XSRF-TOKEN"],"synthetic-csrf");
+    assert.deepEqual(JSON.parse(calls[24].options.body),{snapshot:"b".repeat(64),reason:"no_longer_needed",confirmed:true});
+    assert.equal(calls.length,25);
   }finally{
     globalThis.fetch=oldFetch;
     if(oldDoc)Object.defineProperty(globalThis,"document",oldDoc);else delete globalThis.document;
