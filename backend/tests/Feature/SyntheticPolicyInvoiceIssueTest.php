@@ -220,6 +220,16 @@ final class SyntheticPolicyInvoiceIssueTest extends TestCase
         $this->assertDatabaseCount('invoice_deliveries',0);
     }
 
+    private function switchPilotActor(User $user,int $companyId): void
+    {
+        // The feature client reuses one app instance across requests. Remove
+        // the prior guard instance and session authentication hash before
+        // representing a different browser login; never bypass middleware.
+        $this->app['auth']->forgetGuards();
+        $this->flushSession();
+        $this->actingAs($user,'web')->withSession(['active_company_id'=>$companyId]);
+    }
+
     public function test_session_pilot_routes_lifecycle_and_boundaries(): void
     {
         config(['sanctum.stateful'=>['localhost']]);
@@ -249,18 +259,18 @@ final class SyntheticPolicyInvoiceIssueTest extends TestCase
         $action=['action'=>'issue','snapshot'=>$detail['snapshot'],'confirmed'=>true];
         $this->postJson($one.'/action',$action)->assertConflict();
         $this->postJson($one.'/action',array_replace($action,['confirmed'=>false]))->assertUnprocessable();
-        $this->actingAs($approver,'web')->withSession(['active_company_id'=>$company->id]);
+        $this->switchPilotActor($approver,(int)$company->id);
         $this->getJson($one.'?view=approve')->assertOk()->assertJsonPath('data.snapshot',$detail['snapshot']);
         $this->postJson($url,$payload)->assertConflict();
         $this->postJson($one.'/action',array_replace($action,['action'=>'approve']))->assertOk()->assertJsonPath('data.status','approved');
-        $this->actingAs($writer,'web')->withSession(['active_company_id'=>$company->id]);
+        $this->switchPilotActor($writer,(int)$company->id);
         $this->getJson($one.'?view=write')->assertOk()->assertJsonPath('data.approvalRecorded',true);
         $edit=$payload;unset($edit['reference']);$edit['snapshot']=$detail['snapshot'];$edit['dueDate']='2026-12-01';
         $after=$this->putJson($one,$edit)->assertOk()->json('data');
         $this->postJson($one.'/action',array_replace($action,['snapshot'=>$after['snapshot']]))->assertConflict();
-        $this->actingAs($approver,'web')->withSession(['active_company_id'=>$company->id]);
+        $this->switchPilotActor($approver,(int)$company->id);
         $this->postJson($one.'/action',['action'=>'approve','snapshot'=>$after['snapshot'],'confirmed'=>true])->assertOk();
-        $this->actingAs($writer,'web')->withSession(['active_company_id'=>$company->id]);
+        $this->switchPilotActor($writer,(int)$company->id);
         $this->postJson($one.'/action',array_replace($action,['snapshot'=>$after['snapshot']]))->assertOk()->assertJsonPath('data.number','SYN-OUT-0001');
         $this->postJson($one.'/action',['action'=>'simulate_delivery','confirmed'=>true])->assertOk()->assertJsonPath('data.sent',false);
         $this->postJson($one.'/action',['action'=>'simulate_delivery','confirmed'=>true])->assertOk();
