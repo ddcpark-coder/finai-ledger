@@ -166,6 +166,164 @@ final class SyntheticWarehouseTransfer
         return $place+StockValuation::state($row?(int)$row->quantity:0,$row?(int)$row->value:0)+['version'=>$version];
     }
 
+    /** Reserved quantities are kept in immutable QA operation plans, not real inventory. */
+    private function reservationPlan(object $row,int $company): array
+    {
+        $p=json_decode($row->plan,true,32,JSON_THROW_ON_ERROR);
+        $input=$p['input']??null;
+        $this->require(is_array($input) && ($input['reference']??null)===$row->reference &&
+            ($input['source']['companyId']??null)===$company && ($input['source']['kind']??null)==='sales_order' &&
+            is_int($input['source']['documentId']??null) &&
+            $row->reference==='SYN-VAL-RS-'.$input['source']['documentId'] &&
+            is_array($input['mapping']??null) && is_array($input['source']['items']??null) &&
+            array_is_list($input['mapping']) && count($input['mapping'])===count($input['source']['items']) &&
+            count($input['mapping'])>=1 && count($input['mapping'])<=100);
+        $this->qaStored($row,$company,$input,$row->snapshot);
+        $this->require(($p['syntheticOnly']??null)===true && ($p['stockChanged']??null)===false &&
+            ($p['posted']??null)===false && is_int($row->applied_by) && $row->applied_by>0);
+        $seen=[];
+        foreach ($input['mapping'] as $i=>$m) {
+            $q=$input['source']['items'][$i]['quantity']??null;
+            $this->require(is_array($m) && count($m)===3 && is_int($m['product']??null) &&
+                is_int($m['warehouse']??null) && is_int($m['location']??null) && min($m)>0 &&
+                !isset($seen[$m['product']]) && is_int($q) && $q>=1 && $q<=10000);
+            $seen[$m['product']]=true;
+        }
+        return $p;
+    }
+
+    private function qaReserved(int $company,int $product,array $place): int
+    {
+        $rows=DB::table('qa_valuation_operations')->where('company_id',$company)
+            ->where('reference','like','SYN-VAL-RS-%')->where('status','reserved')->orderBy('id')->limit(101)->lockForUpdate()->get();
+        $this->require($rows->count()<=100);
+        $total=0;
+        foreach ($rows as $row) {
+            $input=$this->reservationPlan($row,$company)['input'];
+            foreach ($input['mapping'] as $i=>$m) {
+                if ($m['product']===$product && $m['warehouse']===$place['warehouseId'] && $m['location']===$place['locationId'])
+                    $total+=$input['source']['items'][$i]['quantity']*10000;
+            }
+        }
+        return $total;
+    }
+
+    private function qaUnreserved(int $company,int $product,array $position): int
+    {
+        $reserved=$this->qaReserved($company,$product,$position);
+        $this->require($reserved<=$position['quantity']);
+        return $position['quantity']-$reserved;
+    }
+
+    public function qaAvailability(int $company,int $actor,int $product,int $warehouse,int $location): array
+    {
+        $this->qaGuard();
+        return $this->transaction($company,$actor,'inventory.read',function() use($company,$product,$warehouse,$location) {
+            $this->product($company,$product);
+            $p=$this->qaPosition($company,$product,$this->location($company,$warehouse,$location));
+            $available=$this->qaUnreserved($company,$product,$p);
+            return ['companyId'=>$company,'productId'=>$product,'syntheticOnly'=>true,'scale'=>10000,
+                'reserved'=>$p['quantity']-$available,'available'=>$available]+$p;
+        });
+    }
+
+    /** Reserve all lines of an already released synthetic order; no stock/value movement. */
+    public function qaOrderReservation(int $company,int $actor,int $order,array $mapping,string $action,?string $expected=null): array
+    {
+        $this->qaGuard();
+        $this->require($order>0 && $order<=999999999999 && in_array($action,['preview','reserve'],true) &&
+            ($action==='preview'?$expected===null:is_string($expected) && (bool)preg_match('/^[a-f0-9]{64}$/D',$expected)));
+        return $this->transaction($company,$actor,'inventory.write',function() use($company,$actor,$order,$mapping,$action,$expected) {
+            $source=app(SyntheticCommercialDocumentChain::class)->inventoryBatchSourceProof($company,$actor,'sales_order',$order);
+            $this->require(array_is_list($mapping) && count($mapping)===count($source['items']));
+            $canonical=[];$seen=[];
+            foreach ($mapping as $m) {
+                $this->require(is_array($m) && count($m)===3 && is_int($m['product']??null) && is_int($m['warehouse']??null) &&
+                    is_int($m['location']??null) && min($m)>0 && !isset($seen[$m['product']]));
+                $master=$this->product($company,$m['product']);
+                $this->require(DB::table('units_of_measure')->where('company_id',$company)->where('id',$master->unit_of_measure_id)
+                    ->where('code','SYN-KOS')->exists());
+                $this->location($company,$m['warehouse'],$m['location']);
+                $seen[$m['product']]=true;
+                $canonical[]=['product'=>$m['product'],'warehouse'=>$m['warehouse'],'location'=>$m['location']];
+            }
+            $reference='SYN-VAL-RS-'.$order;
+            $input=['reference'=>$reference,'source'=>$source,'mapping'=>$canonical];
+            $old=$this->qaOperation($company,$reference);
+            if ($old) {
+                $this->require($action==='reserve' && $old->status==='reserved' && (int)$old->applied_by===$actor);
+                return $this->qaStored($old,$company,$input,$expected)+['status'=>'reserved','replayed'=>true];
+            }
+            $this->require(DB::table('qa_valuation_operations')->where('company_id',$company)
+                ->where('reference','like','SYN-VAL-RS-%')->where('status','reserved')->count()<100);
+            $lines=[];
+            foreach ($canonical as $i=>$m) {
+                $p=$this->qaPosition($company,$m['product'],$this->location($company,$m['warehouse'],$m['location']));
+                $q=$source['items'][$i]['quantity']*10000;
+                $free=$this->qaUnreserved($company,$m['product'],$p);
+                $this->require($q<=$free);
+                $lines[]=['product'=>$m['product'],'before'=>$p,'quantity'=>$q,'availableBefore'=>$free,'availableAfter'=>$free-$q];
+            }
+            $plan=['companyId'=>$company,'input'=>$input,'lines'=>$lines,'syntheticOnly'=>true,'stockChanged'=>false,'posted'=>false];
+            $plan['snapshot']=hash('sha256',json_encode($plan,JSON_THROW_ON_ERROR));
+            if ($action==='preview') return $plan;
+            $this->require(hash_equals($plan['snapshot'],$expected));
+            foreach ($lines as $l) $this->qaSavePosition($company,$l['product'],$l['before'],$l['before']);
+            DB::table('qa_valuation_operations')->insert(['company_id'=>$company,'reference'=>$reference,'snapshot'=>$expected,
+                'plan'=>json_encode($plan,JSON_THROW_ON_ERROR),'status'=>'reserved','applied_by'=>$actor,'created_at'=>now(),'updated_at'=>now()]);
+            return $plan+['status'=>'reserved','replayed'=>false];
+        });
+    }
+
+    /** Release the complete reservation. The original source may no longer be reviewable. */
+    public function qaReleaseReservation(int $company,int $actor,int $order,string $expected): array
+    {
+        $this->qaGuard();
+        $this->require($order>0 && $order<=999999999999 && (bool)preg_match('/^[a-f0-9]{64}$/D',$expected));
+        return $this->transaction($company,$actor,'inventory.write',function() use($company,$actor,$order,$expected) {
+            $this->guard($company,$actor,'orders.read');
+            $row=$this->qaOperation($company,'SYN-VAL-RS-'.$order);
+            $this->require($row!==null && $row->status==='reserved' && $row->snapshot===$expected);
+            $p=$this->reservationPlan($row,$company);
+            foreach ($p['input']['mapping'] as $m) {
+                $this->product($company,$m['product']);
+                $pos=$this->qaPosition($company,$m['product'],$this->location($company,$m['warehouse'],$m['location']));
+                $this->qaUnreserved($company,$m['product'],$pos);
+                $this->qaSavePosition($company,$m['product'],$pos,$pos);
+            }
+            $this->require(DB::table('qa_valuation_operations')->where('id',$row->id)->where('status','reserved')->update(
+                ['status'=>'released','updated_at'=>now()])===1);
+            $this->qaAudit($company,$actor,$row->reference,'synthetic_inventory.reservation_released',$expected);
+            return ['companyId'=>$company,'reference'=>$row->reference,'status'=>'released','syntheticOnly'=>true,'stockChanged'=>false,'posted'=>false];
+        });
+    }
+
+    private function qaAudit(int $company,int $actor,string $reference,string $event,string $snapshot): void
+    {
+        DB::table('audit_logs')->insert(['company_id'=>$company,'actor_user_id'=>$actor,'entity_type'=>'synthetic_valuation_qa',
+            'entity_id'=>$reference,'event_type'=>$event,'metadata'=>json_encode(['snapshot'=>$snapshot],JSON_THROW_ON_ERROR),'created_at'=>now()]);
+    }
+
+    /** Revoke a pending batch approval even when the original valuation snapshot is stale. */
+    public function qaCancelBatchApproval(int $company,int $actor,string $reference,string $expected): array
+    {
+        $this->qaGuard();
+        $this->require((bool)preg_match('/^SYN-VAL-B[PD]-[0-9]{1,12}-[0-9]{1,12}$/D',$reference) &&
+            (bool)preg_match('/^[a-f0-9]{64}$/D',$expected));
+        return $this->transaction($company,$actor,'inventory.approve',function() use($company,$actor,$reference,$expected) {
+            $row=$this->qaOperation($company,$reference);
+            $this->require($row!==null && $row->status==='approved' && $row->applied_by===null && $row->snapshot===$expected);
+            $plan=json_decode($row->plan,true,32,JSON_THROW_ON_ERROR);$input=$plan['input']??null;
+            $this->require(is_array($input) && ($input['reference']??null)===$reference);
+            $this->qaStored($row,$company,$input,$expected);
+            $this->guard($company,$actor,str_starts_with($reference,'SYN-VAL-BP-')?'procurement.read':'orders.read');
+            $this->require(DB::table('qa_valuation_operations')->where('id',$row->id)->where('status','approved')->update(
+                ['status'=>'cancelled','updated_at'=>now()])===1);
+            $this->qaAudit($company,$actor,$reference,'synthetic_inventory.batch_approval_cancelled',$expected);
+            return ['companyId'=>$company,'reference'=>$reference,'status'=>'cancelled','syntheticOnly'=>true,'posted'=>false];
+        });
+    }
+
     private function qaInputs(int $product,string $kind,int $warehouse,int $location,int $quantity,?int $cost,
         ?int $targetWarehouse,?int $targetLocation,string $reference): array
     {
@@ -184,6 +342,7 @@ final class SyntheticWarehouseTransfer
         $this->product($company,$input['product']);
         $from=$this->qaPosition($company,$input['product'],$this->location($company,$input['warehouse'],$input['location']));
         $to=null;$toAfter=null;
+        if ($input['kind']!=='receipt') $this->require($input['quantity']<=$this->qaUnreserved($company,$input['product'],$from));
         if ($input['kind']==='receipt') {
             $result=StockValuation::receipt($from['quantity'],$from['value'],$input['quantity'],$input['cost']);
             $after=$result['after'];$movementValue=$result['receivedValue'];
@@ -382,6 +541,15 @@ final class SyntheticWarehouseTransfer
         foreach ($rows as $row) {
             $p=json_decode($row->plan,true,32,JSON_THROW_ON_ERROR);
             $previous=$p['input']??null;
+            if ($row->status==='cancelled') {
+                $this->require($row->reference!==$reference && is_array($previous) &&
+                    ($previous['reference']??null)===$row->reference && $row->applied_by===null);
+                $this->qaStored($row,$company,$previous,$row->snapshot);
+                $events=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_valuation_qa')
+                    ->where('entity_id',$row->reference)->where('event_type','synthetic_inventory.batch_approval_cancelled')->limit(2)->get();
+                $this->require($events->count()===1 && json_decode($events->first()->metadata,true,16,JSON_THROW_ON_ERROR)===['snapshot'=>$row->snapshot]);
+                continue;
+            }
             $this->require(is_array($previous) && ($previous['reference']??null)===$row->reference &&
                 ($previous['source']??null)===$source && ($previous['mapping']??null)===$canonical &&
                 is_array($previous['quantities']??null) && array_is_list($previous['quantities']) &&
@@ -415,6 +583,7 @@ final class SyntheticWarehouseTransfer
             if ($q===0) continue;
             $place=$this->location($company,$m['warehouse'],$m['location']);
             $before=$this->qaPosition($company,$m['product'],$place);
+            if (!$receipt) $this->require($q*10000<=$this->qaUnreserved($company,$m['product'],$before));
             $movement=$receipt?StockValuation::receipt($before['quantity'],$before['value'],$q*10000,$item['unitCents']*100):
                 StockValuation::issue($before['quantity'],$before['value'],$q*10000);
             $lines[]=['lineNo'=>$i+1,'product'=>$m['product'],'before'=>$before,'after'=>$movement['after'],
