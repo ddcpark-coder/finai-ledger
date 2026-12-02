@@ -284,6 +284,11 @@ final class SyntheticWarehouseTransfer
                 $this->require($old->status==='approved' && $plan['requiresApproval'] &&
                     $this->qaStored($old,$company,$input,$expected)===$plan);
                 $this->guard($company,(int)$old->approved_by,'inventory.approve');
+                if (isset($input['source'])) {
+                    $proof=$input['source'];
+                    $this->require(app(SyntheticCommercialDocumentChain::class)->inventorySourceProof(
+                        $company,(int)$old->approved_by,$proof['kind'],$proof['documentId'])===$proof);
+                }
             } else $this->require(!$plan['requiresApproval']);
             $this->qaSavePosition($company,$input['product'],$plan['fromBefore'],$plan['fromAfter']);
             if ($plan['toBefore']!==null) $this->qaSavePosition($company,$input['product'],$plan['toBefore'],$plan['toAfter']);
