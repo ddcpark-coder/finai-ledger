@@ -1,5 +1,6 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
+import DeliveryScreenEvidence from "./DeliveryScreenEvidence";
 import {fetchCommercialPilot,fetchCommercialDetail,saveCommercialDraft,deriveCommercialDraft,commercialAction,fetchDeliveryProgress,createPartialDelivery,cancelPartialDraft,revisePartialDraft,fetchOrderInvoiceProgress} from "../lib/authGateway";
 
 const types=[
@@ -236,6 +237,8 @@ export default function CommercialPilot({companyId,permissions}){
         </div>
         <ul>{invoiceProgress.invoices.map(x=><li key={x.invoiceId}>Dobavnica #{x.deliveryId} → {x.number??x.reference} · {x.status==="draft"?"Osnutek":"Testno izdan račun"}</li>)}</ul>
       </div>}
+      {view==="write"&&t.kind==="delivery_note"&&detail.status==="synthetic_released"&&has("orders.read")&&
+        <DeliveryScreenEvidence key={companyId+":"+detail.documentId} companyId={companyId} deliveryId={detail.documentId}/>}
       {view==="write"&&t.kind==="delivery_note"&&detail.status==="synthetic_released"&&<p>V modulu Izdani računi uporabi »Račun iz dobavnice« in ID {detail.documentId}.</p>}
     </div>}
     <p aria-live="polite">{busy?"Preverjam …":notice}</p>

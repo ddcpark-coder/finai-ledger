@@ -1,0 +1,22 @@
+name: FinAI R3.2 screen evidence and unsigned PDF QA
+on:
+  pull_request:
+    paths:
+      - 'app/lib/screenDeliveryEvidence.mjs'
+      - 'tests/screenDeliveryEvidence.test.mjs'
+      - '.github/workflows/finai-r32-screen-evidence-qa.yml'
+permissions:
+  contents: read
+jobs:
+  screen-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund --package-lock=false
+      - run: node --test tests/screenDeliveryEvidence.test.mjs

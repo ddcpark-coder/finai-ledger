@@ -95,6 +95,16 @@ test("Issued invoice pilot exact routes and CSRF confirmation",async()=>{
     assert.equal(calls[25].options.method,"GET");
     assert.equal(calls[25].options.cache,"no-store");
     assert.equal(calls.length,26);
+    await api.fetchDeliveryScreenEvidence(3,43);
+    assert.equal(calls[26].url,cb+"/delivery_note/43/screen-evidence");
+    assert.equal(calls[26].options.cache,"no-store");
+    assert.throws(()=>api.recordDeliveryScreenEvidence(3,43,"bad",[[[0,0],[100,100]]]));
+    assert.throws(()=>api.recordDeliveryScreenEvidence(3,43,"a".repeat(64),[[[0,0],[1001,100]]]));
+    await api.recordDeliveryScreenEvidence(3,43,"a".repeat(64),[[[0,0],[100,100]]]);
+    assert.equal(calls[28].url,cb+"/delivery_note/43/screen-evidence");
+    assert.equal(calls[28].options.headers["X-XSRF-TOKEN"],"synthetic-csrf");
+    assert.deepEqual(JSON.parse(calls[28].options.body),{sourceFingerprint:"a".repeat(64),strokes:[[[0,0],[100,100]]],confirmed:true});
+    assert.equal(calls.length,29);
   }finally{
     globalThis.fetch=oldFetch;
     if(oldDoc)Object.defineProperty(globalThis,"document",oldDoc);else delete globalThis.document;

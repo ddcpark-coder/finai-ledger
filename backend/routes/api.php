@@ -98,6 +98,10 @@ Route::middleware(['auth:web','verified',RequirePrivilegedTwoFactor::class,'thro
         [SyntheticLedgerScenarioController::class, 'advance'])->whereNumber('companyId');
 
 
+    Route::get('/companies/{companyId}/demo/commercial-documents/delivery_note/{documentId}/screen-evidence',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'screenEvidence'])->whereNumber('companyId')->whereNumber('documentId');
+    Route::post('/companies/{companyId}/demo/commercial-documents/delivery_note/{documentId}/screen-evidence',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'recordScreenEvidence'])->whereNumber('companyId')->whereNumber('documentId');
     Route::get('/companies/{companyId}/demo/commercial-documents/sales_order/{documentId}/invoice-progress',
         [\App\Http\Controllers\Api\SyntheticCommercialController::class,'invoiceProgress'])->whereNumber('companyId')->whereNumber('documentId');
     Route::get('/companies/{companyId}/demo/commercial-documents/sales_order/{documentId}/delivery-progress',

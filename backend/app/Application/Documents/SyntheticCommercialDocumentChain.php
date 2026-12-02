@@ -557,6 +557,82 @@ final class SyntheticCommercialDocumentChain
             return $this->previewLocked($company,$kind,$id);
         });
     }
+    /** Synthetic screen-mark evidence; never creates a receipt, verifies identity or signs a legal document. */
+    private function screenMark(array $strokes): array
+    {
+        $this->denyUnless(array_is_list($strokes) && count($strokes)>=1 && count($strokes)<=16);
+        $count=0;$distance=0;
+        foreach ($strokes as $stroke) {
+            $this->denyUnless(is_array($stroke) && array_is_list($stroke) && count($stroke)>=2);
+            $previous=null;
+            foreach ($stroke as $point) {
+                $this->denyUnless(is_array($point) && array_is_list($point) && count($point)===2 &&
+                    is_int($point[0]) && is_int($point[1]) && min($point)>=0 && max($point)<=1000);
+                if ($previous!==null) $distance+=abs($point[0]-$previous[0])+abs($point[1]-$previous[1]);
+                $previous=$point;
+                $this->denyUnless(++$count<=512);
+            }
+        }
+        $this->denyUnless($distance>=80);
+        return $strokes;
+    }
+
+    private function evidenceDocument(int $company,int $delivery): array
+    {
+        $source=$this->handoffLocked($company,$delivery);
+        $note=DB::table('delivery_notes')->where('company_id',$company)->where('id',$delivery)->first();
+        return ['companyId'=>$company,'deliveryId'=>$delivery,'number'=>$note->number,
+            'salesOrderId'=>$source['salesOrderId'],'date'=>$source['deliveryDate'],
+            'quantities'=>array_column($source['items'],'quantity'),'sourceFingerprint'=>$source['sourceFingerprint']];
+    }
+
+    private function screenEvidenceLocked(int $company,int $delivery,array $document): ?array
+    {
+        $events=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','delivery_note')
+            ->where('entity_id',(string)$delivery)->where('event_type','synthetic_commercial.screen_mark_recorded')->limit(2)->get();
+        $this->denyUnless($events->count()<=1);
+        $event=$events->first();
+        if (!$event) return null;
+        $meta=json_decode($event->metadata,true,16,JSON_THROW_ON_ERROR);
+        $this->denyUnless(is_array($meta) && ($meta['document']??null)===$document &&
+            ($meta['actorId']??null)===(int)$event->actor_user_id && is_array($meta['strokes']??null));
+        $this->screenMark($meta['strokes']);
+        $hash=$meta['evidenceSha256']??null;unset($meta['evidenceSha256']);
+        $this->denyUnless(is_string($hash) && hash_equals($hash,hash('sha256',json_encode($meta,JSON_THROW_ON_ERROR))));
+        return $meta+['evidenceSha256'=>$hash];
+    }
+
+    public function screenEvidence(int $company,int $actor,int $delivery): array
+    {
+        return $this->transaction($company,$actor,['orders.read','orders.write'],function() use($company,$delivery) {
+            $document=$this->evidenceDocument($company,$delivery);
+            return ['companyId'=>$company,'deliveryId'=>$delivery,'syntheticOnly'=>true,'document'=>$document,
+                'evidence'=>$this->screenEvidenceLocked($company,$delivery,$document),'receiptSigned'=>false,'qualified'=>false];
+        });
+    }
+
+    public function recordScreenEvidence(int $company,int $actor,int $delivery,string $expected,array $strokes): array
+    {
+        return $this->transaction($company,$actor,['orders.read','orders.write'],function() use($company,$actor,$delivery,$expected,$strokes) {
+            $document=$this->evidenceDocument($company,$delivery);
+            $this->denyUnless(hash_equals($document['sourceFingerprint'],$expected));
+            $strokes=$this->screenMark($strokes);
+            $prior=$this->screenEvidenceLocked($company,$delivery,$document);
+            if ($prior!==null) {
+                $this->denyUnless($prior['actorId']===$actor && $prior['strokes']===$strokes);
+                $evidence=$prior;
+            } else {
+                $evidence=['format'=>'finai-synthetic-screen-mark-v1','document'=>$document,'actorId'=>$actor,
+                    'recordedAt'=>now()->utc()->format('Y-m-d\TH:i:s\Z'),'strokes'=>$strokes,
+                    'syntheticOnly'=>true,'receiptSigned'=>false,'qualified'=>false];
+                $evidence['evidenceSha256']=hash('sha256',json_encode($evidence,JSON_THROW_ON_ERROR));
+                $this->event($company,$actor,'delivery_note',$delivery,'screen_mark_recorded',$evidence);
+            }
+            return ['companyId'=>$company,'deliveryId'=>$delivery,'syntheticOnly'=>true,'document'=>$document,
+                'evidence'=>$evidence,'receiptSigned'=>false,'qualified'=>false];
+        });
+    }
+
     /** A reviewed handoff, not an invoice, actual receipt or financial event. */
     public function invoiceHandoff(int $company,int $actor,int $delivery): array
     {
