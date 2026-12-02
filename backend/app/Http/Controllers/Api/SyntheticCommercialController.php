@@ -78,6 +78,21 @@ final class SyntheticCommercialController
             'items'=>['prohibited'],'partnerId'=>['prohibited'],'totals'=>['prohibited']]);
         return $this->reply(fn()=>$s->deriveDraft($companyId,$actor,$kind,(int)$input['sourceId'],$input['date']));
     }
+    public function screenEvidence(Request $request,int $companyId,int $documentId,SyntheticCommercialDocumentChain $s): JsonResponse
+    {
+        $actor=$this->actor($request,$companyId);
+        return $this->reply(fn()=>$s->screenEvidence($companyId,$actor,$documentId));
+    }
+    public function recordScreenEvidence(Request $request,int $companyId,int $documentId,SyntheticCommercialDocumentChain $s): JsonResponse
+    {
+        $actor=$this->actor($request,$companyId);
+        abort_unless(strlen($request->getContent())<=24000,413);
+        $input=$request->validate(['sourceFingerprint'=>['required','string','regex:/^[a-f0-9]{64}$/D'],
+            'strokes'=>['required','array','min:1','max:16'],'strokes.*'=>['required','array','min:2','max:512'],
+            'strokes.*.*'=>['required','array','size:2'],'strokes.*.*.*'=>['required','integer','min:0','max:1000'],
+            'confirmed'=>['required','accepted'],'signer'=>['prohibited'],'signature'=>['prohibited'],'receipt'=>['prohibited']]);
+        return $this->reply(fn()=>$s->recordScreenEvidence($companyId,$actor,$documentId,$input['sourceFingerprint'],$input['strokes']));
+    }
     public function invoiceProgress(Request $request,int $companyId,int $documentId,\App\Application\IssuedInvoices\SyntheticPolicyInvoiceIssue $s): JsonResponse
     {
         $actor=$this->actor($request,$companyId);
