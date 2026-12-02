@@ -1,6 +1,6 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
-import {fetchCommercialPilot,fetchCommercialDetail,saveCommercialDraft,deriveCommercialDraft,commercialAction,fetchDeliveryProgress,createPartialDelivery} from "../lib/authGateway";
+import {fetchCommercialPilot,fetchCommercialDetail,saveCommercialDraft,deriveCommercialDraft,commercialAction,fetchDeliveryProgress,createPartialDelivery,cancelPartialDraft,revisePartialDraft,fetchOrderInvoiceProgress} from "../lib/authGateway";
 
 const types=[
   {kind:"quote",label:"Ponudbe",prefix:"SYN-Q-",write:"quotes.write",approve:"quotes.approve"},
@@ -13,7 +13,7 @@ const positive=n=>Number.isSafeInteger(n)&&n>0;
 const dateOK=v=>typeof v==="string"&&/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(v);
 const hashOK=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
 const numberOK=(v,t)=>typeof v==="string"&&v.startsWith(t.prefix)&&/^[0-9]{1,16}$/.test(v.slice(t.prefix.length));
-const statuses={synthetic_draft:"Osnutek",synthetic_released:"Testno izdano",synthetic_accepted:"Sprejem simuliran"};
+const statuses={synthetic_draft:"Osnutek",synthetic_released:"Testno izdano",synthetic_accepted:"Sprejem simuliran",synthetic_cancelled:"Preklican"};
 const itemOK=i=>positive(i?.quantity)&&i.quantity<=10000&&positive(i.unitCents)&&i.unitCents<=100000000&&[0,95,220].includes(i.taxPermille);
 const money=v=>Number(v).toLocaleString("sl-SI",{minimumFractionDigits:2,maximumFractionDigits:2})+" EUR";
 const amountOK=v=>typeof v==="string"&&/^[0-9]{1,14}\.[0-9]{2}$/.test(v);
@@ -28,7 +28,7 @@ export default function CommercialPilot({companyId,permissions}){
   const canWrite=!!t&&has(t.write),canApprove=!!t&&has(t.approve);
   const view=canWrite&&(!approveView||!canApprove)?"write":"approve";
   const [rows,setRows]=useState([]),[partners,setPartners]=useState([]),[detail,setDetail]=useState(null),[form,setForm]=useState(null);
-  const [busy,setBusy]=useState(false),[notice,setNotice]=useState(""),[progress,setProgress]=useState(null);
+  const [busy,setBusy]=useState(false),[notice,setNotice]=useState(""),[progress,setProgress]=useState(null),[invoiceProgress,setInvoiceProgress]=useState(null);
   const generation=useRef(0),lock=useRef(false);
   const run=async fn=>{
     if(lock.current||!t)return;
@@ -45,11 +45,11 @@ export default function CommercialPilot({companyId,permissions}){
        !Array.isArray(d.partnerIds)||d.partnerIds.length>50||!d.partnerIds.every(positive)||
        !Array.isArray(d.documents)||d.documents.length>100||!d.documents.every(r=>positive(r.documentId)&&
        numberOK(r.number,t)&&d.partnerIds.includes(r.partnerId)&&Object.hasOwn(statuses,r.status)&&
-       (r.status!=="synthetic_accepted"||t.kind==="quote")))throw Error("Invalid commercial workspace");
-    setRows(d.documents);setPartners(d.partnerIds);setDetail(null);setForm(null);setProgress(null);
+       (r.status!=="synthetic_accepted"||t.kind==="quote")&&(r.status!=="synthetic_cancelled"||t.kind==="delivery_note")))throw Error("Invalid commercial workspace");
+    setRows(d.documents);setPartners(d.partnerIds);setDetail(null);setForm(null);setProgress(null);setInvoiceProgress(null);
   };
   useEffect(()=>{
-    generation.current++;lock.current=false;setRows([]);setPartners([]);setDetail(null);setForm(null);setProgress(null);
+    generation.current++;lock.current=false;setRows([]);setPartners([]);setDetail(null);setForm(null);setProgress(null);setInvoiceProgress(null);
     if(t)run(load);
     return()=>{generation.current++;lock.current=false;};
   },[companyId,t?.kind,view]);
@@ -59,6 +59,8 @@ export default function CommercialPilot({companyId,permissions}){
     if(d?.companyId!==companyId||d.kind!==t.kind||d.documentId!==id||d.syntheticOnly!==true||
        !numberOK(d.number,t)||!Object.hasOwn(statuses,d.status)||!positive(d.partnerId)||!dateOK(d.date)||
        (d.until!==null&&!dateOK(d.until))||typeof d.editable!=="boolean"||typeof d.approvalRecorded!=="boolean"||
+       (d.partialAllocation!==null&&(t.kind!=="delivery_note"||!Array.isArray(d.partialAllocation)||d.partialAllocation.length<1||d.partialAllocation.length>100||!d.partialAllocation.every(q=>Number.isSafeInteger(q)&&q>=0&&q<=10000)||!d.partialAllocation.some(q=>q>0)))||
+       (d.replacesId!==null&&(t.kind!=="delivery_note"||!positive(d.replacesId)))||
        (t.parent?!positive(d.sourceId):d.sourceId!==null)||d.sent!==false||d.posted!==false||
        (d.status==="synthetic_draft"?(!hashOK(d.snapshot)||typeof d.requiresApproval!=="boolean"):
          (d.snapshot!==null||d.requiresApproval!==null))||
@@ -66,14 +68,14 @@ export default function CommercialPilot({companyId,permissions}){
        (t.kind==="delivery_note"?(d.totals!==null||!d.items.every(i=>positive(i.quantity)&&i.quantity<=10000)):
         (!d.items.every(itemOK)||!d.totals||!["net_amount","tax_amount","gross_amount"].every(k=>amountOK(d.totals[k])))))
       throw Error("Invalid commercial detail");
-    setDetail(d);setForm(null);setProgress(null);
+    setDetail(d);setForm(null);setProgress(null);setInvoiceProgress(null);
   };
   const create=()=>{
     setDetail(null);setNotice("");
     setForm(t.parent?{derive:true,sourceId:"",date:""}:{partnerId:partners[0],reference:"",date:"",until:"",items:[emptyItem()]});
   };
   const partial=()=>{
-    setDetail(null);setProgress(null);setNotice("");
+    setDetail(null);setProgress(null);setInvoiceProgress(null);setNotice("");
     setForm({partial:true,sourceId:"",reference:"",date:"",allocation:null});
   };
   const readProgress=(id,forForm=false)=>run(async valid=>{
@@ -89,6 +91,42 @@ export default function CommercialPilot({companyId,permissions}){
     setProgress(d);
     if(forForm)setForm(f=>f?.partial&&Number(f.sourceId)===id?{...f,allocation:d.lines.map(()=>0)}:null);
   });
+  const readInvoiceProgress=()=>run(async valid=>{
+    const id=detail.documentId;
+    const d=(await fetchOrderInvoiceProgress(companyId,id))?.data;
+    if(!valid())return;
+    if(d?.companyId!==companyId||d.salesOrderId!==id||d.syntheticOnly!==true||
+       ![d.releasedDeliveries,d.draftInvoices,d.issuedInvoices,d.withoutInvoice].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=100)||
+       d.draftInvoices+d.issuedInvoices+d.withoutInvoice!==d.releasedDeliveries||
+       !Array.isArray(d.invoices)||d.invoices.length!==d.draftInvoices+d.issuedInvoices||
+       !d.invoices.every(x=>positive(x.invoiceId)&&positive(x.deliveryId)&&["draft","issued"].includes(x.status)&&
+         typeof x.reference==="string"&&/^SYN-OUT-[0-9]{1,12}$/.test(x.reference)&&
+         (x.status==="draft"?x.number===null:typeof x.number==="string"&&/^SYN-OUT-[0-9]{1,12}$/.test(x.number))))
+       throw Error("Invalid invoice progress");
+    setInvoiceProgress(d);
+  });
+  const revise=()=>run(async valid=>{
+    const old=detail;
+    const d=(await fetchDeliveryProgress(companyId,old.sourceId))?.data;
+    if(!valid())return;
+    if(d?.companyId!==companyId||d.salesOrderId!==old.sourceId||d.syntheticOnly!==true||d.mode!=="partial"||
+       !Array.isArray(d.lines)||d.lines.length!==old.partialAllocation.length||
+       !d.lines.every((l,i)=>l.lineNo===i+1&&positive(l.ordered)&&l.ordered<=10000&&
+          [l.remaining,l.reservedDraft,l.released].every(n=>Number.isSafeInteger(n)&&n>=0)&&
+          l.remaining+l.reservedDraft+l.released===l.ordered&&l.reservedDraft>=old.partialAllocation[i]))
+       throw Error("Invalid revision progress");
+    setProgress({...d,lines:d.lines.map((l,i)=>({...l,remaining:l.remaining+old.partialAllocation[i]}))});
+    setForm({partial:true,revisionId:old.documentId,snapshot:old.snapshot,sourceId:String(old.sourceId),
+      reference:"",date:old.date,allocation:[...old.partialAllocation]});
+  });
+  const cancelDraft=()=>run(async valid=>{
+    const id=detail.documentId;
+    const d=(await cancelPartialDraft(companyId,id,detail.snapshot,"no_longer_needed"))?.data;
+    if(!valid())return;
+    if(d?.companyId!==companyId||d.documentId!==id||d.kind!=="delivery_note"||d.status!=="synthetic_cancelled"||
+       d.syntheticOnly!==true||d.sent!==false||d.posted!==false)throw Error("Unconfirmed cancellation");
+    await load(valid);if(valid())setNotice("Osnutek preklican. Količine so sproščene; revizijska sled je ohranjena.");
+  });
   const edit=()=>{
     setNotice("");
     setForm({id:detail.documentId,snapshot:detail.snapshot,date:detail.date,until:detail.until,items:detail.items.map(i=>({...i}))});
@@ -101,7 +139,8 @@ export default function CommercialPilot({companyId,permissions}){
       if(form.partial){
         if(!progress||progress.salesOrderId!==Number(form.sourceId)||progress.mode==="whole"||!Array.isArray(form.allocation)||
           form.allocation.length!==progress.lines.length||!form.allocation.every((q,i)=>Number.isSafeInteger(q)&&q>=0&&q<=progress.lines[i].remaining))throw Error("Invalid allocation");
-        d=(await createPartialDelivery(companyId,Number(form.sourceId),form.reference,form.date,form.allocation))?.data;
+        d=(await (form.revisionId?revisePartialDraft(companyId,form.revisionId,form.snapshot,form.reference,form.date,form.allocation):createPartialDelivery(companyId,Number(form.sourceId),form.reference,form.date,form.allocation)))?.data;
+        if(form.revisionId&&d?.replacesId!==form.revisionId)throw Error("Unconfirmed revision");
       }else if(form.derive){
         d=(await deriveCommercialDraft(companyId,t.kind,Number(form.sourceId),form.date))?.data;
       }else{
@@ -144,14 +183,14 @@ export default function CommercialPilot({companyId,permissions}){
       {!rows.length&&!busy&&<p>Ni testnih dokumentov za ta pogled.</p>}
     </div>
     {form?.partial&&<form onSubmit={save}>
-      <label>ID naročila<input required type="number" step={1} min={1} max={Number.MAX_SAFE_INTEGER} disabled={busy} value={form.sourceId} onChange={e=>{setProgress(null);setForm(f=>({...f,sourceId:e.target.value,allocation:null}));}}/></label>
-      <button type="button" disabled={busy||!positive(Number(form.sourceId))} onClick={()=>readProgress(Number(form.sourceId),true)}>Preveri preostale količine</button>
+      <label>ID naročila<input required type="number" step={1} min={1} max={Number.MAX_SAFE_INTEGER} disabled={busy||!!form.revisionId} value={form.sourceId} onChange={e=>{setProgress(null);setInvoiceProgress(null);setForm(f=>({...f,sourceId:e.target.value,allocation:null}));}}/></label>
+      <button type="button" disabled={busy||!!form.revisionId||!positive(Number(form.sourceId))} onClick={()=>readProgress(Number(form.sourceId),true)}>Preveri preostale količine</button>
       <label>Številčni del testne reference<input required maxLength={12} pattern="[0-9]{1,12}" disabled={busy} value={form.reference} onChange={e=>update("reference",e.target.value)}/></label>
       <label>Datum dobavnice<input type="date" required disabled={busy} value={form.date} onChange={e=>update("date",e.target.value)}/></label>
       {progress?.mode==="whole"&&<p>Naročilo že ima celotno dobavnico.</p>}
       {progress&&form.allocation&&progress.mode!=="whole"&&progress.lines.map((l,i)=><label key={l.lineNo}>Postavka {l.lineNo} (razpoložljivo {l.remaining})<input type="number" min={0} max={l.remaining} step={1} required disabled={busy} value={form.allocation[i]} onChange={e=>update("allocation",form.allocation.map((q,j)=>i===j?Number(e.target.value):q))}/></label>)}
-      <button type="submit" className="primary" disabled={busy||!form.allocation?.some(q=>q>0)||progress?.mode==="whole"}>Potrdi delno dobavnico</button>
-      <button type="button" disabled={busy} onClick={()=>{setForm(null);setProgress(null);}}>Prekliči</button>
+      <button type="submit" className="primary" disabled={busy||!form.allocation?.some(q=>q>0)||progress?.mode==="whole"}>{form.revisionId?"Potrdi nadomestni osnutek":"Potrdi delno dobavnico"}</button>
+      <button type="button" disabled={busy} onClick={()=>{setForm(null);setProgress(null);setInvoiceProgress(null);}}>Prekliči</button>
     </form>}
     {form&&!form.partial&&<form onSubmit={save}>
       {form.derive?<label>ID izvornega dokumenta ({types.find(x=>x.kind===t.parent)?.label})<input required type="number" step={1} min={1} max={Number.MAX_SAFE_INTEGER} value={form.sourceId} onChange={e=>update("sourceId",e.target.value)}/></label>:
@@ -175,11 +214,13 @@ export default function CommercialPilot({companyId,permissions}){
       <h3>{detail.number} · {statuses[detail.status]}</h3>
       <p>ID {detail.documentId} · Partner #{detail.partnerId} · {detail.date}{detail.until?" – "+detail.until:""}</p>
       {detail.sourceId&&<p>Izvorni dokument #{detail.sourceId}</p>}
+      {detail.replacesId&&<p>Nadomešča osnutek #{detail.replacesId}</p>}
       <div style={{overflowX:"auto"}}><table><thead><tr><th>Postavka</th><th>Količina</th>{detail.totals&&<><th>Cena/enoto</th><th>Testni DDV</th></>}</tr></thead><tbody>
         {detail.items.map((item,i)=><tr key={i}><td>{i+1}</td><td>{item.quantity}</td>{detail.totals&&<><td>{money(item.unitCents/100)}</td><td>{item.taxPermille/10} %</td></>}</tr>)}
       </tbody></table></div>
       {detail.totals&&<p>Neto {money(detail.totals.net_amount)} · DDV {money(detail.totals.tax_amount)} · skupaj {money(detail.totals.gross_amount)}</p>}
       {detail.status==="synthetic_draft"&&<><p>{detail.requiresApproval?(detail.approvalRecorded?"Odobritev zabeležena.":"Zahtevana notranja odobritev."):"Neposredna izdaja brez dodatne odobritve."}</p>
+        {view==="write"&&t.kind==="delivery_note"&&detail.partialAllocation&&has("orders.read")&&<div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button type="button" disabled={busy} onClick={revise}>Pripravi nadomestni osnutek</button><button type="button" disabled={busy} onClick={cancelDraft}>Potrdi preklic osnutka</button></div>}
         {view==="write"&&detail.editable&&<button type="button" disabled={busy} onClick={edit}>Uredi osnutek</button>}
         {canApprove&&detail.requiresApproval&&!detail.approvalRecorded&&<button type="button" disabled={busy} onClick={()=>action("approve")}>Potrdi odobritev</button>}
         {view==="write"&&(!detail.requiresApproval||detail.approvalRecorded)&&<button type="button" disabled={busy} onClick={()=>action("release")}>Potrdi testno izdajo</button>}
@@ -187,6 +228,14 @@ export default function CommercialPilot({companyId,permissions}){
       {view==="write"&&t.kind==="quote"&&detail.status==="synthetic_released"&&<button type="button" disabled={busy} onClick={()=>action("simulate_acceptance")}>Simuliraj sprejem kupca</button>}
       {view==="write"&&t.kind==="sales_order"&&detail.status==="synthetic_released"&&has("orders.read")&&<button type="button" disabled={busy} onClick={()=>readProgress(detail.documentId)}>Pregled realizacije količin</button>}
       {progress&&t.kind==="sales_order"&&progress.salesOrderId===detail.documentId&&<div style={{overflowX:"auto"}}><table><thead><tr><th>Postavka</th><th>Naročeno</th><th>Osnutki</th><th>Testno izdano</th><th>Prosto</th></tr></thead><tbody>{progress.lines.map(l=><tr key={l.lineNo}><td>{l.lineNo}</td><td>{l.ordered}</td><td>{l.reservedDraft}</td><td>{l.released}</td><td>{l.remaining}</td></tr>)}</tbody></table></div>}
+      {view==="write"&&t.kind==="sales_order"&&detail.status==="synthetic_released"&&has("orders.read")&&has("invoices.write")&&<button type="button" disabled={busy} onClick={readInvoiceProgress}>Pregled fakturiranja</button>}
+      {invoiceProgress&&t.kind==="sales_order"&&invoiceProgress.salesOrderId===detail.documentId&&<div>
+        <p>Testno izdane dobavnice: {invoiceProgress.releasedDeliveries} · Osnutki računov: {invoiceProgress.draftInvoices} · Izdani testni računi: {invoiceProgress.issuedInvoices} · Brez računa: {invoiceProgress.withoutInvoice}</p>
+        <div style={{display:"flex",height:8,borderRadius:4,overflow:"hidden",background:"#666"}} aria-hidden="true">
+          {invoiceProgress.releasedDeliveries>0&&<><span style={{background:"#238636",width:(100*invoiceProgress.issuedInvoices/invoiceProgress.releasedDeliveries)+"%"}}/><span style={{background:"#d29922",width:(100*invoiceProgress.draftInvoices/invoiceProgress.releasedDeliveries)+"%"}}/></>}
+        </div>
+        <ul>{invoiceProgress.invoices.map(x=><li key={x.invoiceId}>Dobavnica #{x.deliveryId} → {x.number??x.reference} · {x.status==="draft"?"Osnutek":"Testno izdan račun"}</li>)}</ul>
+      </div>}
       {view==="write"&&t.kind==="delivery_note"&&detail.status==="synthetic_released"&&<p>V modulu Izdani računi uporabi »Račun iz dobavnice« in ID {detail.documentId}.</p>}
     </div>}
     <p aria-live="polite">{busy?"Preverjam …":notice}</p>

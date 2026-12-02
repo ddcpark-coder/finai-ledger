@@ -78,6 +78,12 @@ final class SyntheticCommercialController
             'items'=>['prohibited'],'partnerId'=>['prohibited'],'totals'=>['prohibited']]);
         return $this->reply(fn()=>$s->deriveDraft($companyId,$actor,$kind,(int)$input['sourceId'],$input['date']));
     }
+    public function invoiceProgress(Request $request,int $companyId,int $documentId,\App\Application\IssuedInvoices\SyntheticPolicyInvoiceIssue $s): JsonResponse
+    {
+        $actor=$this->actor($request,$companyId);
+        abort_unless(config('finai.synthetic_issued_invoice_policy_enabled',false),404);
+        return $this->reply(fn()=>$s->orderInvoiceProgress($companyId,$actor,$documentId));
+    }
     public function progress(Request $request,int $companyId,int $documentId,SyntheticCommercialDocumentChain $s): JsonResponse
     {
         $actor=$this->actor($request,$companyId);
@@ -92,6 +98,24 @@ final class SyntheticCommercialController
             'confirmed'=>['required','accepted'],'items'=>['prohibited'],'totals'=>['prohibited'],'partnerId'=>['prohibited']]);
         abort_unless(array_is_list($input['allocation']),422);
         return $this->reply(fn()=>$s->derivePartialDelivery($companyId,$actor,(int)$input['sourceId'],
+            $input['reference'],$input['date'],array_map(fn($q)=>(int)$q,$input['allocation'])));
+    }
+    public function cancelPartial(Request $request,int $companyId,int $documentId,SyntheticCommercialDocumentChain $s): JsonResponse
+    {
+        $actor=$this->actor($request,$companyId);
+        $input=$request->validate(['snapshot'=>['required','string','regex:/^[a-f0-9]{64}$/D'],
+            'reason'=>['required','in:quantity_change,duplicate_draft,no_longer_needed'],'confirmed'=>['required','accepted']]);
+        return $this->reply(fn()=>$s->cancelPartialDelivery($companyId,$actor,$documentId,$input['snapshot'],$input['reason']));
+    }
+    public function revisePartial(Request $request,int $companyId,int $documentId,SyntheticCommercialDocumentChain $s): JsonResponse
+    {
+        $actor=$this->actor($request,$companyId);
+        $input=$request->validate(['snapshot'=>['required','string','regex:/^[a-f0-9]{64}$/D'],
+            'reference'=>['required','string','regex:/^[0-9]{1,12}$/D'],'date'=>['required','date_format:Y-m-d'],
+            'allocation'=>['required','array','min:1','max:100'],'allocation.*'=>['required','integer','min:0','max:10000'],
+            'confirmed'=>['required','accepted'],'items'=>['prohibited'],'totals'=>['prohibited'],'sourceId'=>['prohibited']]);
+        abort_unless(array_is_list($input['allocation']),422);
+        return $this->reply(fn()=>$s->revisePartialDelivery($companyId,$actor,$documentId,$input['snapshot'],
             $input['reference'],$input['date'],array_map(fn($q)=>(int)$q,$input['allocation'])));
     }
     public function action(Request $request,int $companyId,string $kind,int $documentId,SyntheticCommercialDocumentChain $s): JsonResponse
