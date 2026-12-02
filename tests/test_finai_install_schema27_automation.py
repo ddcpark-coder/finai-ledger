@@ -63,6 +63,30 @@ class InstallerTest(unittest.TestCase):
                 self.assertEqual(m.read(fd,m.GATE,0o700),new)
                 self.assertEqual(os.listdir(fd),[m.GATE])
 
+    def test_existing_deploy_root_0711_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/'deploy'
+            private=Path(tmp)/'private'
+            root.mkdir(mode=0o700)
+            private.mkdir(mode=0o700)
+            with patch.object(m,'ROOT',root),patch.object(m,'UID',os.getuid()):
+                for mode in (0o700,0o711):
+                    root.chmod(mode)
+                    fd=m.directory(root,private=False)
+                    os.close(fd)
+                for mode in (0o755,0o731,0o777,0o710,0o701):
+                    root.chmod(mode)
+                    with self.assertRaises(m.Stop):
+                        m.directory(root,private=False)
+                root.chmod(0o711)
+                with self.assertRaises(m.Stop):
+                    m.directory(root)
+                private.chmod(0o711)
+                with self.assertRaises(m.Stop):
+                    m.directory(private,private=False)
+                private.chmod(0o700)
+                os.close(m.directory(private))
+
     def test_wrong_user_no_host_action(self):
         with patch.object(m.sys,'argv',['install']),patch.object(m.os,'getuid',return_value=1),patch.object(m,'directory') as d:
             self.assertEqual(m.main(),64)
