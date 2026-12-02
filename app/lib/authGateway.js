@@ -28,7 +28,8 @@ export async function authRequest(method,path,payload=null){
     (method==="PUT"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/commercial-documents\/(quote|purchase_order)\/[1-9][0-9]*$/.test(path));
   const partialDelivery=(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/commercial-documents\/sales_order\/[1-9][0-9]*\/(?:delivery-progress|invoice-progress)$/.test(path))||
     (method==="POST"&&/^\/api\/companies\/[1-9][0-9]*\/demo\/commercial-documents\/delivery_note\/(?:partial|[1-9][0-9]*\/(?:cancel-partial|revise-partial))$/.test(path));
-  if(!partialDelivery&&!commercialPilot&&!issuedPilot&&!approvalSettings&&!pendingReview&&!invoiceList&&!invoiceReview&&!(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/admin\/members\?page=[1-9][0-9]*$/.test(path))&&!/^\/(api\/me(?:\/active-company)?|login|logout|two-factor-challenge|user\/[a-z-]+)$/.test(path)){
+  const screenEvidence=["GET","POST"].includes(method)&&/^\/api\/companies\/[1-9][0-9]*\/demo\/commercial-documents\/delivery_note\/[1-9][0-9]*\/screen-evidence$/.test(path);
+  if(!screenEvidence&&!partialDelivery&&!commercialPilot&&!issuedPilot&&!approvalSettings&&!pendingReview&&!invoiceList&&!invoiceReview&&!(method==="GET"&&/^\/api\/companies\/[1-9][0-9]*\/admin\/members\?page=[1-9][0-9]*$/.test(path))&&!/^\/(api\/me(?:\/active-company)?|login|logout|two-factor-challenge|user\/[a-z-]+)$/.test(path)){
     throw new Error("Nepodprta prijavna pot.");
   }
   let token;
@@ -179,4 +180,15 @@ export function revisePartialDraft(companyId,id,snapshot,reference,date,allocati
 
 export function fetchOrderInvoiceProgress(companyId,orderId){
   return authRequest("GET",commercialPath(companyId,"sales_order",orderId)+"/invoice-progress");
+}
+
+export function fetchDeliveryScreenEvidence(companyId,id){
+  return authRequest("GET",commercialPath(companyId,"delivery_note",id)+"/screen-evidence");
+}
+export function recordDeliveryScreenEvidence(companyId,id,sourceFingerprint,strokes){
+  if(typeof sourceFingerprint!=="string"||!/^[a-f0-9]{64}$/.test(sourceFingerprint)||!Array.isArray(strokes)||
+    strokes.length<1||strokes.length>16||strokes.reduce((n,s)=>n+(Array.isArray(s)?s.length:513),0)>512||
+    !strokes.every(s=>Array.isArray(s)&&s.length>=2&&s.every(p=>Array.isArray(p)&&p.length===2&&p.every(n=>Number.isSafeInteger(n)&&n>=0&&n<=1000))))
+    throw Error("Neveljaven testni znak.");
+  return authRequest("POST",commercialPath(companyId,"delivery_note",id)+"/screen-evidence",{sourceFingerprint,strokes,confirmed:true});
 }
