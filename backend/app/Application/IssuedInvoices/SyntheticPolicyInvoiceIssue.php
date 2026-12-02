@@ -188,9 +188,9 @@ final class SyntheticPolicyInvoiceIssue
             $source=app(SyntheticCommercialDocumentChain::class)->invoiceHandoff($companyId,$actorId,$deliveryId);
             [$header,$lines]=$this->draftValues($companyId,$source['partnerId'],$reference,$issueDate,$dueDate,$source['items']);
             if ($issueDate<$source['deliveryDate'] ||
-                DB::table('issued_invoices')->where('company_id',$companyId)->where(function($q) use($source,$reference) {
-                    $q->where('sales_order_id',$source['salesOrderId'])->orWhere('external_ref',$reference);
-                })->exists()) throw new \DomainException('Delivery already invoiced or invalid invoice date/reference.');
+                DB::table('issued_invoices')->where('company_id',$companyId)->where('external_ref',$reference)->exists())
+                throw new \DomainException('Invalid invoice date/reference.');
+            $this->verifyUniqueDeliveryInvoice($companyId,$source,null);
             foreach ($source['totals'] as $field=>$value)
                 if ($header[$field]!==$value) throw new \DomainException('Source totals differ.');
             $id=DB::table('issued_invoices')->insertGetId($header+['company_id'=>$companyId,
@@ -213,6 +213,34 @@ final class SyntheticPolicyInvoiceIssue
             ->limit(2)->get();
         if ($events->count()>1) throw new \DomainException('Ambiguous invoice source.');
         return $events->first();
+    }
+
+    /** Existing order link stays intact; audit links distinguish individual synthetic deliveries. */
+    private function verifyUniqueDeliveryInvoice(int $companyId,array $source,?int $selfId): void
+    {
+        $rows=DB::table('issued_invoices')->where('sales_order_id',$source['salesOrderId'])
+            ->orderBy('id')->limit(101)->lockForUpdate()->get();
+        if ($rows->count()>100) throw new \DomainException('Too many linked invoices.');
+        $seen=[];
+        foreach ($rows as $row) {
+            if ((int)$row->company_id!==$companyId || !in_array($row->status,['draft','issued'],true) ||
+                $row->journal_id!==null || $row->sent_at!==null || $row->paid_at!==null ||
+                !preg_match('/^SYN-OUT-[0-9]{1,12}$/D',(string)$row->external_ref))
+                throw new \DomainException('Unexpected linked invoice.');
+            $link=$this->sourceLink($companyId,(int)$row->id);
+            $meta=$link?json_decode($link->metadata,true,16,JSON_THROW_ON_ERROR):[];
+            $delivery=$meta['deliveryNoteId']??null;
+            if (!is_int($delivery) || $delivery<1 || ($meta['salesOrderId']??null)!==$source['salesOrderId'] ||
+                ($meta['quoteId']??null)!==$source['quoteId'] || isset($seen[$delivery]) ||
+                !DB::table('delivery_notes')->where('company_id',$companyId)->where('id',$delivery)
+                    ->where('sales_order_id',$source['salesOrderId'])->where('status','synthetic_released')->exists())
+                throw new \DomainException('Invalid or duplicate delivery link.');
+            $seen[$delivery]=true;
+            if ((int)$row->id===$selfId) {
+                if ($delivery!==$source['deliveryNoteId']) throw new \DomainException('Invoice delivery differs.');
+            } elseif (!$source['partial'] || $delivery===$source['deliveryNoteId'])
+                throw new \DomainException('Delivery already invoiced.');
+        }
     }
 
     private function verifyLinkedSource(int $companyId,int $actorId,string $permission,object $invoice,iterable $lines): ?string
@@ -244,8 +272,7 @@ final class SyntheticPolicyInvoiceIssue
                 if (abs((float)$line->$field-(float)$expected[$i][$field])>0.00001)
                     throw new \DomainException('Linked invoice item changed.');
         }
-        if (DB::table('issued_invoices')->where('company_id',$companyId)->where('sales_order_id',$order)
-            ->where('id','<>',$invoice->id)->exists()) throw new \DomainException('Duplicate linked invoice.');
+        $this->verifyUniqueDeliveryInvoice($companyId,$source,(int)$invoice->id);
         return hash('sha256',json_encode([$link->id,$meta,$source['sourceFingerprint']],JSON_THROW_ON_ERROR));
     }
 

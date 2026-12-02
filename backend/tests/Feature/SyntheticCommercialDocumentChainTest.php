@@ -245,4 +245,87 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         config(['finai.synthetic_commercial_chain_enabled'=>false]);
         $this->getJson($purl.'?view=write')->assertNotFound();
     }
+
+    public function test_partial_delivery_reserves_quantities_and_each_released_delivery_can_be_invoiced_once(): void
+    {
+        config(['finai.synthetic_issued_invoice_policy_enabled'=>true]);
+        $company=Company::create(['name'=>'Synthetic partial delivery','active'=>true]);
+        $other=Company::create(['name'=>'Synthetic foreign delivery','active'=>true]);
+        $writer=$this->actor($company,'partial-writer',['quotes.write','quotes.read','orders.write','orders.read','invoices.write']);
+        $approver=$this->actor($company,'partial-approver',['orders.approve']);
+        $outsider=$this->actor($other,'partial-outsider',['orders.write','orders.read','invoices.write']);
+        $partner=$this->partner($company);
+        DB::table('company_document_approval_policies')->insert(['company_id'=>$company->id,'default_mode'=>'direct',
+            'overrides'=>json_encode(['delivery_note'=>'approval_required']),'version'=>1]);
+        DB::table('invoice_sequences')->insert(['company_id'=>$company->id,'key'=>'sales_invoice','year'=>2026,'prefix'=>'SYN-OUT-','next_number'=>1,'padding'=>4]);
+        $s=app(SyntheticCommercialDocumentChain::class);
+        $invoices=app(\App\Application\IssuedInvoices\SyntheticPolicyInvoiceIssue::class);
+        $items=[['quantity'=>10,'unitCents'=>10000,'taxPermille'=>220],['quantity'=>5,'unitCents'=>2000,'taxPermille'=>95]];
+        $q=$s->createDraft($company->id,$writer->id,'quote',$partner,'51','2026-11-10','2026-11-30',$items);
+        $s->release($company->id,$writer->id,'quote',$q['documentId'],$q['snapshot']);
+        $s->simulateCustomerAcceptance($company->id,$writer->id,$q['documentId']);
+        $o=$s->deriveDraft($company->id,$writer->id,'sales_order',$q['documentId'],'2026-11-11');
+        $oid=$o['documentId'];$s->release($company->id,$writer->id,'sales_order',$oid,$o['snapshot']);
+        $this->denied(fn()=>$s->deliveryProgress($company->id,$outsider->id,$oid));
+        $this->denied(fn()=>$s->derivePartialDelivery($company->id,$writer->id,$oid,'51','2026-11-12',[11,0]));
+        $this->denied(fn()=>$s->derivePartialDelivery($company->id,$writer->id,$oid,'51','2026-11-12',[0,0]));
+        config(['sanctum.stateful'=>['localhost']]);
+        $this->withHeader('Origin','http://localhost');
+        $this->actingAs($writer,'web')->withSession(['active_company_id'=>$company->id]);
+        $base="/api/companies/{$company->id}/demo/commercial-documents";
+        $progress=$base.'/sales_order/'.$oid.'/delivery-progress';$partial=$base.'/delivery_note/partial';
+        $this->getJson($progress)->assertOk()->assertJsonPath('data.lines.0.remaining',10);
+        $payload=['sourceId'=>$oid,'reference'=>'51','date'=>'2026-11-12','allocation'=>[4,0],'confirmed'=>true];
+        $this->postJson($partial,$payload+['items'=>$items])->assertUnprocessable();
+        $a=$this->postJson($partial,$payload)->assertOk()->assertJsonPath('data.requiresApproval',true)->json('data');
+        $this->getJson($progress)->assertOk()->assertJsonPath('data.lines.0.reservedDraft',4)->assertJsonPath('data.lines.0.remaining',6);
+        $this->denied(fn()=>$s->deriveDraft($company->id,$writer->id,'delivery_note',$oid,'2026-11-12'));
+        $this->denied(fn()=>$s->derivePartialDelivery($company->id,$writer->id,$oid,'52','2026-11-13',[7,5]));
+        $this->denied(fn()=>$invoices->createFromDelivery($company->id,$writer->id,$a['documentId'],'SYN-OUT-51','2026-11-12','2026-11-30'));
+        $this->denied(fn()=>$s->release($company->id,$writer->id,'delivery_note',$a['documentId'],$a['snapshot']));
+        $s->approve($company->id,$approver->id,'delivery_note',$a['documentId'],$a['snapshot']);
+        $s->release($company->id,$writer->id,'delivery_note',$a['documentId'],$a['snapshot']);
+        $first=$invoices->createFromDelivery($company->id,$writer->id,$a['documentId'],'SYN-OUT-51','2026-11-12','2026-11-30');
+        $this->denied(fn()=>$invoices->createFromDelivery($company->id,$writer->id,$a['documentId'],'SYN-OUT-53','2026-11-12','2026-11-30'));
+        $b=$s->derivePartialDelivery($company->id,$writer->id,$oid,'52','2026-11-13',[6,5]);
+        $s->approve($company->id,$approver->id,'delivery_note',$b['documentId'],$b['snapshot']);
+        $s->release($company->id,$writer->id,'delivery_note',$b['documentId'],$b['snapshot']);
+        $second=$invoices->createFromDelivery($company->id,$writer->id,$b['documentId'],'SYN-OUT-52','2026-11-13','2026-11-30');
+        $this->assertSame('SYN-OUT-0001',$invoices->issue($company->id,$first['invoiceId'],$writer->id,$first['snapshot'])['number']);
+        $this->assertSame('SYN-OUT-0002',$invoices->issue($company->id,$second['invoiceId'],$writer->id,$second['snapshot'])['number']);
+        $this->assertDatabaseCount('issued_invoices',2);
+        $this->assertDatabaseHas('issued_invoices',['id'=>$first['invoiceId'],'gross_amount'=>488]);
+        $this->assertDatabaseHas('issued_invoices',['id'=>$second['invoiceId'],'gross_amount'=>841.5]);
+        $this->assertEquals(1329.5,DB::table('issued_invoices')->where('sales_order_id',$oid)->sum('gross_amount'));
+        $p=$s->deliveryProgress($company->id,$writer->id,$oid);
+        $this->assertSame([['lineNo'=>1,'ordered'=>10,'reservedDraft'=>0,'released'=>10,'remaining'=>0,'notYetReleased'=>0],
+            ['lineNo'=>2,'ordered'=>5,'reservedDraft'=>0,'released'=>5,'remaining'=>0,'notYetReleased'=>0]],$p['lines']);
+        $this->denied(fn()=>$s->derivePartialDelivery($company->id,$writer->id,$oid,'54','2026-11-14',[1,0]));
+        $this->assertFalse($invoices->simulateDelivery($company->id,$first['invoiceId'],$writer->id)['sent']);
+        $this->assertFalse($invoices->simulateDelivery($company->id,$second['invoiceId'],$writer->id)['sent']);
+        $this->assertDatabaseCount('invoice_deliveries',2);
+        foreach (['journals','delivery_receipts','document_deliveries','sales_order_reservations'] as $table)
+            $this->assertDatabaseCount($table,0);
+        DB::table('delivery_note_lines')->where('delivery_note_id',$b['documentId'])->where('line_no',1)->update(['quantity'=>7]);
+        $this->denied(fn()=>$s->deliveryProgress($company->id,$writer->id,$oid));
+        $this->denied(fn()=>$invoices->simulateDelivery($company->id,$first['invoiceId'],$writer->id));
+    }
+
+    public function test_partial_rounding_mismatch_rolls_back_draft(): void
+    {
+        $company=Company::create(['name'=>'Synthetic rounding','active'=>true]);
+        $writer=$this->actor($company,'rounding-writer',['quotes.write','quotes.read','orders.write','orders.read']);
+        $partner=$this->partner($company);
+        DB::table('company_document_approval_policies')->insert(['company_id'=>$company->id,'default_mode'=>'direct','overrides'=>'{}','version'=>1]);
+        $s=app(SyntheticCommercialDocumentChain::class);
+        $q=$s->createDraft($company->id,$writer->id,'quote',$partner,'61','2026-11-10','2026-11-30',
+            [['quantity'=>3,'unitCents'=>1,'taxPermille'=>220]]);
+        $s->release($company->id,$writer->id,'quote',$q['documentId'],$q['snapshot']);
+        $s->simulateCustomerAcceptance($company->id,$writer->id,$q['documentId']);
+        $o=$s->deriveDraft($company->id,$writer->id,'sales_order',$q['documentId'],'2026-11-11');
+        $s->release($company->id,$writer->id,'sales_order',$o['documentId'],$o['snapshot']);
+        $this->denied(fn()=>$s->derivePartialDelivery($company->id,$writer->id,$o['documentId'],'61','2026-11-12',[1]));
+        $this->assertDatabaseCount('delivery_notes',0);
+        $this->assertSame(3,$s->deliveryProgress($company->id,$writer->id,$o['documentId'])['lines'][0]['remaining']);
+    }
 }

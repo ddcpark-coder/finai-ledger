@@ -1,6 +1,6 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
-import {fetchCommercialPilot,fetchCommercialDetail,saveCommercialDraft,deriveCommercialDraft,commercialAction} from "../lib/authGateway";
+import {fetchCommercialPilot,fetchCommercialDetail,saveCommercialDraft,deriveCommercialDraft,commercialAction,fetchDeliveryProgress,createPartialDelivery} from "../lib/authGateway";
 
 const types=[
   {kind:"quote",label:"Ponudbe",prefix:"SYN-Q-",write:"quotes.write",approve:"quotes.approve"},
@@ -28,7 +28,7 @@ export default function CommercialPilot({companyId,permissions}){
   const canWrite=!!t&&has(t.write),canApprove=!!t&&has(t.approve);
   const view=canWrite&&(!approveView||!canApprove)?"write":"approve";
   const [rows,setRows]=useState([]),[partners,setPartners]=useState([]),[detail,setDetail]=useState(null),[form,setForm]=useState(null);
-  const [busy,setBusy]=useState(false),[notice,setNotice]=useState("");
+  const [busy,setBusy]=useState(false),[notice,setNotice]=useState(""),[progress,setProgress]=useState(null);
   const generation=useRef(0),lock=useRef(false);
   const run=async fn=>{
     if(lock.current||!t)return;
@@ -46,10 +46,10 @@ export default function CommercialPilot({companyId,permissions}){
        !Array.isArray(d.documents)||d.documents.length>100||!d.documents.every(r=>positive(r.documentId)&&
        numberOK(r.number,t)&&d.partnerIds.includes(r.partnerId)&&Object.hasOwn(statuses,r.status)&&
        (r.status!=="synthetic_accepted"||t.kind==="quote")))throw Error("Invalid commercial workspace");
-    setRows(d.documents);setPartners(d.partnerIds);setDetail(null);setForm(null);
+    setRows(d.documents);setPartners(d.partnerIds);setDetail(null);setForm(null);setProgress(null);
   };
   useEffect(()=>{
-    generation.current++;lock.current=false;setRows([]);setPartners([]);setDetail(null);setForm(null);
+    generation.current++;lock.current=false;setRows([]);setPartners([]);setDetail(null);setForm(null);setProgress(null);
     if(t)run(load);
     return()=>{generation.current++;lock.current=false;};
   },[companyId,t?.kind,view]);
@@ -66,12 +66,29 @@ export default function CommercialPilot({companyId,permissions}){
        (t.kind==="delivery_note"?(d.totals!==null||!d.items.every(i=>positive(i.quantity)&&i.quantity<=10000)):
         (!d.items.every(itemOK)||!d.totals||!["net_amount","tax_amount","gross_amount"].every(k=>amountOK(d.totals[k])))))
       throw Error("Invalid commercial detail");
-    setDetail(d);setForm(null);
+    setDetail(d);setForm(null);setProgress(null);
   };
   const create=()=>{
     setDetail(null);setNotice("");
     setForm(t.parent?{derive:true,sourceId:"",date:""}:{partnerId:partners[0],reference:"",date:"",until:"",items:[emptyItem()]});
   };
+  const partial=()=>{
+    setDetail(null);setProgress(null);setNotice("");
+    setForm({partial:true,sourceId:"",reference:"",date:"",allocation:null});
+  };
+  const readProgress=(id,forForm=false)=>run(async valid=>{
+    if(!positive(id))throw Error("Invalid order");
+    const d=(await fetchDeliveryProgress(companyId,id))?.data;
+    if(!valid())return;
+    if(d?.companyId!==companyId||d.salesOrderId!==id||d.syntheticOnly!==true||
+       ![null,"whole","partial"].includes(d.mode)||!Array.isArray(d.lines)||d.lines.length<1||d.lines.length>100||
+       !d.lines.every((l,i)=>l.lineNo===i+1&&positive(l.ordered)&&l.ordered<=10000&&
+          [l.reservedDraft,l.released,l.remaining,l.notYetReleased].every(n=>Number.isSafeInteger(n)&&n>=0)&&
+          l.reservedDraft+l.released+l.remaining===l.ordered&&l.notYetReleased===l.ordered-l.released))
+      throw Error("Invalid progress");
+    setProgress(d);
+    if(forForm)setForm(f=>f?.partial&&Number(f.sourceId)===id?{...f,allocation:d.lines.map(()=>0)}:null);
+  });
   const edit=()=>{
     setNotice("");
     setForm({id:detail.documentId,snapshot:detail.snapshot,date:detail.date,until:detail.until,items:detail.items.map(i=>({...i}))});
@@ -81,7 +98,11 @@ export default function CommercialPilot({companyId,permissions}){
     e.preventDefault();
     run(async valid=>{
       let d;
-      if(form.derive){
+      if(form.partial){
+        if(!progress||progress.salesOrderId!==Number(form.sourceId)||progress.mode==="whole"||!Array.isArray(form.allocation)||
+          form.allocation.length!==progress.lines.length||!form.allocation.every((q,i)=>Number.isSafeInteger(q)&&q>=0&&q<=progress.lines[i].remaining))throw Error("Invalid allocation");
+        d=(await createPartialDelivery(companyId,Number(form.sourceId),form.reference,form.date,form.allocation))?.data;
+      }else if(form.derive){
         d=(await deriveCommercialDraft(companyId,t.kind,Number(form.sourceId),form.date))?.data;
       }else{
         const {id,...payload}=form;
@@ -117,11 +138,22 @@ export default function CommercialPilot({companyId,permissions}){
       <button type="button" disabled={busy} onClick={()=>run(load)}>Osveži seznam</button>
       {view==="write"&&<button type="button" disabled={busy||(t.parent?!has(t.read):!partners.length)} onClick={create}>{t.parent?"Izdelaj iz vira":"Nov osnutek"}</button>}
     </div>
+    {view==="write"&&t.kind==="delivery_note"&&has("orders.read")&&<button type="button" disabled={busy} onClick={partial}>Nova delna dobavnica</button>}
     <div style={{display:"grid",gap:6,marginTop:12,maxHeight:240,overflow:"auto"}}>
       {rows.map(r=><button type="button" key={r.documentId} disabled={busy} aria-pressed={detail?.documentId===r.documentId} onClick={()=>run(v=>inspect(r.documentId,v))}>{r.number} · ID {r.documentId} · {statuses[r.status]}</button>)}
       {!rows.length&&!busy&&<p>Ni testnih dokumentov za ta pogled.</p>}
     </div>
-    {form&&<form onSubmit={save}>
+    {form?.partial&&<form onSubmit={save}>
+      <label>ID naročila<input required type="number" step={1} min={1} max={Number.MAX_SAFE_INTEGER} disabled={busy} value={form.sourceId} onChange={e=>{setProgress(null);setForm(f=>({...f,sourceId:e.target.value,allocation:null}));}}/></label>
+      <button type="button" disabled={busy||!positive(Number(form.sourceId))} onClick={()=>readProgress(Number(form.sourceId),true)}>Preveri preostale količine</button>
+      <label>Številčni del testne reference<input required maxLength={12} pattern="[0-9]{1,12}" disabled={busy} value={form.reference} onChange={e=>update("reference",e.target.value)}/></label>
+      <label>Datum dobavnice<input type="date" required disabled={busy} value={form.date} onChange={e=>update("date",e.target.value)}/></label>
+      {progress?.mode==="whole"&&<p>Naročilo že ima celotno dobavnico.</p>}
+      {progress&&form.allocation&&progress.mode!=="whole"&&progress.lines.map((l,i)=><label key={l.lineNo}>Postavka {l.lineNo} (razpoložljivo {l.remaining})<input type="number" min={0} max={l.remaining} step={1} required disabled={busy} value={form.allocation[i]} onChange={e=>update("allocation",form.allocation.map((q,j)=>i===j?Number(e.target.value):q))}/></label>)}
+      <button type="submit" className="primary" disabled={busy||!form.allocation?.some(q=>q>0)||progress?.mode==="whole"}>Potrdi delno dobavnico</button>
+      <button type="button" disabled={busy} onClick={()=>{setForm(null);setProgress(null);}}>Prekliči</button>
+    </form>}
+    {form&&!form.partial&&<form onSubmit={save}>
       {form.derive?<label>ID izvornega dokumenta ({types.find(x=>x.kind===t.parent)?.label})<input required type="number" step={1} min={1} max={Number.MAX_SAFE_INTEGER} value={form.sourceId} onChange={e=>update("sourceId",e.target.value)}/></label>:
       !form.id&&<><label>Številčni del testne reference<input required maxLength={12} pattern="[0-9]{1,12}" value={form.reference} onChange={e=>update("reference",e.target.value)}/></label>
       <label>Sintetični partner<select required value={form.partnerId} onChange={e=>update("partnerId",Number(e.target.value))}>{partners.map(id=><option key={id} value={id}>Testni partner #{id}</option>)}</select></label></>}
@@ -153,6 +185,8 @@ export default function CommercialPilot({companyId,permissions}){
         {view==="write"&&(!detail.requiresApproval||detail.approvalRecorded)&&<button type="button" disabled={busy} onClick={()=>action("release")}>Potrdi testno izdajo</button>}
       </>}
       {view==="write"&&t.kind==="quote"&&detail.status==="synthetic_released"&&<button type="button" disabled={busy} onClick={()=>action("simulate_acceptance")}>Simuliraj sprejem kupca</button>}
+      {view==="write"&&t.kind==="sales_order"&&detail.status==="synthetic_released"&&has("orders.read")&&<button type="button" disabled={busy} onClick={()=>readProgress(detail.documentId)}>Pregled realizacije količin</button>}
+      {progress&&t.kind==="sales_order"&&progress.salesOrderId===detail.documentId&&<div style={{overflowX:"auto"}}><table><thead><tr><th>Postavka</th><th>Naročeno</th><th>Osnutki</th><th>Testno izdano</th><th>Prosto</th></tr></thead><tbody>{progress.lines.map(l=><tr key={l.lineNo}><td>{l.lineNo}</td><td>{l.ordered}</td><td>{l.reservedDraft}</td><td>{l.released}</td><td>{l.remaining}</td></tr>)}</tbody></table></div>}
       {view==="write"&&t.kind==="delivery_note"&&detail.status==="synthetic_released"&&<p>V modulu Izdani računi uporabi »Račun iz dobavnice« in ID {detail.documentId}.</p>}
     </div>}
     <p aria-live="polite">{busy?"Preverjam …":notice}</p>
