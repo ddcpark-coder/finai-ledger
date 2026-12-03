@@ -205,6 +205,16 @@ final class SyntheticWarehouseTransfer
                     $total+=$input['source']['items'][$i]['quantity']*10000;
             }
         }
+        $production=DB::table('qa_valuation_operations')->where('company_id',$company)
+            ->where('reference','like','SYN-VAL-WO-%')->where('status','production_reserved')
+            ->orderBy('id')->limit(101)->lockForUpdate()->get();
+        $this->require($production->count()<=100);
+        foreach ($production as $row) {
+            $plan=$this->productionStored($company,$row);
+            foreach ($plan['lines'] as $line)
+                if ($line['product']===$product && $line['position']['warehouseId']===$place['warehouseId'] &&
+                    $line['position']['locationId']===$place['locationId']) $total+=$line['required'];
+        }
         return $total;
     }
 
@@ -772,6 +782,163 @@ final class SyntheticWarehouseTransfer
                 ->update(['status'=>'production_planned','applied_by'=>$actor,'updated_at'=>now()])===1);
             else DB::table('qa_valuation_operations')->insert($record+['status'=>'production_planned','applied_by'=>$actor]);
             return $plan+['status'=>'production_planned','replayed'=>false];
+        });
+    }
+
+    /** Validate historical plan integrity, independent of current stock or BOM version. */
+    private function productionStored(int $company,object $row): array
+    {
+        $p=json_decode($row->plan,true,32,JSON_THROW_ON_ERROR);
+        $input=$p['input']??null;
+        $this->require(is_array($input) && ($input['reference']??null)===$row->reference &&
+            ($p['ready']??null)===true && ($p['syntheticOnly']??null)===true &&
+            ($p['stockChanged']??null)===false && ($p['posted']??null)===false &&
+            is_array($p['lines']??null) && array_is_list($p['lines']) && count($p['lines'])>=1 && count($p['lines'])<=40 &&
+            is_int($input['output']??null) && is_int($input['units']??null) && $input['units']>=1 && $input['units']<=10000 &&
+            is_int($input['warehouse']??null) && is_int($input['location']??null));
+        $this->qaStored($row,$company,$input,$row->snapshot);
+        $seen=[];
+        foreach ($p['lines'] as $l) {
+            $this->require(is_int($l['product']??null) && $l['product']!==$input['output'] && !isset($seen[$l['product']]) &&
+                is_int($l['required']??null) && $l['required']>0 && $l['required']<=StockValuation::MAX_QUANTITY &&
+                is_int($l['position']['warehouseId']??null) && is_int($l['position']['locationId']??null));
+            $seen[$l['product']]=true;
+        }
+        return $p;
+    }
+
+    private function productionCurrentAuthorization(int $company,object $row,array $plan): void
+    {
+        $this->require(DocumentApprovalPolicy::forCompany($company)===$plan['policy']);
+        if ($plan['requiresApproval']) {
+            $this->require($row->approved_by!==null);
+            $this->guard($company,(int)$row->approved_by,'projects.approve');
+            $this->guard($company,(int)$row->approved_by,'inventory.read');
+        }
+        $i=$plan['input'];
+        $bom=$this->qaOperation($company,'SYN-VAL-BOM-'.$i['output'].'-'.$i['version']);
+        $this->require($bom!==null && $bom->status==='bom_defined' && $bom->snapshot===$i['bomSnapshot'] &&
+            !$this->qaOperation($company,'SYN-VAL-BOM-'.$i['output'].'-'.($i['version']+1)));
+        $data=json_decode($bom->plan,true,32,JSON_THROW_ON_ERROR);
+        $this->qaStored($bom,$company,$data['input'],$bom->snapshot);
+    }
+
+    /** Reserve the approved production plan, or release it completely before execution. */
+    public function qaProductionReservation(int $company,int $actor,string $reference,string $expected,string $action): array
+    {
+        $this->qaGuard();
+        $this->require((bool)preg_match('/^SYN-VAL-WO-[0-9]{1,12}$/D',$reference) &&
+            (bool)preg_match('/^[a-f0-9]{64}$/D',$expected) && in_array($action,['reserve','release'],true));
+        return $this->transaction($company,$actor,'projects.write',function() use($company,$actor,$reference,$expected,$action) {
+            $this->guard($company,$actor,'inventory.write');$this->guard($company,$actor,'inventory.read');
+            $row=$this->qaOperation($company,$reference);
+            $this->require($row!==null && $row->snapshot===$expected &&
+                $row->status===($action==='reserve'?'production_planned':'production_reserved'));
+            $plan=$this->productionStored($company,$row);
+            if ($action==='reserve') {
+                $this->productionCurrentAuthorization($company,$row,$plan);
+                $i=$plan['input'];
+                $fresh=$this->productionPlan($company,$i['output'],$i['version'],$i['units'],$i['warehouse'],$i['location'],
+                    $i['mapping'],$i['laborCents'],$i['overheadCents'],$reference);
+                $this->require($fresh===$plan && DB::table('qa_valuation_operations')->where('company_id',$company)
+                    ->where('reference','like','SYN-VAL-WO-%')->where('status','production_reserved')->count()<100);
+            }
+            foreach ($plan['lines'] as $line) {
+                $this->productionPiece($company,$line['product']);
+                $pos=$this->qaPosition($company,$line['product'],$this->location($company,$line['position']['warehouseId'],$line['position']['locationId']));
+                $free=$this->qaUnreserved($company,$line['product'],$pos);
+                if ($action==='reserve') $this->require($line['required']<=$free);
+                $this->qaSavePosition($company,$line['product'],$pos,$pos);
+            }
+            $status=$action==='reserve'?'production_reserved':'production_released';
+            $this->require(DB::table('qa_valuation_operations')->where('id',$row->id)->where('status',$row->status)
+                ->update(['status'=>$status,'updated_at'=>now()])===1);
+            $this->qaAudit($company,$actor,$reference,'synthetic_inventory.'.$status,$expected);
+            return ['companyId'=>$company,'reference'=>$reference,'status'=>$status,'syntheticOnly'=>true,'stockChanged'=>false,'posted'=>false];
+        });
+    }
+
+    private function productionCompletionPlan(int $company,object $row,array $plan,int $good,int $scrap,int $laborCents,int $overheadCents): array
+    {
+        $this->productionCurrentAuthorization($company,$row,$plan);
+        $i=$plan['input'];
+        $this->require($good+$scrap===$i['units'] && $good>0);
+        $lines=[];$material=0;
+        foreach ($plan['lines'] as $l) {
+            $this->productionPiece($company,$l['product']);
+            $before=$this->qaPosition($company,$l['product'],$this->location($company,$l['position']['warehouseId'],$l['position']['locationId']));
+            $reserved=$this->qaReserved($company,$l['product'],$before);
+            $this->require($reserved>=$l['required'] && $reserved<=$before['quantity']);
+            $issued=StockValuation::issue($before['quantity'],$before['value'],$l['required']);
+            $this->require($issued['after']['quantity']>=$reserved-$l['required']);
+            $material+=$issued['issuedValue'];
+            $lines[]=['product'=>$l['product'],'before'=>$before,'after'=>$issued['after'],'consumed'=>$l['required'],'value'=>$issued['issuedValue']];
+        }
+        $this->productionPiece($company,$i['output']);
+        $output=$this->qaPosition($company,$i['output'],$this->location($company,$i['warehouse'],$i['location']));
+        $this->qaUnreserved($company,$i['output'],$output);
+        $actual=$material+($laborCents+$overheadCents)*1000000;
+        // Conservative pilot: all batch cost is absorbed by good output, including scrap.
+        // No rounded unit-cost reconstruction; preserve exact extended value.
+        $after=StockValuation::state($output['quantity']+$good*10000,$output['value']+$actual);
+        $body=['companyId'=>$company,'input'=>['reference'=>$row->reference,'planSnapshot'=>$row->snapshot,
+            'good'=>$good,'scrap'=>$scrap,'laborCents'=>$laborCents,'overheadCents'=>$overheadCents],
+            'lines'=>$lines,'outputProduct'=>$i['output'],'outputBefore'=>$output,'outputAfter'=>$after,
+            'materialValue'=>$material,'actualValue'=>$actual,'plannedValue'=>$plan['plannedTotalValue'],
+            'variance'=>$actual-$plan['plannedTotalValue'],'syntheticOnly'=>true,'stockChanged'=>false,'posted'=>false];
+        return $body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
+    }
+
+    /** Complete a whole reserved batch atomically; preserve separate exact completion evidence. */
+    public function qaProductionComplete(int $company,int $actor,string $reference,int $good,int $scrap,int $laborCents,int $overheadCents,
+        string $action,?string $expected=null): array
+    {
+        $this->qaGuard();
+        $this->require((bool)preg_match('/^SYN-VAL-WO-[0-9]{1,12}$/D',$reference) &&
+            $good>=1 && $good<=10000 && $scrap>=0 && $scrap<=10000 &&
+            $laborCents>=0 && $laborCents<=1000000000 && $overheadCents>=0 && $overheadCents<=1000000000 &&
+            in_array($action,['preview','review','approve','apply'],true) &&
+            (in_array($action,['preview','review'],true)?$expected===null:is_string($expected) && (bool)preg_match('/^[a-f0-9]{64}$/D',$expected)));
+        return $this->transaction($company,$actor,in_array($action,['review','approve'],true)?'projects.approve':'projects.write',function() use($company,$actor,$reference,$good,$scrap,$laborCents,$overheadCents,$action,$expected) {
+            if (!in_array($action,['review','approve'],true)) $this->guard($company,$actor,'inventory.write');
+            $this->guard($company,$actor,'inventory.read');
+            $row=$this->qaOperation($company,$reference);
+            $this->require($row!==null && in_array($row->status,['production_reserved','production_completed'],true));
+            $plan=$this->productionStored($company,$row);
+            $completionRef='SYN-VAL-PC-'.substr($reference,strlen('SYN-VAL-WO-'));
+            $old=$this->qaOperation($company,$completionRef);
+            if ($row->status==='production_completed') {
+                $this->require($action==='apply' && $old!==null && $old->status==='applied' && (int)$old->applied_by===$actor);
+                $input=['reference'=>$reference,'planSnapshot'=>$row->snapshot,'good'=>$good,'scrap'=>$scrap,
+                    'laborCents'=>$laborCents,'overheadCents'=>$overheadCents];
+                return $this->qaStored($old,$company,$input,$expected)+['status'=>'production_completed','qaLedgerChanged'=>false,'replayed'=>true];
+            }
+            $p=$this->productionCompletionPlan($company,$row,$plan,$good,$scrap,$laborCents,$overheadCents);
+            if ($old) $this->require($old->status==='approved' && $this->qaStored($old,$company,$p['input'],$p['snapshot'])===$p);
+            if (in_array($action,['preview','review'],true)) return $p;
+            $this->require(hash_equals($p['snapshot'],$expected));
+            if ($action==='approve') {
+                $this->require($plan['requiresApproval']);
+                if ($old) $this->require((int)$old->approved_by===$actor);
+                else DB::table('qa_valuation_operations')->insert(['company_id'=>$company,'reference'=>$completionRef,'snapshot'=>$expected,
+                    'plan'=>json_encode($p,JSON_THROW_ON_ERROR),'status'=>'approved','approved_by'=>$actor,'created_at'=>now(),'updated_at'=>now()]);
+                return $p+['status'=>'approved'];
+            }
+            if ($plan['requiresApproval']) {
+                $this->require($old!==null);
+                $this->guard($company,(int)$old->approved_by,'projects.approve');
+                $this->guard($company,(int)$old->approved_by,'inventory.read');
+            } else $this->require($old===null);
+            foreach ($p['lines'] as $line) $this->qaSavePosition($company,$line['product'],$line['before'],$line['after']);
+            $this->qaSavePosition($company,$p['outputProduct'],$p['outputBefore'],$p['outputAfter']);
+            $this->require(DB::table('qa_valuation_operations')->where('id',$row->id)->where('status','production_reserved')
+                ->update(['status'=>'production_completed','updated_at'=>now()])===1);
+            if ($old) $this->require(DB::table('qa_valuation_operations')->where('id',$old->id)->where('status','approved')
+                ->update(['status'=>'applied','applied_by'=>$actor,'updated_at'=>now()])===1);
+            else DB::table('qa_valuation_operations')->insert(['company_id'=>$company,'reference'=>$completionRef,'snapshot'=>$expected,
+                'plan'=>json_encode($p,JSON_THROW_ON_ERROR),'status'=>'applied','applied_by'=>$actor,'created_at'=>now(),'updated_at'=>now()]);
+            $this->qaAudit($company,$actor,$reference,'synthetic_inventory.production_completed',$expected);
+            return $p+['status'=>'production_completed','qaLedgerChanged'=>true,'replayed'=>false];
         });
     }
 
