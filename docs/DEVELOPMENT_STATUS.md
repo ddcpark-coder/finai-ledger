@@ -210,3 +210,9 @@ PR #270 calendar: CI 47095709761 and 47095709831 success, merged b349a3254a89e57
 
 ## R3.3D6A candidate — resource catalog and dashboard projection
 Immutable synthetic resource catalog revisions, current snapshot bound to new calendars when catalog exists, active machine/center and correct mapping, historical compatibility. Read-only schedule KPI/Gantt projection and source status comparison. Local/testing SQLite only; no actual telemetry, production booking, public UI or migration. Targeted integration tests pending. No operator action.
+
+## R3.3D6A — published 2026-12-03
+PR #272 CI 47099193021 and 47099192948 passed, merged 6dfe99b4e83d7a169ad320d25d4002e461e9b183. Push 47181337777 promotion job 144521467480 actual FINAI_API_STAGE=PASS and FINAI_API_PROMOTE=PASS. No operator action.
+
+## R3.3D6B/D6C candidate — combined production workspace demo
+PR #273: Gantt, filters, bounded rescheduling, synthetic execution minutes, downtime reason (including maintenance), planned/elapsed variance and illustrative integer-cent cost comparisons. One editable execution entry per operation; moving a recorded operation is blocked in UI. Session only, no API or real data. Initial model tests and existing isolated static build passed (47181782352 model step, 47181781827 build job); additional redundant npm ci failed because repository has no package-lock.json. Corrected targeted workflow to run dependency-free model tests, retaining existing static build/deployment guard. New execution tests and final-head build pending. No new hosted migrations. No operator action. Real timing, maintenance work orders, persistence, audit, accounting integration and frontend browser QA remain pending.
