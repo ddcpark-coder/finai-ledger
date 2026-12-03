@@ -1,6 +1,6 @@
 "use client";
 import {useMemo,useState} from "react";
-import {demoResources,demoDates,initialDemoSchedule,moveDemoOperation,demoCapacity,minuteLabel} from "./demoProductionSchedule.mjs";
+import {demoResources,demoDates,initialDemoSchedule,moveDemoOperation,demoCapacity,minuteLabel,demoStopReasons,recordDemoExecution,demoExecutionSummary} from "./demoProductionSchedule.mjs";
 
 export default function ProductionScheduleDemo(){
   const [ops,setOps]=useState(initialDemoSchedule);
@@ -9,14 +9,27 @@ export default function ProductionScheduleDemo(){
   const [selected,setSelected]=useState(null);
   const [draft,setDraft]=useState(null);
   const [notice,setNotice]=useState("");
+  const [execution,setExecution]=useState([]);
+  const [actual,setActual]=useState({running:"",stopped:"0",reason:""});
+  const summary=useMemo(()=>demoExecutionSummary(ops,execution,date,machine),[ops,execution,date,machine]);
+  const money=cents=>(cents/100).toLocaleString("sl-SI",{style:"currency",currency:"EUR"});
   const capacity=useMemo(()=>demoCapacity(ops,date,machine),[ops,date,machine]);
   const operation=ops.find(o=>o.reference===selected);
-  const choose=o=>{setSelected(o.reference);setDraft({date:o.date,machine:o.machine,start:o.start});setNotice("");};
+  const choose=o=>{setSelected(o.reference);setDraft({date:o.date,machine:o.machine,start:o.start});const r=execution.find(r=>r.reference===o.reference);setActual(r?{running:String(r.running),stopped:String(r.stopped),reason:r.reason}:{running:"",stopped:"0",reason:""});setNotice("");};
   const move=e=>{
     e.preventDefault();
     try{
+      if(execution.some(r=>r.reference===selected))throw new Error("Operacija z evidentirano izvedbo ni več premična. Za ponastavitev uporabite Ponastavi demo.");
       const next=moveDemoOperation(ops,selected,draft);
       setOps(next);setDate(draft.date);setMachine("all");setNotice("Demo termin je spremenjen samo v trenutni seji.");
+    }catch(error){setNotice(error.message);}
+  };
+  const record=e=>{
+    e.preventDefault();
+    try{
+      if(actual.running.trim()===""||actual.stopped.trim()==="")throw new Error("Vnesite obe količini minut.");
+      setExecution(recordDemoExecution(ops,execution,selected,{running:Number(actual.running),stopped:Number(actual.stopped),reason:actual.reason}));
+      setNotice("Sintetična izvedba je evidentirana v trenutni seji.");
     }catch(error){setNotice(error.message);}
   };
   return <section className="finai-production-demo" aria-label="Demonstracijski proizvodni koledar">
@@ -37,7 +50,7 @@ export default function ProductionScheduleDemo(){
     <div className="fp-tools">
       <label>Datum<select value={date} onChange={e=>setDate(e.target.value)}>{demoDates.map(d=><option key={d}>{d}</option>)}</select></label>
       <label>Stroj<select value={machine} onChange={e=>setMachine(e.target.value)}><option value="all">Vsi stroji</option>{demoResources.map(r=><option key={r.code} value={r.code}>{r.label}</option>)}</select></label>
-      <button type="button" className="secondary" onClick={()=>{setOps(initialDemoSchedule());setSelected(null);setDraft(null);setNotice("Demo razpored je ponastavljen.");}}>Ponastavi demo</button>
+      <button type="button" className="secondary" onClick={()=>{setOps(initialDemoSchedule());setExecution([]);setSelected(null);setDraft(null);setNotice("Demo razpored je ponastavljen.");}}>Ponastavi demo</button>
     </div>
     <div className="fp-kpis">
       {[[ "Operacije",capacity.operationCount],["Kapaciteta",capacity.capacity+" min"],["Prosto",capacity.free+" min"],["Zasedenost",capacity.utilization.toLocaleString("sl-SI")+" %"]].map(([label,value])=><div key={label}><small>{label}</small><b>{value}</b></div>)}
@@ -70,6 +83,28 @@ export default function ProductionScheduleDemo(){
         <button type="button" className="secondary" onClick={()=>{setSelected(null);setDraft(null);setNotice("");}}>Zapri</button>
       </form>
     </div>}
+    {operation&&<div className="fp-detail">
+      <b>Evidenca izvedbe · {operation.reference}</b>
+      <p>Vnesite izključno sintetične minute. Načrtovani strošek in izvedbeni strošek sta izračunana po enotni ilustrativni tarifi stroja.</p>
+      <form className="fp-tools" onSubmit={record}>
+        <label>Minute dela<input type="number" min="0" max="1440" step="1" required value={actual.running} onChange={e=>setActual({...actual,running:e.target.value})}/></label>
+        <label>Minute zastoja<input type="number" min="0" max="1440" step="1" required value={actual.stopped} onChange={e=>setActual({...actual,stopped:e.target.value,reason:Number(e.target.value)===0?"":actual.reason})}/></label>
+        <label>Razlog<select value={actual.reason} onChange={e=>setActual({...actual,reason:e.target.value})}><option value="">Brez zastoja</option>{demoStopReasons.map(r=><option key={r}>{r}</option>)}</select></label>
+        <button type="submit" className="primary">Shrani demo izvedbo</button>
+      </form>
+    </div>}
+    <div className="fp-detail">
+      <h3>Načrt in realizacija · demo</h3>
+      <p>Evidentirano {summary.recorded} operacij · brez evidence {summary.unrecorded}. Odstopanja samo za evidentirane operacije, ne za celoten načrt.</p>
+      <div className="fp-kpis">
+        {[[ "Minute dela",summary.running],["Zastoji",summary.stopped+" min"],["Vzdrževanje",summary.maintenance+" min"],["Časovno odstopanje",summary.timeVariance+" min"]].map(([label,value])=><div key={label}><small>{label}</small><b>{value}</b></div>)}
+      </div>
+      <p>Načrtovani strošek: {money(summary.plannedCostCents)} · izvedbeni: {money(summary.actualCostCents)} · odstopanje: {money(summary.costVarianceCents)}</p>
+      <div className="fp-scroll"><table className="fp-list"><thead><tr><th>Operacija</th><th>Načrt / izvedba (min)</th><th>Zastoj / razlog</th><th>Odstopanje stroška</th></tr></thead><tbody>
+        {summary.rows.map(r=><tr key={r.reference}><td>{r.reference}</td><td>{r.planned} / {r.elapsed}</td><td>{r.stopped} · {r.reason||"—"}</td><td>{money(r.actualCostCents-r.plannedCostCents)}</td></tr>)}
+        {!summary.recorded&&<tr><td colSpan={4}>Za izbrani pogled še ni demo evidence izvedbe.</td></tr>}
+      </tbody></table></div>
+    </div>
     {notice&&<p role="status" className="fp-notice">{notice}</p>}
   </section>;
 }
