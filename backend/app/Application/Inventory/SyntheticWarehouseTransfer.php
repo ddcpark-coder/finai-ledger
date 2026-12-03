@@ -1440,6 +1440,110 @@ final class SyntheticWarehouseTransfer
         });
     }
 
+    /** Immutable synthetic execution revisions for a single operation in a saved calendar. */
+    private function executionSource(int $company,object $row,string $operation): array
+    {
+        $p=$this->capacityStored($company,$row);
+        foreach ($p['calendar']['days'] as $day) {
+            foreach ($day['operations'] as $op) {
+                if ($op['reference']===$operation)
+                    return ['calendarVersion'=>$p['input']['version'],'calendarSnapshot'=>$row->snapshot,
+                        'date'=>$day['date'],'operation'=>$op,'orderSnapshot'=>$p['orders'][$op['order']]['snapshot']];
+            }
+        }
+        throw new \DomainException('Synthetic scheduled operation not found.');
+    }
+
+    private function executionHistory(int $company,array $source): array
+    {
+        $prefix='SYN-VAL-EX-'.$source['calendarVersion'].'-'.substr($source['operation']['reference'],7).'-';
+        $rows=DB::table('qa_valuation_operations')->where('company_id',$company)->where('reference','like',$prefix.'%')
+            ->orderBy('id')->limit(101)->lockForUpdate()->get();
+        $this->require($rows->count()<=100);
+        $previous=null;$version=1;$records=[];
+        foreach ($rows as $record) {
+            $p=json_decode($record->plan,true,32,JSON_THROW_ON_ERROR);$i=$p['input']??null;
+            $this->require(is_array($i) && $record->reference===$prefix.$version && $record->status==='execution_saved' &&
+                $record->applied_by!==null && ($i['version']??null)===$version &&
+                ($i['previous']??null)===$previous && ($i['source']??null)===$source);
+            $this->qaStored($record,$company,$i,$record->snapshot);
+            $records[$version]=['row'=>$record,'plan'=>$p];$previous=$record->snapshot;$version++;
+        }
+        return ['prefix'=>$prefix,'next'=>$version,'previous'=>$previous,'records'=>$records];
+    }
+
+    /** Preview/save elapsed synthetic minutes and illustrative costs, without accounting posting. */
+    public function qaProductionExecution(int $company,int $actor,string $operation,int $running,int $stopped,
+        string $reason,string $action,?string $previous=null,?string $expected=null): array
+    {
+        $this->qaGuard();
+        $this->require((bool)preg_match('/^SYN-OP-[0-9]{1,12}$/D',$operation) &&
+            $running>=0 && $running<=1440 && $stopped>=0 && $stopped<=1440 &&
+            $running+$stopped>=1 && $running+$stopped<=1440 &&
+            ($stopped===0?$reason==='':in_array($reason,['breakdown','maintenance','material_wait','setup'],true)) &&
+            in_array($action,['preview','save'],true) &&
+            ($previous===null || (bool)preg_match('/^[a-f0-9]{64}$/D',$previous)) &&
+            ($action==='preview'?$expected===null:($expected!==null && (bool)preg_match('/^[a-f0-9]{64}$/D',$expected))));
+        return $this->transaction($company,$actor,'projects.write',function() use($company,$actor,$operation,$running,$stopped,$reason,$action,$previous,$expected) {
+            $this->guard($company,$actor,'inventory.read');
+            $calendar=$this->capacityCurrent($company);
+            $this->require($calendar!==null);
+            $source=$this->executionSource($company,$calendar,$operation);
+            $history=$this->executionHistory($company,$source);
+            $last=$history['records'][$history['next']-1]??null;
+            if ($action==='save' && $last && hash_equals($last['row']->snapshot,$expected)) {
+                $i=$last['plan']['input'];
+                $this->require((int)$last['row']->applied_by===$actor && $i['previous']===$previous &&
+                    $i['running']===$running && $i['stopped']===$stopped && $i['reason']===$reason);
+                return $last['plan']+['status'=>'execution_saved','replayed'=>true];
+            }
+            $this->require($history['previous']===$previous && $history['next']<=100);
+            $catalog=$this->resourceCurrent($company);
+            $cal=$this->capacityStored($company,$calendar);
+            if ($catalog) $this->resourceStored($company,$catalog);
+            $this->require(($cal['resourceSnapshot']??null)===($catalog?$catalog->snapshot:null));
+            $order=$this->qaOperation($company,$source['operation']['order']);
+            $this->require($order!==null && $order->snapshot===$source['orderSnapshot'] &&
+                in_array($order->status,['production_reserved','production_receiving','production_completed'],true));
+            $plan=$this->productionStored($company,$order);
+            $this->productionCurrentAuthorization($company,$order,$plan);
+            $reference=$history['prefix'].$history['next'];
+            $this->require(!$this->qaOperation($company,$reference));
+            $input=['reference'=>$reference,'version'=>$history['next'],'previous'=>$previous,'source'=>$source,
+                'running'=>$running,'stopped'=>$stopped,'reason'=>$reason];
+            $planned=$source['operation']['minutes'];$elapsed=$running+$stopped;
+            // Deliberately fixed illustrative EUR 1/min, not an actual cost rate.
+            $body=['companyId'=>$company,'input'=>$input,'orderStatus'=>$order->status,'plannedMinutes'=>$planned,
+                'elapsedMinutes'=>$elapsed,'timeVarianceMinutes'=>$elapsed-$planned,'rateCentsPerMinute'=>100,
+                'plannedCostCents'=>$planned*100,'executionCostCents'=>$elapsed*100,'costVarianceCents'=>($elapsed-$planned)*100,
+                'syntheticOnly'=>true,'actualTelemetry'=>false,'posted'=>false];
+            $p=$body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
+            if ($action==='preview') return $p;
+            $this->require(hash_equals($p['snapshot'],$expected));
+            DB::table('qa_valuation_operations')->insert(['company_id'=>$company,'reference'=>$reference,
+                'snapshot'=>$expected,'plan'=>json_encode($p,JSON_THROW_ON_ERROR),'applied_by'=>$actor,
+                'status'=>'execution_saved','created_at'=>now(),'updated_at'=>now()]);
+            $this->qaAudit($company,$actor,$reference,'synthetic_production.execution_saved',$expected);
+            return $p+['status'=>'execution_saved','replayed'=>false];
+        });
+    }
+
+    public function qaReadProductionExecution(int $company,int $actor,int $calendarVersion,string $operation,?int $version=null): ?array
+    {
+        $this->qaGuard();
+        $this->require($calendarVersion>=1 && $calendarVersion<=100 &&
+            (bool)preg_match('/^SYN-OP-[0-9]{1,12}$/D',$operation) && ($version===null || ($version>=1 && $version<=100)));
+        return $this->transaction($company,$actor,'projects.read',function() use($company,$calendarVersion,$operation,$version) {
+            $this->guard($company,$actor,'inventory.read');
+            $row=$this->qaOperation($company,'SYN-VAL-CAL-'.$calendarVersion);
+            if (!$row) return null;
+            $source=$this->executionSource($company,$row,$operation);
+            $history=$this->executionHistory($company,$source);
+            $record=$history['records'][$version??($history['next']-1)]??null;
+            return $record?$record['plan']+['historicalProjection'=>true]:null;
+        });
+    }
+
     public function qaReadPosition(int $company,int $actor,int $product,int $warehouse,int $location): array
     {
         $this->qaGuard();
