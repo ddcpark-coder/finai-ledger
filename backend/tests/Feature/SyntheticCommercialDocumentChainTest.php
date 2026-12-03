@@ -994,6 +994,30 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->denied(fn()=>$s->qaProductionStage(...[...$first,'apply',$preview['snapshot']]));
         $ap=$first;$ap[1]=$approver->id;
         $s->qaProductionStage(...[...$ap,'approve',$preview['snapshot']]);
+        // Change the position version while returning quantity and value to the original state.
+        foreach ([['receipt',125000,'404'],['issue',null,'405']] as [$kind,$cost,$changeRef]) {
+            $r=[$company->id,$writer->id,$a,$kind,$warehouse,$location,10000,$cost,null,null,'SYN-VAL-'.$changeRef];
+            $change=$s->qaPreview(...$r);$s->qaApply(...[...$r,$change['snapshot']]);
+        }
+        $oldSnapshot=$preview['snapshot'];
+        $this->denied(fn()=>$s->qaProductionStage(...[...$first,'apply',$oldSnapshot]));
+        $this->denied(fn()=>$s->qaCancelProductionStageApproval($company->id,$writer->id,$ref,1,$oldSnapshot));
+        $this->denied(fn()=>$s->qaCancelProductionStageApproval($company->id,$outsider->id,$ref,1,$oldSnapshot));
+        $this->denied(fn()=>$s->qaCancelProductionStageApproval($company->id,$approver->id,$ref,1,str_repeat('0',64)));
+        $cancel=$s->qaCancelProductionStageApproval($company->id,$approver->id,$ref,1,$oldSnapshot);
+        $this->assertSame(2,$cancel['nextAttempt']);$this->assertTrue($cancel['retryAvailable']);
+        $this->assertDatabaseHas('qa_valuation_operations',['company_id'=>$company->id,'reference'=>'SYN-VAL-PS-401-1',
+            'snapshot'=>$oldSnapshot,'status'=>'cancelled']);
+        $this->denied(fn()=>$s->qaCancelProductionStageApproval($company->id,$approver->id,$ref,1,$oldSnapshot));
+        $progress=$s->qaProductionProgress($company->id,$writer->id,$ref);
+        $this->assertSame(0,$progress['wipValue']);$this->assertSame(2,$progress['nextAttempt']);
+        $this->assertFalse($progress['pendingApproval']);
+        $preview=$s->qaProductionStage(...[...$first,'preview']);
+        $this->assertNotSame($oldSnapshot,$preview['snapshot']);
+        $this->assertSame(2,$preview['input']['attempt']);
+        $this->denied(fn()=>$s->qaProductionStage(...[...$ap,'approve',$oldSnapshot]));
+        $s->qaProductionStage(...[...$ap,'approve',$preview['snapshot']]);
+        $this->denied(fn()=>$s->qaProductionStage(...[...$first,'apply',$oldSnapshot]));
         $this->denied(fn()=>$s->qaProductionReservation($company->id,$writer->id,$ref,$p['snapshot'],'release'));
         $this->denied(fn()=>$s->qaProductionComplete($company->id,$writer->id,$ref,4,0,2000,1000,'preview'));
         $s->qaProductionStage(...[...$first,'apply',$preview['snapshot']]);
