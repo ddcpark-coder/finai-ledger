@@ -53,4 +53,35 @@ final class CapacityScheduleTest extends TestCase
         $this->expectException(\DomainException::class);
         CapacitySchedule::project('2026-02-30',$this->machines(),$this->centers(),[]);
     }
+    public function test_calendar_aggregates_multiple_shifts_and_days_without_counting_breaks(): void
+    {
+        $resource=fn($code)=>['code'=>$code,'shifts'=>[['start'=>780,'end'=>960],['start'=>480,'end'=>720]]];
+        $day=['date'=>'2026-12-03','machines'=>[$resource('SYN-M-1')],'centers'=>[$resource('SYN-WC-1')],
+            'operations'=>[$this->op('1','1','1','1',480,600),$this->op('2','2','1','1',780,840)]];
+        $second=$day;$second['date']='2026-12-04';$second['operations']=[$this->op('3','1','1','1',600,720)];
+        $p=\App\Domain\Production\CapacityCalendar::project([$second,$day]);
+        $this->assertSame(['2026-12-03','2026-12-04'],array_column($p['days'],'date'));
+        $m=$p['days'][0]['resources'][0];
+        $this->assertSame(420,$m['capacityMinutes']);
+        $this->assertSame(180,$m['busyMinutes']);
+        $this->assertSame([['start'=>600,'end'=>720],['start'=>840,'end'=>960]],$m['freeIntervals']);
+        $this->assertSame(840,$p['resources'][0]['capacityMinutes']);
+        $this->assertSame(300,$p['resources'][0]['busyMinutes']);
+        $this->assertSame(3571,$p['resources'][0]['utilizationBasisPoints']);
+        $this->assertFalse($p['booked']);
+    }
+
+    public function test_calendar_rejects_break_crossing_duplicate_dates_references_and_shifts(): void
+    {
+        $day=['date'=>'2026-12-03','machines'=>[['code'=>'SYN-M-1','shifts'=>[['start'=>480,'end'=>720],['start'=>780,'end'=>960]]]],
+            'centers'=>[['code'=>'SYN-WC-1','shifts'=>[['start'=>480,'end'=>960]]]],
+            'operations'=>[$this->op('1','1','1','1',480,600)]];
+        $cross=$day;$cross['operations']=[$this->op('2','1','1','1',700,800)];
+        $repeat=$day;$repeat['date']='2026-12-04';
+        $overlap=$day;$overlap['machines'][0]['shifts'][1]['start']=700;
+        foreach ([[$cross],[$day,$day],[$day,$repeat],[$overlap]] as $days) {
+            try {\App\Domain\Production\CapacityCalendar::project($days);$this->fail('Invalid calendar accepted');}
+            catch (\DomainException) {$this->assertTrue(true);}
+        }
+    }
 }
