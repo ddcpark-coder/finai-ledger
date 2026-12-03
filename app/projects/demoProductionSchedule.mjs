@@ -44,3 +44,27 @@ export function demoCapacity(operations,date,machine="all"){
 export function minuteLabel(minute){
   return String(Math.floor(minute/60)).padStart(2,"0")+":"+String(minute%60).padStart(2,"0");
 }
+
+export const demoStopReasons=["Okvara","Vzdrževanje","Čakanje na material","Nastavitev stroja"];
+const demoRates={"SYN-M-1":80,"SYN-M-2":100,"SYN-M-3":120}; // illustrative EUR cents per elapsed minute
+export function recordDemoExecution(operations,records,reference,{running,stopped,reason}){
+  const op=operations.find(o=>o.reference===reference);
+  if(!op||!Number.isInteger(running)||running<0||!Number.isInteger(stopped)||stopped<0||
+    running+stopped<1||running+stopped>1440||
+    (stopped>0?!demoStopReasons.includes(reason):reason!==""))
+    throw new Error("Vnesite veljavne minute in razlog zastoja.");
+  const rate=demoRates[op.machine],planned=op.end-op.start;
+  const entry={reference,date:op.date,machine:op.machine,planned,running,stopped,reason,
+    elapsed:running+stopped,plannedCostCents:planned*rate,actualCostCents:(running+stopped)*rate};
+  return [...records.filter(r=>r.reference!==reference),entry];
+}
+export function demoExecutionSummary(operations,records,date,machine="all"){
+  const scoped=operations.filter(o=>o.date===date&&(machine==="all"||o.machine===machine));
+  const rows=records.filter(r=>scoped.some(o=>o.reference===r.reference&&o.date===r.date&&o.machine===r.machine&&o.end-o.start===r.planned));
+  const total=rows.reduce((t,r)=>({planned:t.planned+r.planned,running:t.running+r.running,stopped:t.stopped+r.stopped,
+    elapsed:t.elapsed+r.elapsed,plannedCostCents:t.plannedCostCents+r.plannedCostCents,actualCostCents:t.actualCostCents+r.actualCostCents,
+    maintenance:t.maintenance+(r.reason==="Vzdrževanje"?r.stopped:0)}),
+    {planned:0,running:0,stopped:0,elapsed:0,plannedCostCents:0,actualCostCents:0,maintenance:0});
+  return {...total,recorded:rows.length,unrecorded:scoped.length-rows.length,
+    timeVariance:total.elapsed-total.planned,costVarianceCents:total.actualCostCents-total.plannedCostCents,rows};
+}
