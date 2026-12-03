@@ -1006,11 +1006,15 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame($next['snapshot'],$s->qaReadCapacityCalendar($company->id,$writer->id)['snapshot']);
         $this->denied(fn()=>$s->qaCapacityCalendar($company->id,$writer->id,[$day],'preview',$cal['snapshot']));
         $centers=[['code'=>'SYN-WC-1','active'=>true],['code'=>'SYN-WC-2','active'=>true]];
-        $machines=[['code'=>'SYN-M-1','center'=>'SYN-WC-1','active'=>true]];
+        $machines=[['code'=>'SYN-M-1','center'=>'SYN-WC-1','active'=>true,'rateCentsPerMinute'=>80]];
         $this->assertNull($s->qaReadResourceCatalog($company->id,$writer->id));
         $this->denied(fn()=>$s->qaResourceCatalog($company->id,$approver->id,$centers,$machines,'preview'));
         $bad=$machines;$bad[0]['center']='SYN-WC-9';
         $this->denied(fn()=>$s->qaResourceCatalog($company->id,$writer->id,$centers,$bad,'preview'));
+        foreach ([-1,80.5,100001,null] as $invalidRate) {
+            $bad=$machines;$bad[0]['rateCentsPerMinute']=$invalidRate;
+            $this->denied(fn()=>$s->qaResourceCatalog($company->id,$writer->id,$centers,$bad,'preview'));
+        }
         $rc=$s->qaResourceCatalog($company->id,$writer->id,$centers,$machines,'preview');
         $s->qaResourceCatalog($company->id,$writer->id,$centers,$machines,'save',null,$rc['snapshot']);
         $this->assertTrue($s->qaResourceCatalog($company->id,$writer->id,$centers,$machines,'save',null,$rc['snapshot'])['replayed']);
@@ -1037,15 +1041,18 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->denied(fn()=>$s->qaProductionExecution($company->id,$writer->id,$operation,100,30,'','preview'));
         $ex=$s->qaProductionExecution($company->id,$writer->id,$operation,100,30,'maintenance','preview');
         $this->assertSame(120,$ex['plannedMinutes']);$this->assertSame(10,$ex['timeVarianceMinutes']);
-        $this->assertSame(1000,$ex['costVarianceCents']);
+        $this->assertSame(800,$ex['costVarianceCents']);
+        $this->assertSame(9600,$ex['plannedCostCents']);$this->assertSame(10400,$ex['executionCostCents']);
+        $this->assertSame('synthetic_catalog',$ex['rateSource']);$this->assertSame($rc['snapshot'],$ex['resourceSnapshot']);
         $this->denied(fn()=>$s->qaProductionExecution($company->id,$writer->id,$operation,100,30,'maintenance','save',null,str_repeat('0',64)));
         $s->qaProductionExecution($company->id,$writer->id,$operation,100,30,'maintenance','save',null,$ex['snapshot']);
         $this->assertTrue($s->qaProductionExecution($company->id,$writer->id,$operation,100,30,'maintenance','save',null,$ex['snapshot'])['replayed']);
         $this->denied(fn()=>$s->qaProductionExecution($company->id,$writer->id,$operation,110,0,'','preview'));
         $ex2=$s->qaProductionExecution($company->id,$writer->id,$operation,110,0,'','preview',$ex['snapshot']);
         $s->qaProductionExecution($company->id,$writer->id,$operation,110,0,'','save',$ex['snapshot'],$ex2['snapshot']);
-        $this->assertSame(-1000,$s->qaReadProductionExecution($company->id,$writer->id,3,$operation)['costVarianceCents']);
+        $this->assertSame(-800,$s->qaReadProductionExecution($company->id,$writer->id,3,$operation)['costVarianceCents']);
         $this->assertSame($ex['snapshot'],$s->qaReadProductionExecution($company->id,$writer->id,3,$operation,1)['snapshot']);
+        $machines[0]['rateCentsPerMinute']=120;
         $machines[0]['active']=false;
         $rc2=$s->qaResourceCatalog($company->id,$writer->id,$centers,$machines,'preview',$rc['snapshot']);
         $s->qaResourceCatalog($company->id,$writer->id,$centers,$machines,'save',$rc['snapshot'],$rc2['snapshot']);
@@ -1053,6 +1060,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertTrue($s->qaProductionDashboard($company->id,$writer->id)['resourceRevisionChanged']);
         $this->denied(fn()=>$s->qaProductionExecution($company->id,$writer->id,$operation,100,0,'','preview',$ex2['snapshot']));
         $this->assertSame($ex2['snapshot'],$s->qaReadProductionExecution($company->id,$writer->id,3,$operation)['snapshot']);
+        $this->assertSame(80,$s->qaReadProductionExecution($company->id,$writer->id,3,$operation)['rateCentsPerMinute']);
         $this->denied(fn()=>$s->qaCapacityCalendar($company->id,$writer->id,[$day],'preview',$bound['snapshot']));
         $first=[$company->id,$writer->id,$ref,1,2,0,[40000,10000],1000,500];
         $future=$first;$future[3]=2;
