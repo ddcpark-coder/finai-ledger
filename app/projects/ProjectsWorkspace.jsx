@@ -1,5 +1,6 @@
 "use client";
 import {useMemo,useState} from "react";
+import ProductionScheduleDemo from "./ProductionScheduleDemo";
 import {createDemoProject,addDemoProjectTask,logDemoProjectTime,demoProjectFinance} from "./demoProjects.mjs";
 
 const projects=[
@@ -140,6 +141,7 @@ export default function ProjectsWorkspace({context,companyId=1,onNavigate}){
   {tab==="Naloge"&&<article className="pcard"><div className="phead"><h3>Naloge · {selected.name}</h3><button type="button" className="primary" onClick={()=>{setAction("task");setFormName("");}}>＋ Nova demo naloga</button></div>{tasks.filter(t=>subView==="V delu"?t[1]==="V delu":subView==="Zamujene"?false:true).map((t,i)=><div className="taskrow" key={i}><b>{t[0]}</b><span className="state info">{t[1]}</span><span>{t[2]}</span><span>{t[3]}</span></div>)}
   {demoTasks.filter(t=>t.projectId===selected.id&&(subView!=="V delu"&&subView!=="Zamujene")).map(t=><div className="taskrow" key={t.id}><b>{t.title}</b><span className="state info">{t.status}</span><span>{t.hours} h</span><span>{t.owner}</span></div>)}</article>}
 
+  {tab==="Delovni nalogi"&&<ProductionScheduleDemo key={companyId}/>}
   {tab==="Delovni nalogi"&&<div className="woGrid">{[
     {id:"DN-2026-0048",title:"Produkcija",project:"PROJ-2026-0012",person:"Boštjan",status:"V delu",date:"03.–05. 11."},
     {id:"DN-2026-0049",title:"Montaža",project:"PROJ-2026-0012",person:"Jerica",status:"Planirano",date:"07. 11."},
