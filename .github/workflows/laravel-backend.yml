@@ -56,3 +56,6 @@ jobs:
 
       - name: Run exact stock valuation arithmetic tests
         run: php artisan test tests/Unit/Inventory/StockValuationTest.php --no-ansi --stop-on-failure
+
+      - name: Run production capacity schedule tests
+        run: php artisan test tests/Unit/Production/CapacityScheduleTest.php --no-ansi --stop-on-failure
