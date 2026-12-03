@@ -20,7 +20,4 @@ jobs:
           node-version: '22'
       - name: Test production schedule model
         run: node --test tests/demoProductionSchedule.test.mjs
-      - name: Install locked frontend dependencies
-        run: npm ci --no-audit --no-fund
-      - name: Build static frontend without deployment
-        run: npm run build
+      # Static build and package integrity are covered by the existing isolated-account CI.
