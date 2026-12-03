@@ -1005,6 +1005,36 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame('capacity_archived',$s->qaReadCapacityCalendar($company->id,$writer->id,1)['status']);
         $this->assertSame($next['snapshot'],$s->qaReadCapacityCalendar($company->id,$writer->id)['snapshot']);
         $this->denied(fn()=>$s->qaCapacityCalendar($company->id,$writer->id,[$day],'preview',$cal['snapshot']));
+        $centers=[['code'=>'SYN-WC-1','active'=>true],['code'=>'SYN-WC-2','active'=>true]];
+        $machines=[['code'=>'SYN-M-1','center'=>'SYN-WC-1','active'=>true]];
+        $this->assertNull($s->qaReadResourceCatalog($company->id,$writer->id));
+        $this->denied(fn()=>$s->qaResourceCatalog($company->id,$approver->id,$centers,$machines,'preview'));
+        $bad=$machines;$bad[0]['center']='SYN-WC-9';
+        $this->denied(fn()=>$s->qaResourceCatalog($company->id,$writer->id,$centers,$bad,'preview'));
+        $rc=$s->qaResourceCatalog($company->id,$writer->id,$centers,$machines,'preview');
+        $s->qaResourceCatalog($company->id,$writer->id,$centers,$machines,'save',null,$rc['snapshot']);
+        $this->assertTrue($s->qaResourceCatalog($company->id,$writer->id,$centers,$machines,'save',null,$rc['snapshot'])['replayed']);
+        $this->assertNull($s->qaReadResourceCatalog($other->id,$outsider->id));
+        $dash=$s->qaProductionDashboard($company->id,$writer->id);
+        $this->assertTrue($dash['resourceRevisionChanged']);
+        $this->assertNull($s->qaProductionDashboard($other->id,$outsider->id));
+        $badDay=$day;$badDay['centers']=[$resource('SYN-WC-2')];$badDay['operations'][0]['center']='SYN-WC-2';
+        $this->denied(fn()=>$s->qaCapacityCalendar($company->id,$writer->id,[$badDay],'preview',$next['snapshot']));
+        $bound=$s->qaCapacityCalendar($company->id,$writer->id,[$day],'preview',$next['snapshot']);
+        $this->assertSame($rc['snapshot'],$bound['resourceSnapshot']);
+        $s->qaCapacityCalendar($company->id,$writer->id,[$day],'save',$next['snapshot'],$bound['snapshot']);
+        $dash=$s->qaProductionDashboard($company->id,$writer->id);
+        $this->assertFalse($dash['resourceRevisionChanged']);$this->assertFalse($dash['actualTelemetry']);
+        $this->assertSame(2500,$dash['projection']['totals']['machine']['utilizationBasisPoints']);
+        $this->assertSame(1,$dash['projection']['operationCount']);
+        $this->assertSame($ref,$dash['projection']['ganttRows'][0]['operations'][0]['order']);
+        $this->assertFalse($dash['orders'][0]['sourceChanged']);
+        $machines[0]['active']=false;
+        $rc2=$s->qaResourceCatalog($company->id,$writer->id,$centers,$machines,'preview',$rc['snapshot']);
+        $s->qaResourceCatalog($company->id,$writer->id,$centers,$machines,'save',$rc['snapshot'],$rc2['snapshot']);
+        $this->assertSame('resource_archived',$s->qaReadResourceCatalog($company->id,$writer->id,1)['status']);
+        $this->assertTrue($s->qaProductionDashboard($company->id,$writer->id)['resourceRevisionChanged']);
+        $this->denied(fn()=>$s->qaCapacityCalendar($company->id,$writer->id,[$day],'preview',$bound['snapshot']));
         $first=[$company->id,$writer->id,$ref,1,2,0,[40000,10000],1000,500];
         $future=$first;$future[3]=2;
         $this->denied(fn()=>$s->qaProductionStage(...[...$future,'preview']));
@@ -1069,6 +1099,10 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $v=$s->qaAvailability($company->id,$writer->id,$a,$warehouse,$location);
         $this->assertSame(30000,$v['available']);$this->assertSame(0,$v['reserved']);
         $this->assertSame(13850000000,$s->qaReadPosition($company->id,$writer->id,$output,$warehouse,$location)['value']);
+        $dash=$s->qaProductionDashboard($company->id,$writer->id);
+        $this->assertTrue($dash['orders'][0]['sourceChanged']);
+        $this->assertSame(3,$dash['orders'][0]['stagedGoodUnits']);
+        $this->assertSame(1,$dash['orders'][0]['stagedScrapUnits']);
 
         // A direct-policy order still needs a distinct approver for above-norm material.
         DB::table('company_document_approval_policies')->where('company_id',$company->id)->update([
