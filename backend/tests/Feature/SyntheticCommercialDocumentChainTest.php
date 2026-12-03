@@ -985,6 +985,26 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $p=$s->qaProductionOrder(...[...$args,'preview']);$ap=$args;$ap[1]=$approver->id;
         $s->qaProductionOrder(...[...$ap,'approve',$p['snapshot']]);$s->qaProductionOrder(...[...$args,'plan',$p['snapshot']]);
         $ref=$args[10];$s->qaProductionReservation($company->id,$writer->id,$ref,$p['snapshot'],'reserve');
+        $resource=fn($code)=>['code'=>$code,'shifts'=>[['start'=>480,'end'=>960]]];
+        $day=['date'=>'2026-12-03','machines'=>[$resource('SYN-M-1')],'centers'=>[$resource('SYN-WC-1')],
+            'operations'=>[['reference'=>'SYN-OP-401','order'=>$ref,'machine'=>'SYN-M-1','center'=>'SYN-WC-1','start'=>480,'end'=>600]]];
+        $this->assertNull($s->qaReadCapacityCalendar($company->id,$writer->id));
+        $this->denied(fn()=>$s->qaCapacityCalendar($other->id,$outsider->id,[$day],'preview'));
+        $this->denied(fn()=>$s->qaCapacityCalendar($company->id,$approver->id,[$day],'preview'));
+        $cal=$s->qaCapacityCalendar($company->id,$writer->id,[$day],'preview');
+        $this->assertSame('production_reserved',$cal['orders'][$ref]['status']);
+        $this->assertFalse($cal['booked']);
+        $s->qaCapacityCalendar($company->id,$writer->id,[$day],'save',null,$cal['snapshot']);
+        $this->assertTrue($s->qaCapacityCalendar($company->id,$writer->id,[$day],'save',null,$cal['snapshot'])['replayed']);
+        $this->assertNull($s->qaReadCapacityCalendar($other->id,$outsider->id));
+        $this->assertSame($cal['snapshot'],$s->qaReadCapacityCalendar($company->id,$writer->id)['snapshot']);
+        $day['operations'][0]['start']=600;$day['operations'][0]['end']=720;
+        $next=$s->qaCapacityCalendar($company->id,$writer->id,[$day],'preview',$cal['snapshot']);
+        $this->denied(fn()=>$s->qaCapacityCalendar($company->id,$writer->id,[$day],'save',$cal['snapshot'],$cal['snapshot']));
+        $s->qaCapacityCalendar($company->id,$writer->id,[$day],'save',$cal['snapshot'],$next['snapshot']);
+        $this->assertSame('capacity_archived',$s->qaReadCapacityCalendar($company->id,$writer->id,1)['status']);
+        $this->assertSame($next['snapshot'],$s->qaReadCapacityCalendar($company->id,$writer->id)['snapshot']);
+        $this->denied(fn()=>$s->qaCapacityCalendar($company->id,$writer->id,[$day],'preview',$cal['snapshot']));
         $first=[$company->id,$writer->id,$ref,1,2,0,[40000,10000],1000,500];
         $future=$first;$future[3]=2;
         $this->denied(fn()=>$s->qaProductionStage(...[...$future,'preview']));
