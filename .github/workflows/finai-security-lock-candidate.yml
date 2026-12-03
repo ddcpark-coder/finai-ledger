@@ -1,0 +1,31 @@
+name: FinAI isolated Laravel security lock generation
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/finai-security-lock-candidate.yml'
+permissions:
+  contents: read
+jobs:
+  security-lock:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          coverage: none
+          extensions: mbstring, xml, dom, curl, sqlite3, pdo_sqlite, openssl, fileinfo
+          tools: composer:v2
+      - name: Generate targeted patched lock without deployment
+        working-directory: backend
+        run: |
+          python3 -c 'from pathlib import Path; p=Path("composer.json"); s=p.read_text(); assert s.count("\"laravel/framework\": \"^13.17\"")==1; p.write_text(s.replace("\"laravel/framework\": \"^13.17\"", "\"laravel/framework\": \"^13.43\""))'
+          composer update laravel/framework:13.43.0 --with-dependencies --minimal-changes --no-scripts --no-interaction --prefer-dist --no-progress
+          composer validate --strict --no-check-publish
+          composer audit --locked --no-interaction
+          php -r '$j=json_decode(file_get_contents("composer.lock"),true,512,JSON_THROW_ON_ERROR);foreach($j["packages"] as $p)if($p["name"]==="laravel/framework"){if($p["version"]!=="v13.43.0")exit(2);echo "FINAI_PATCHED_LARAVEL=".$p["version"].PHP_EOL;}'
+          git diff --no-color -- composer.json composer.lock | sed 's/^/FINAI_PATCH:/'
+          sha256sum composer.json composer.lock
