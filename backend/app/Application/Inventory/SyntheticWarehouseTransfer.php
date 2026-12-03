@@ -1154,6 +1154,93 @@ final class SyntheticWarehouseTransfer
         });
     }
 
+    /** Exactly one current synthetic calendar per company. Old versions remain immutable. */
+    private function capacityCurrent(int $company): ?object
+    {
+        $rows=DB::table('qa_valuation_operations')->where('company_id',$company)
+            ->where('reference','like','SYN-VAL-CAL-%')->where('status','capacity_active')
+            ->limit(2)->lockForUpdate()->get();
+        $this->require($rows->count()<=1);
+        return $rows->first();
+    }
+
+    private function capacityStored(int $company,object $row): array
+    {
+        $p=json_decode($row->plan,true,32,JSON_THROW_ON_ERROR);
+        $i=$p['input']??null;
+        $this->require(is_array($i) && is_int($i['version']??null) && $i['version']>=1 && $i['version']<=100 &&
+            $row->reference==='SYN-VAL-CAL-'.$i['version'] && ($i['reference']??null)===$row->reference &&
+            $row->applied_by!==null && in_array($row->status,['capacity_active','capacity_archived'],true));
+        return $this->qaStored($row,$company,$i,$row->snapshot);
+    }
+
+    /** Preview or replace the entire bounded calendar, with optimistic version control. */
+    public function qaCapacityCalendar(int $company,int $actor,array $days,string $action,
+        ?string $previous=null,?string $expected=null): array
+    {
+        $this->qaGuard();
+        $this->require(in_array($action,['preview','save'],true) &&
+            ($previous===null || (bool)preg_match('/^[a-f0-9]{64}$/D',$previous)) &&
+            ($action==='preview'?$expected===null:($expected!==null && (bool)preg_match('/^[a-f0-9]{64}$/D',$expected))));
+        return $this->transaction($company,$actor,'projects.write',function() use($company,$actor,$days,$action,$previous,$expected) {
+            $this->guard($company,$actor,'inventory.read');
+            $current=$this->capacityCurrent($company);
+            $old=$current?$this->capacityStored($company,$current):null;
+            // An identical retry of the latest successful save cannot create another revision.
+            if ($action==='save' && $current && hash_equals($current->snapshot,$expected)) {
+                $this->require((int)$current->applied_by===$actor && $old['input']['previous']===$previous &&
+                    $old['input']['days']===$days);
+                return $old+['status'=>'capacity_saved','replayed'=>true];
+            }
+            $this->require(($current?$current->snapshot:null)===$previous);
+            $version=($old['input']['version']??0)+1;
+            $this->require($version<=100);
+            $reference='SYN-VAL-CAL-'.$version;
+            $this->require(!$this->qaOperation($company,$reference));
+            $calendar=\App\Domain\Production\CapacityCalendar::project($days);
+            $orders=[];
+            foreach ($calendar['days'] as $day) {
+                foreach ($day['operations'] as $op) {
+                    $ref=$op['order'];
+                    if (isset($orders[$ref])) continue;
+                    $this->require(count($orders)<100);
+                    $row=$this->qaOperation($company,$ref);
+                    $this->require($row!==null && in_array($row->status,['production_planned','production_reserved'],true));
+                    $plan=$this->productionStored($company,$row);
+                    $this->productionCurrentAuthorization($company,$row,$plan);
+                    $orders[$ref]=['snapshot'=>$row->snapshot,'status'=>$row->status];
+                }
+            }
+            ksort($orders);
+            $input=['reference'=>$reference,'version'=>$version,'previous'=>$previous,'days'=>$days];
+            $body=['companyId'=>$company,'input'=>$input,'calendar'=>$calendar,'orders'=>$orders,
+                'syntheticOnly'=>true,'booked'=>false,'posted'=>false];
+            $p=$body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
+            if ($action==='preview') return $p;
+            $this->require(hash_equals($p['snapshot'],$expected));
+            if ($current) $this->require(DB::table('qa_valuation_operations')->where('id',$current->id)
+                ->where('status','capacity_active')->update(['status'=>'capacity_archived','updated_at'=>now()])===1);
+            DB::table('qa_valuation_operations')->insert(['company_id'=>$company,'reference'=>$reference,
+                'snapshot'=>$expected,'plan'=>json_encode($p,JSON_THROW_ON_ERROR),'applied_by'=>$actor,
+                'status'=>'capacity_active','created_at'=>now(),'updated_at'=>now()]);
+            $this->qaAudit($company,$actor,$reference,'synthetic_production.capacity_saved',$expected);
+            return $p+['status'=>'capacity_saved','replayed'=>false];
+        });
+    }
+
+    /** Read historical or current snapshot, not a claim that its orders are still executable. */
+    public function qaReadCapacityCalendar(int $company,int $actor,?int $version=null): ?array
+    {
+        $this->qaGuard();
+        $this->require($version===null || ($version>=1 && $version<=100));
+        return $this->transaction($company,$actor,'projects.read',function() use($company,$actor,$version) {
+            $this->guard($company,$actor,'inventory.read');
+            $row=$version===null?$this->capacityCurrent($company):$this->qaOperation($company,'SYN-VAL-CAL-'.$version);
+            if (!$row) return null;
+            return $this->capacityStored($company,$row)+['status'=>$row->status,'historicalProjection'=>true];
+        });
+    }
+
     public function qaReadPosition(int $company,int $actor,int $product,int $warehouse,int $location): array
     {
         $this->qaGuard();
