@@ -1512,10 +1512,15 @@ final class SyntheticWarehouseTransfer
             $input=['reference'=>$reference,'version'=>$history['next'],'previous'=>$previous,'source'=>$source,
                 'running'=>$running,'stopped'=>$stopped,'reason'=>$reason];
             $planned=$source['operation']['minutes'];$elapsed=$running+$stopped;
-            // Deliberately fixed illustrative EUR 1/min, not an actual cost rate.
+            $master=$catalog?$this->resourceStored($company,$catalog):null;
+            $machine=$master['input']['catalog']['machines'][$source['operation']['machine']]??null;
+            $rate=$machine['rateCentsPerMinute']??100;
+            $this->require(is_int($rate) && $rate>=0 && $rate<=100000);
             $body=['companyId'=>$company,'input'=>$input,'orderStatus'=>$order->status,'plannedMinutes'=>$planned,
-                'elapsedMinutes'=>$elapsed,'timeVarianceMinutes'=>$elapsed-$planned,'rateCentsPerMinute'=>100,
-                'plannedCostCents'=>$planned*100,'executionCostCents'=>$elapsed*100,'costVarianceCents'=>($elapsed-$planned)*100,
+                'elapsedMinutes'=>$elapsed,'timeVarianceMinutes'=>$elapsed-$planned,'rateCentsPerMinute'=>$rate,
+                'rateSource'=>array_key_exists('rateCentsPerMinute',$machine??[])?'synthetic_catalog':'synthetic_default',
+                'resourceSnapshot'=>$catalog?$catalog->snapshot:null,
+                'plannedCostCents'=>$planned*$rate,'executionCostCents'=>$elapsed*$rate,'costVarianceCents'=>($elapsed-$planned)*$rate,
                 'syntheticOnly'=>true,'actualTelemetry'=>false,'posted'=>false];
             $p=$body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
             if ($action==='preview') return $p;
