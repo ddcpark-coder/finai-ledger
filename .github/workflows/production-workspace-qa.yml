@@ -6,6 +6,7 @@ on:
       - 'app/projects/demoProductionSchedule.mjs'
       - 'app/projects/ProjectsWorkspace.jsx'
       - 'tests/demoProductionSchedule.test.mjs'
+      - 'docs/academy/r33-production-workspace-demo.md'
       - '.github/workflows/production-workspace-qa.yml'
 permissions:
   contents: read
