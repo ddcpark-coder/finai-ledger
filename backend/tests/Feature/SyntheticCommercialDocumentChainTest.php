@@ -954,4 +954,78 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         foreach (['inventory_balances','inventory_movements','inventory_reservations','journals'] as $table)
             $this->assertDatabaseCount($table,0);
     }
+
+    public function test_staged_production_carries_exact_wip_and_protects_remaining_reservations(): void
+    {
+        $this->artisan('migrate',['--path'=>'database/migrations/2026_11_03_000016_create_inventory_tables.php','--force'=>true])->assertExitCode(0);
+        config(['finai.synthetic_warehouse_transfer_enabled'=>true,'finai.synthetic_persistent_valuation_enabled'=>true]);
+        $this->artisan('migrate',['--path'=>'tests/fixtures/valuation-migrations/2026_12_02_000001_create_qa_valuation_tables.php','--force'=>true])->assertExitCode(0);
+        $company=Company::create(['name'=>'Synthetic staged production','active'=>true]);
+        $other=Company::create(['name'=>'Synthetic other staged production','active'=>true]);
+        $writer=$this->actor($company,'stage-writer',['projects.write','projects.read','inventory.read','inventory.write']);
+        $approver=$this->actor($company,'stage-approver',['projects.approve','inventory.read']);
+        $outsider=$this->actor($other,'stage-outsider',['projects.write','projects.read','inventory.read','inventory.write']);
+        $unit=DB::table('units_of_measure')->insertGetId(['company_id'=>$company->id,'code'=>'SYN-KOS','name'=>'Synthetic unit']);
+        $products=[];
+        foreach ([1,2,3] as $i) $products[]=DB::table('products')->insertGetId(['company_id'=>$company->id,'unit_of_measure_id'=>$unit,
+            'sku'=>'SYN-STOCK-'.$i,'name'=>'Synthetic inventory product','track_inventory'=>true]);
+        [$a,$b,$output]=$products;
+        $warehouse=DB::table('warehouses')->insertGetId(['company_id'=>$company->id,'code'=>'SYN-WH-1','name'=>'Synthetic A']);
+        $location=DB::table('warehouse_locations')->insertGetId(['warehouse_id'=>$warehouse,'code'=>'SYN-LOC-1']);
+        DB::table('company_document_approval_policies')->insert(['company_id'=>$company->id,'default_mode'=>'direct',
+            'overrides'=>json_encode(['production_order'=>'approval_required']),'version'=>1]);
+        $s=app(\App\Application\Inventory\SyntheticWarehouseTransfer::class);
+        $s->qaDefineBom($company->id,$writer->id,$output,1,[['product'=>$a,'perUnit'=>20000],['product'=>$b,'perUnit'=>5000]]);
+        foreach ([[$a,100000,125000,'401'],[$b,50000,80000,'402']] as [$product,$qty,$cost,$ref]) {
+            $r=[$company->id,$writer->id,$product,'receipt',$warehouse,$location,$qty,$cost,null,null,'SYN-VAL-'.$ref];
+            $p=$s->qaPreview(...$r);$s->qaApply(...[...$r,$p['snapshot']]);
+        }
+        $map=array_fill(0,2,['warehouse'=>$warehouse,'location'=>$location]);
+        $args=[$company->id,$writer->id,$output,1,4,$warehouse,$location,$map,2000,1000,'SYN-VAL-WO-401'];
+        $p=$s->qaProductionOrder(...[...$args,'preview']);$ap=$args;$ap[1]=$approver->id;
+        $s->qaProductionOrder(...[...$ap,'approve',$p['snapshot']]);$s->qaProductionOrder(...[...$args,'plan',$p['snapshot']]);
+        $ref=$args[10];$s->qaProductionReservation($company->id,$writer->id,$ref,$p['snapshot'],'reserve');
+        $first=[$company->id,$writer->id,$ref,1,2,0,[40000,10000],1000,500];
+        $future=$first;$future[3]=2;
+        $this->denied(fn()=>$s->qaProductionStage(...[...$future,'preview']));
+        $preview=$s->qaProductionStage(...[...$first,'preview']);
+        $this->assertSame(7300000000,$preview['wipAfter']);
+        $this->assertFalse($preview['final']);$this->assertNull($preview['outputAfter']);
+        $this->denied(fn()=>$s->qaProductionStage(...[...$first,'apply',$preview['snapshot']]));
+        $ap=$first;$ap[1]=$approver->id;
+        $s->qaProductionStage(...[...$ap,'approve',$preview['snapshot']]);
+        $this->denied(fn()=>$s->qaProductionReservation($company->id,$writer->id,$ref,$p['snapshot'],'release'));
+        $this->denied(fn()=>$s->qaProductionComplete($company->id,$writer->id,$ref,4,0,2000,1000,'preview'));
+        $s->qaProductionStage(...[...$first,'apply',$preview['snapshot']]);
+        $this->assertTrue($s->qaProductionStage(...[...$first,'apply',$preview['snapshot']])['replayed']);
+        $v=$s->qaAvailability($company->id,$writer->id,$a,$warehouse,$location);
+        $this->assertSame(60000,$v['quantity']);$this->assertSame(40000,$v['reserved']);$this->assertSame(20000,$v['available']);
+        $this->assertSame(0,$s->qaReadPosition($company->id,$writer->id,$output,$warehouse,$location)['quantity']);
+        $progress=$s->qaProductionProgress($company->id,$writer->id,$ref);
+        $this->assertSame(7300000000,$progress['wipValue']);$this->assertSame(2,$progress['remainingUnits']);
+        $this->assertSame([40000,10000],$progress['consumed']);
+        $this->denied(fn()=>$s->qaProductionProgress($company->id,$outsider->id,$ref));
+        $this->denied(fn()=>$s->qaPreview($company->id,$writer->id,$a,'issue',$warehouse,$location,30000,null,null,null,'SYN-VAL-403'));
+        $second=[$company->id,$writer->id,$ref,2,1,1,[30000,10000],1500,500];
+        $tooMuch=$second;$tooMuch[6]=[40001,10000];
+        $this->denied(fn()=>$s->qaProductionStage(...[...$tooMuch,'preview']));
+        $end=$s->qaProductionStage(...[...$second,'preview']);
+        $this->assertTrue($end['final']);$this->assertSame(0,$end['wipAfter']);
+        $this->assertSame(13850000000,$end['cumulativeValue']);
+        $this->assertSame([-10000,0],$end['materialQuantityVariance']);
+        $this->assertSame(-750000000,$end['costVariance']);
+        $this->assertSame(30000,$end['outputAfter']['quantity']);
+        $ap=$second;$ap[1]=$approver->id;$s->qaProductionStage(...[...$ap,'approve',$end['snapshot']]);
+        $s->qaProductionStage(...[...$second,'apply',$end['snapshot']]);
+        $this->assertTrue($s->qaProductionStage(...[...$second,'apply',$end['snapshot']])['replayed']);
+        $progress=$s->qaProductionProgress($company->id,$writer->id,$ref);
+        $this->assertSame('production_completed',$progress['status']);$this->assertSame(0,$progress['wipValue']);
+        $this->assertSame(3,$progress['good']);$this->assertSame(1,$progress['scrap']);
+        $this->assertSame(0,$progress['remainingUnits']);
+        $v=$s->qaAvailability($company->id,$writer->id,$a,$warehouse,$location);
+        $this->assertSame(30000,$v['available']);$this->assertSame(0,$v['reserved']);
+        $this->assertSame(13850000000,$s->qaReadPosition($company->id,$writer->id,$output,$warehouse,$location)['value']);
+        foreach (['inventory_balances','inventory_movements','inventory_reservations','journals'] as $table)
+            $this->assertDatabaseCount($table,0);
+    }
 }
