@@ -950,16 +950,17 @@ final class SyntheticWarehouseTransfer
     {
         $prefix='SYN-VAL-PS-'.substr($row->reference,strlen('SYN-VAL-WO-')).'-';
         $rows=DB::table('qa_valuation_operations')->where('company_id',$company)->where('reference','like',$prefix.'%')
-            ->orderBy('id')->limit(41)->lockForUpdate()->get();
-        $this->require($rows->count()<=40);
-        $consumed=array_fill(0,count($plan['lines']),0);$good=0;$scrap=0;$value=0;$material=0;$next=1;$pending=null;
+            ->orderBy('id')->limit(201)->lockForUpdate()->get();
+        $this->require($rows->count()<=200);
+        $consumed=array_fill(0,count($plan['lines']),0);$good=0;$scrap=0;$value=0;$material=0;$next=1;$attempt=1;$pending=null;$applied=[];
         foreach ($rows as $record) {
             $p=json_decode($record->plan,true,32,JSON_THROW_ON_ERROR);$i=$p['input']??null;
-            $this->require(is_array($i) && $record->reference===$prefix.$next &&
+            $this->require(is_array($i) && $attempt<=5 && $record->reference===$prefix.$next.($attempt===1?'':'-'.$attempt) &&
+                ($attempt===1?!array_key_exists('attempt',$i):($i['attempt']??null)===$attempt) &&
                 ($i['reference']??null)===$row->reference && ($i['planSnapshot']??null)===$row->snapshot &&
                 ($i['stage']??null)===$next && is_array($i['consumption']??null) &&
                 array_is_list($i['consumption']) && count($i['consumption'])===count($consumed) &&
-                $pending===null && in_array($record->status,['approved','applied'],true));
+                $pending===null && in_array($record->status,['approved','applied','cancelled'],true));
             $this->qaStored($record,$company,$i,$record->snapshot);
             $this->require(is_int($i['good']??null) && is_int($i['scrap']??null) && $i['good']>=0 && $i['scrap']>=0 &&
                 $i['good']+$i['scrap']>0 && $good+$scrap+$i['good']+$i['scrap']<=$plan['input']['units'] &&
@@ -967,6 +968,11 @@ final class SyntheticWarehouseTransfer
                 $p['materialValue']<=$p['stageValue']);
             foreach ($i['consumption'] as $j=>$q)
                 $this->require(is_int($q) && $q>=0 && $q<=$plan['lines'][$j]['required']-$consumed[$j]);
+            if ($record->status==='cancelled') {
+                $this->require($record->applied_by===null && $record->approved_by!==null);
+                $attempt++;
+                continue;
+            }
             if ($record->status==='approved') {
                 $this->require($record->applied_by===null && $record->approved_by!==null);
                 $pending=$record;
@@ -975,10 +981,11 @@ final class SyntheticWarehouseTransfer
             $this->require($record->applied_by!==null);
             foreach ($i['consumption'] as $j=>$q) $consumed[$j]+=$q;
             $good+=$i['good'];$scrap+=$i['scrap'];$value+=$p['stageValue'];$material+=$p['materialValue'];
-            $next++;
+            $applied[$next]=$record;
+            $next++;$attempt=1;
         }
         return ['consumed'=>$consumed,'good'=>$good,'scrap'=>$scrap,'value'=>$value,'material'=>$material,
-            'next'=>$next,'pending'=>$pending,'hasRecords'=>$rows->isNotEmpty()];
+            'next'=>$next,'attempt'=>$attempt,'applied'=>$applied,'pending'=>$pending,'hasRecords'=>$rows->isNotEmpty()];
     }
 
     /** Staged QA processing: consume material now, carry WIP until the entire order is finished. */
@@ -1047,16 +1054,21 @@ final class SyntheticWarehouseTransfer
             $plan=$this->productionStored($company,$row);
             $suffix=substr($reference,strlen('SYN-VAL-WO-'));
             $this->require(!$this->qaOperation($company,'SYN-VAL-PC-'.$suffix));
-            $ref='SYN-VAL-PS-'.$suffix.'-'.$stage;
             $input=['reference'=>$reference,'planSnapshot'=>$row->snapshot,'stage'=>$stage,'good'=>$good,'scrap'=>$scrap,
                 'consumption'=>$consumption,'laborCents'=>$laborCents,'overheadCents'=>$overheadCents];
             $history=$this->productionStageHistory($company,$row,$plan);
-            $old=$this->qaOperation($company,$ref);
-            if ($old && $old->status==='applied') {
+            $old=$history['applied'][$stage]??null;
+            if ($old) {
                 $this->require($action==='apply' && (int)$old->applied_by===$actor);
+                $stored=json_decode($old->plan,true,32,JSON_THROW_ON_ERROR);
+                if (isset($stored['input']['attempt'])) $input['attempt']=$stored['input']['attempt'];
                 return $this->qaStored($old,$company,$input,$expected)+['status'=>'stage_applied','qaLedgerChanged'=>false,'replayed'=>true];
             }
-            $this->require($row->status==='production_reserved');
+            $this->require($row->status==='production_reserved' && $stage===$history['next'] && $history['attempt']<=5);
+            $attempt=$history['attempt'];
+            $ref='SYN-VAL-PS-'.$suffix.'-'.$stage.($attempt===1?'':'-'.$attempt);
+            if ($attempt>1) $input['attempt']=$attempt;
+            $old=$history['pending'];
             $p=$this->productionStagePlan($company,$row,$plan,$history,$input);
             if ($old) $this->require($old->status==='approved' && $this->qaStored($old,$company,$input,$p['snapshot'])===$p);
             if (in_array($action,['preview','review'],true)) return $p;
@@ -1088,6 +1100,28 @@ final class SyntheticWarehouseTransfer
         });
     }
 
+    /** Revoke an unapplied stage approval, preserving the original immutable plan. */
+    public function qaCancelProductionStageApproval(int $company,int $actor,string $reference,int $stage,string $expected): array
+    {
+        $this->qaGuard();
+        $this->require((bool)preg_match('/^SYN-VAL-WO-[0-9]{1,12}$/D',$reference) &&
+            $stage>=1 && $stage<=40 && (bool)preg_match('/^[a-f0-9]{64}$/D',$expected));
+        return $this->transaction($company,$actor,'projects.approve',function() use($company,$actor,$reference,$stage,$expected) {
+            $this->guard($company,$actor,'inventory.read');
+            $row=$this->qaOperation($company,$reference);
+            $this->require($row!==null && $row->status==='production_reserved');
+            $plan=$this->productionStored($company,$row);
+            $h=$this->productionStageHistory($company,$row,$plan);
+            $pending=$h['pending'];
+            $this->require($h['next']===$stage && $pending!==null && hash_equals($pending->snapshot,$expected));
+            $this->require(DB::table('qa_valuation_operations')->where('id',$pending->id)->where('status','approved')
+                ->update(['status'=>'cancelled','updated_at'=>now()])===1);
+            $this->qaAudit($company,$actor,$pending->reference,'synthetic_inventory.production_stage_approval_cancelled',$expected);
+            return ['companyId'=>$company,'reference'=>$reference,'stage'=>$stage,'status'=>'cancelled',
+                'nextAttempt'=>$h['attempt']+1,'retryAvailable'=>$h['attempt']<5,'syntheticOnly'=>true,'posted'=>false];
+        });
+    }
+
     public function qaProductionProgress(int $company,int $actor,string $reference): array
     {
         $this->qaGuard();
@@ -1102,7 +1136,7 @@ final class SyntheticWarehouseTransfer
             return ['companyId'=>$company,'reference'=>$reference,'status'=>$row->status,'good'=>$h['good'],'scrap'=>$h['scrap'],
                 'remainingUnits'=>$plan['input']['units']-$h['good']-$h['scrap'],'consumed'=>$h['consumed'],
                 'cumulativeValue'=>$h['value'],'wipValue'=>$row->status==='production_completed'?0:$h['value'],
-                'nextStage'=>$h['next'],'pendingApproval'=>$h['pending']!==null,'syntheticOnly'=>true];
+                'nextStage'=>$h['next'],'nextAttempt'=>$h['attempt'],'pendingApproval'=>$h['pending']!==null,'syntheticOnly'=>true];
         });
     }
 
