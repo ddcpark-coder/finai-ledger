@@ -59,3 +59,6 @@ jobs:
 
       - name: Run production capacity schedule tests
         run: php artisan test tests/Unit/Production/CapacityScheduleTest.php --no-ansi --stop-on-failure
+
+      - name: Run production cost allocation tests
+        run: php artisan test tests/Unit/Production/ProductionCostAllocationTest.php --no-ansi --stop-on-failure

@@ -1049,6 +1049,47 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $v=$s->qaAvailability($company->id,$writer->id,$a,$warehouse,$location);
         $this->assertSame(30000,$v['available']);$this->assertSame(0,$v['reserved']);
         $this->assertSame(13850000000,$s->qaReadPosition($company->id,$writer->id,$output,$warehouse,$location)['value']);
+
+        // A direct-policy order still needs a distinct approver for above-norm material.
+        DB::table('company_document_approval_policies')->where('company_id',$company->id)->update([
+            'overrides'=>json_encode(['production_order'=>'direct']),'version'=>2]);
+        $dual=$this->actor($company,'excess-dual',['projects.write','projects.approve','projects.read','inventory.read','inventory.write']);
+        $r=[$company->id,$writer->id,$a,'receipt',$warehouse,$location,40000,125000,null,null,'SYN-VAL-406'];
+        $receipt=$s->qaPreview(...$r);$s->qaApply(...[...$r,$receipt['snapshot']]);
+        foreach ([[2,'402'],[1,'403']] as [$units,$suffix]) {
+            $order=[$company->id,$writer->id,$output,1,$units,$warehouse,$location,$map,0,0,'SYN-VAL-WO-'.$suffix];
+            $planned=$s->qaProductionOrder(...[...$order,'preview']);
+            $this->assertFalse($planned['requiresApproval']);
+            $s->qaProductionOrder(...[...$order,'plan',$planned['snapshot']]);
+            $s->qaProductionReservation($company->id,$writer->id,$order[10],$planned['snapshot'],'reserve');
+        }
+        $ref='SYN-VAL-WO-402';
+        $first=[$company->id,$writer->id,$ref,1,1,0,[50000,5000],0,0];
+        $this->denied(fn()=>$s->qaProductionStage(...[...$first,'preview']));
+        $tooMuch=$first;$tooMuch[6]=[50001,5000];
+        $this->denied(fn()=>$s->qaProductionStage(...[...$tooMuch,'preview',null,true]));
+        $p=$s->qaProductionStage(...[...$first,'preview',null,true]);
+        $this->assertSame([10000,0],$p['excessQuantity']);
+        $this->assertTrue($p['requiresIndependentExcessApproval']);
+        $this->denied(fn()=>$s->qaProductionStage(...[...$first,'apply',$p['snapshot'],true]));
+        $approve=$first;$approve[1]=$dual->id;
+        $s->qaProductionStage(...[...$approve,'approve',$p['snapshot'],true]);
+        $this->denied(fn()=>$s->qaProductionStage(...[...$approve,'apply',$p['snapshot'],true]));
+        $s->qaProductionStage(...[...$first,'apply',$p['snapshot'],true]);
+        $this->assertTrue($s->qaProductionStage(...[...$first,'apply',$p['snapshot'],true])['replayed']);
+        $this->denied(fn()=>$s->qaProductionStage(...[...$first,'apply',$p['snapshot']]));
+        $v=$s->qaAvailability($company->id,$writer->id,$a,$warehouse,$location);
+        $this->assertSame(20000,$v['quantity']);$this->assertSame(20000,$v['reserved']);$this->assertSame(0,$v['available']);
+        $progress=$s->qaProductionProgress($company->id,$writer->id,$ref);
+        $this->assertSame(6650000000,$progress['wipValue']);
+        $second=[$company->id,$writer->id,$ref,2,1,0,[0,5000],0,0];
+        $p=$s->qaProductionStage(...[...$second,'preview']);
+        $this->assertSame([10000,0],$p['materialQuantityVariance']);
+        $this->assertSame(7050000000,$p['cumulativeValue']);
+        $s->qaProductionStage(...[...$second,'apply',$p['snapshot']]);
+        $this->assertSame(20900000000,$s->qaReadPosition($company->id,$writer->id,$output,$warehouse,$location)['value']);
+        $v=$s->qaAvailability($company->id,$writer->id,$a,$warehouse,$location);
+        $this->assertSame(20000,$v['reserved']);$this->assertSame(0,$v['available']);
         foreach (['inventory_balances','inventory_movements','inventory_reservations','journals'] as $table)
             $this->assertDatabaseCount($table,0);
     }

@@ -214,7 +214,7 @@ final class SyntheticWarehouseTransfer
             $history=$this->productionStageHistory($company,$row,$plan);
             foreach ($plan['lines'] as $idx=>$line)
                 if ($line['product']===$product && $line['position']['warehouseId']===$place['warehouseId'] &&
-                    $line['position']['locationId']===$place['locationId']) $total+=$line['required']-$history['consumed'][$idx];
+                    $line['position']['locationId']===$place['locationId']) $total+=max(0,$line['required']-$history['consumed'][$idx]);
         }
         return $total;
     }
@@ -966,8 +966,14 @@ final class SyntheticWarehouseTransfer
                 $i['good']+$i['scrap']>0 && $good+$scrap+$i['good']+$i['scrap']<=$plan['input']['units'] &&
                 is_int($p['stageValue']??null) && $p['stageValue']>=0 && is_int($p['materialValue']??null) && $p['materialValue']>=0 &&
                 $p['materialValue']<=$p['stageValue']);
-            foreach ($i['consumption'] as $j=>$q)
-                $this->require(is_int($q) && $q>=0 && $q<=$plan['lines'][$j]['required']-$consumed[$j]);
+            $excess=false;
+            foreach ($i['consumption'] as $j=>$q) {
+                $this->require(is_int($q) && $q>=0 && $q<=StockValuation::MAX_QUANTITY-$consumed[$j]);
+                if ($q>max(0,$plan['lines'][$j]['required']-$consumed[$j])) $excess=true;
+            }
+            $this->require($excess?($i['allowExcess']??null)===true:!array_key_exists('allowExcess',$i));
+            if ($excess) $this->require($record->approved_by!==null &&
+                ($record->status!=='applied' || (int)$record->approved_by!==(int)$record->applied_by));
             if ($record->status==='cancelled') {
                 $this->require($record->applied_by===null && $record->approved_by!==null);
                 $attempt++;
@@ -999,22 +1005,27 @@ final class SyntheticWarehouseTransfer
         $this->require($good+$scrap<=$i['units']);
         $final=$good+$scrap===$i['units'];
         $this->require(($final || $input['stage']<40) && (!$final || $good>0));
-        $lines=[];$material=0;$variance=[];
+        $lines=[];$material=0;$variance=[];$excess=[];
         foreach ($plan['lines'] as $j=>$l) {
             $q=$input['consumption'][$j];
-            $left=$l['required']-$history['consumed'][$j];
-            $this->require($q<=$left);
+            $left=max(0,$l['required']-$history['consumed'][$j]);
+            $this->require($q<=StockValuation::MAX_QUANTITY-$history['consumed'][$j]);
+            $extra=max(0,$q-$left);
+            $excess[]=$extra;
             $this->productionPiece($company,$l['product']);
             $before=$this->qaPosition($company,$l['product'],$this->location($company,$l['position']['warehouseId'],$l['position']['locationId']));
             $reserved=$this->qaReserved($company,$l['product'],$before);
-            $this->require($reserved>=$left && $reserved<=$before['quantity']);
+            $this->require($reserved>=$left && $reserved<=$before['quantity'] &&
+                $extra<=$before['quantity']-$reserved);
             $issued=$q===0?['after'=>StockValuation::state($before['quantity'],$before['value']),'issuedValue'=>0]:
                 StockValuation::issue($before['quantity'],$before['value'],$q);
-            $this->require($issued['after']['quantity']>=$reserved-$q);
+            $this->require($issued['after']['quantity']>=$reserved-min($q,$left));
             $material+=$issued['issuedValue'];
             $variance[]=$history['consumed'][$j]+$q-$l['required'];
             $lines[]=['product'=>$l['product'],'before'=>$before,'after'=>$issued['after'],'consumed'=>$q,'value'=>$issued['issuedValue']];
         }
+        $hasExcess=max($excess)>0;
+        $this->require($hasExcess?($input['allowExcess']??null)===true:!array_key_exists('allowExcess',$input));
         $stageValue=$material+($input['laborCents']+$input['overheadCents'])*1000000;
         $total=$history['value']+$stageValue;
         $output=null;$after=null;
@@ -1031,11 +1042,12 @@ final class SyntheticWarehouseTransfer
             'final'=>$final,'outputProduct'=>$i['output'],'outputBefore'=>$output,'outputAfter'=>$after,
             'plannedValue'=>$plan['plannedTotalValue'],'costVariance'=>$final?$total-$plan['plannedTotalValue']:null,
             'syntheticOnly'=>true,'stockChanged'=>false,'posted'=>false];
+        if ($hasExcess) $body+=['excessQuantity'=>$excess,'requiresIndependentExcessApproval'=>true];
         return $body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
     }
 
     public function qaProductionStage(int $company,int $actor,string $reference,int $stage,int $good,int $scrap,array $consumption,
-        int $laborCents,int $overheadCents,string $action,?string $expected=null): array
+        int $laborCents,int $overheadCents,string $action,?string $expected=null,bool $allowExcess=false): array
     {
         $this->qaGuard();
         $this->require((bool)preg_match('/^SYN-VAL-WO-[0-9]{1,12}$/D',$reference) && $stage>=1 && $stage<=40 &&
@@ -1046,7 +1058,7 @@ final class SyntheticWarehouseTransfer
             (in_array($action,['preview','review'],true)?$expected===null:is_string($expected) && (bool)preg_match('/^[a-f0-9]{64}$/D',$expected)));
         foreach ($consumption as $q) $this->require(is_int($q) && $q>=0 && $q<=StockValuation::MAX_QUANTITY);
         $review=in_array($action,['review','approve'],true);
-        return $this->transaction($company,$actor,$review?'projects.approve':'projects.write',function() use($company,$actor,$reference,$stage,$good,$scrap,$consumption,$laborCents,$overheadCents,$action,$expected,$review) {
+        return $this->transaction($company,$actor,$review?'projects.approve':'projects.write',function() use($company,$actor,$reference,$stage,$good,$scrap,$consumption,$laborCents,$overheadCents,$action,$expected,$review,$allowExcess) {
             $this->guard($company,$actor,'inventory.read');
             if (!$review) $this->guard($company,$actor,'inventory.write');
             $row=$this->qaOperation($company,$reference);
@@ -1056,6 +1068,7 @@ final class SyntheticWarehouseTransfer
             $this->require(!$this->qaOperation($company,'SYN-VAL-PC-'.$suffix));
             $input=['reference'=>$reference,'planSnapshot'=>$row->snapshot,'stage'=>$stage,'good'=>$good,'scrap'=>$scrap,
                 'consumption'=>$consumption,'laborCents'=>$laborCents,'overheadCents'=>$overheadCents];
+            if ($allowExcess) $input['allowExcess']=true;
             $history=$this->productionStageHistory($company,$row,$plan);
             $old=$history['applied'][$stage]??null;
             if ($old) {
@@ -1075,14 +1088,15 @@ final class SyntheticWarehouseTransfer
             $this->require(hash_equals($p['snapshot'],$expected));
             $record=['company_id'=>$company,'reference'=>$ref,'snapshot'=>$expected,'plan'=>json_encode($p,JSON_THROW_ON_ERROR),
                 'created_at'=>now(),'updated_at'=>now()];
+            $requiresApproval=$plan['requiresApproval'] || $allowExcess;
             if ($action==='approve') {
-                $this->require($plan['requiresApproval']);
+                $this->require($requiresApproval);
                 if ($old) $this->require((int)$old->approved_by===$actor);
                 else DB::table('qa_valuation_operations')->insert($record+['status'=>'approved','approved_by'=>$actor]);
                 return $p+['status'=>'approved'];
             }
-            if ($plan['requiresApproval']) {
-                $this->require($old!==null);
+            if ($requiresApproval) {
+                $this->require($old!==null && (!$allowExcess || (int)$old->approved_by!==$actor));
                 $this->guard($company,(int)$old->approved_by,'projects.approve');
                 $this->guard($company,(int)$old->approved_by,'inventory.read');
             } else $this->require($old===null);
