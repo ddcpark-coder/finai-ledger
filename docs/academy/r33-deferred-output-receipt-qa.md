@@ -1,0 +1,7 @@
+# R3.3D5D – delni prevzem končnih izdelkov
+
+Izključno lokalni/testni SQLite QA z obema obstoječima zastavicama. Pri zadnji proizvodni fazi je mogoče izbrati deferOutput=true. Ta izbira je del posnetka in obstoječega postopka potrjevanja proizvodne faze. Poraba materiala je zaključena, rezervacije sproščene; dobri izdelki in skupna vrednost ostanejo v ločeni testni evidenci pendingOutputValue do prevzema. Med izvajanjem proizvodnje delni prevzem še ni dovoljen.
+
+qaProductionOutputReceipt omogoča preview/apply zaporednih prevzemov (do 100). Zahteva projects.write, inventory.read, inventory.write in veljavno avtorizacijo izvornega proizvodnega naloga. Prevzem je izvedba že potrjene zaključne faze, brez nove ločene odobritve; dodatne količine ali druga lokacija niso dovoljene. To pravilo je razvojna odločitev za sintetični pilot. Posnetek veže izvor, zaporedje, količino in stanje skladišča; ponovitev istega prevzema istega uporabnika ne spremeni evidence. Vrednost se izračuna kumulativno, s prenosom zaokrožitvenega ostanka; po zadnjem prevzemu je preostala vrednost nič. Normalni izmet se v tem pilotu absorbira v dobre izdelke. Nenormalni izmet ostaja informativna projekcija in se ne knjiži. Sprememba politike ali kosovnice lahko blokira nadaljnji prevzem; postopek obnove še ni implementiran.
+
+Brez dejanskih poslovnih knjižb, novih strežniških migracij, javnih poti ali UI. Testni scenarij: 70,50 EUR za 2 kosa, prevzem 1 + 1 po 35,25 EUR; vmes 35,25 EUR čakajoče vrednosti, na koncu nič. Namenski CI mora potrditi spremembe. Ročni poseg ni potreben.
