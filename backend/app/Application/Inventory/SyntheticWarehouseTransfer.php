@@ -1253,6 +1253,74 @@ final class SyntheticWarehouseTransfer
         });
     }
 
+    /** Synthetic resource master, one immutable revision current per company. */
+    private function resourceCurrent(int $company): ?object
+    {
+        $rows=DB::table('qa_valuation_operations')->where('company_id',$company)
+            ->where('reference','like','SYN-VAL-RC-%')->where('status','resource_active')
+            ->limit(2)->lockForUpdate()->get();
+        $this->require($rows->count()<=1);
+        return $rows->first();
+    }
+
+    private function resourceStored(int $company,object $row): array
+    {
+        $p=json_decode($row->plan,true,32,JSON_THROW_ON_ERROR);
+        $i=$p['input']??null;
+        $this->require(is_array($i) && is_int($i['version']??null) && $i['version']>=1 && $i['version']<=100 &&
+            $row->reference==='SYN-VAL-RC-'.$i['version'] && ($i['reference']??null)===$row->reference &&
+            $row->applied_by!==null && in_array($row->status,['resource_active','resource_archived'],true));
+        return $this->qaStored($row,$company,$i,$row->snapshot);
+    }
+
+    public function qaResourceCatalog(int $company,int $actor,array $centers,array $machines,string $action,
+        ?string $previous=null,?string $expected=null): array
+    {
+        $this->qaGuard();
+        $this->require(in_array($action,['preview','save'],true) &&
+            ($previous===null || (bool)preg_match('/^[a-f0-9]{64}$/D',$previous)) &&
+            ($action==='preview'?$expected===null:($expected!==null && (bool)preg_match('/^[a-f0-9]{64}$/D',$expected))));
+        return $this->transaction($company,$actor,'projects.write',function() use($company,$actor,$centers,$machines,$action,$previous,$expected) {
+            $this->guard($company,$actor,'inventory.read');
+            $catalog=\App\Domain\Production\ResourceCatalog::normalize($centers,$machines);
+            $current=$this->resourceCurrent($company);
+            $old=$current?$this->resourceStored($company,$current):null;
+            if ($action==='save' && $current && hash_equals($current->snapshot,$expected)) {
+                $this->require((int)$current->applied_by===$actor && $old['input']['previous']===$previous &&
+                    $old['input']['catalog']===$catalog);
+                return $old+['status'=>'resource_saved','replayed'=>true];
+            }
+            $this->require(($current?$current->snapshot:null)===$previous);
+            $version=($old['input']['version']??0)+1;
+            $this->require($version<=100);
+            $reference='SYN-VAL-RC-'.$version;
+            $this->require(!$this->qaOperation($company,$reference));
+            $input=['reference'=>$reference,'version'=>$version,'previous'=>$previous,'catalog'=>$catalog];
+            $body=['companyId'=>$company,'input'=>$input,'syntheticOnly'=>true,'booked'=>false];
+            $p=$body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
+            if ($action==='preview') return $p;
+            $this->require(hash_equals($p['snapshot'],$expected));
+            if ($current) $this->require(DB::table('qa_valuation_operations')->where('id',$current->id)
+                ->where('status','resource_active')->update(['status'=>'resource_archived','updated_at'=>now()])===1);
+            DB::table('qa_valuation_operations')->insert(['company_id'=>$company,'reference'=>$reference,
+                'snapshot'=>$expected,'plan'=>json_encode($p,JSON_THROW_ON_ERROR),'applied_by'=>$actor,
+                'status'=>'resource_active','created_at'=>now(),'updated_at'=>now()]);
+            $this->qaAudit($company,$actor,$reference,'synthetic_production.resources_saved',$expected);
+            return $p+['status'=>'resource_saved','replayed'=>false];
+        });
+    }
+
+    public function qaReadResourceCatalog(int $company,int $actor,?int $version=null): ?array
+    {
+        $this->qaGuard();
+        $this->require($version===null || ($version>=1 && $version<=100));
+        return $this->transaction($company,$actor,'projects.read',function() use($company,$actor,$version) {
+            $this->guard($company,$actor,'inventory.read');
+            $row=$version===null?$this->resourceCurrent($company):$this->qaOperation($company,'SYN-VAL-RC-'.$version);
+            return $row?$this->resourceStored($company,$row)+['status'=>$row->status]:null;
+        });
+    }
+
     /** Exactly one current synthetic calendar per company. Old versions remain immutable. */
     private function capacityCurrent(int $company): ?object
     {
@@ -1297,6 +1365,9 @@ final class SyntheticWarehouseTransfer
             $reference='SYN-VAL-CAL-'.$version;
             $this->require(!$this->qaOperation($company,$reference));
             $calendar=\App\Domain\Production\CapacityCalendar::project($days);
+            $catalogRow=$this->resourceCurrent($company);
+            $catalog=$catalogRow?$this->resourceStored($company,$catalogRow):null;
+            if ($catalog!==null) \App\Domain\Production\ResourceCatalog::validateCalendar($catalog['input']['catalog'],$calendar);
             $orders=[];
             foreach ($calendar['days'] as $day) {
                 foreach ($day['operations'] as $op) {
@@ -1314,6 +1385,7 @@ final class SyntheticWarehouseTransfer
             $input=['reference'=>$reference,'version'=>$version,'previous'=>$previous,'days'=>$days];
             $body=['companyId'=>$company,'input'=>$input,'calendar'=>$calendar,'orders'=>$orders,
                 'syntheticOnly'=>true,'booked'=>false,'posted'=>false];
+            if ($catalog!==null) $body+=['resourceSnapshot'=>$catalog['snapshot'],'resourceVersion'=>$catalog['input']['version']];
             $p=$body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
             if ($action==='preview') return $p;
             $this->require(hash_equals($p['snapshot'],$expected));
@@ -1337,6 +1409,34 @@ final class SyntheticWarehouseTransfer
             $row=$version===null?$this->capacityCurrent($company):$this->qaOperation($company,'SYN-VAL-CAL-'.$version);
             if (!$row) return null;
             return $this->capacityStored($company,$row)+['status'=>$row->status,'historicalProjection'=>true];
+        });
+    }
+
+    /** Read-only dashboard of saved schedule and current source state, not actual machine telemetry. */
+    public function qaProductionDashboard(int $company,int $actor): ?array
+    {
+        $this->qaGuard();
+        return $this->transaction($company,$actor,'projects.read',function() use($company,$actor) {
+            $this->guard($company,$actor,'inventory.read');
+            $row=$this->capacityCurrent($company);
+            if (!$row) return null;
+            $p=$this->capacityStored($company,$row);
+            $catalog=$this->resourceCurrent($company);
+            if ($catalog) $this->resourceStored($company,$catalog);
+            $sources=[];
+            foreach ($p['orders'] as $ref=>$source) {
+                $order=$this->qaOperation($company,$ref);
+                $this->require($order!==null);
+                $plan=$this->productionStored($company,$order);
+                $h=$this->productionStageHistory($company,$order,$plan);
+                $sources[]=['reference'=>$ref,'status'=>$order->status,'plannedUnits'=>$plan['input']['units'],
+                    'stagedGoodUnits'=>$h['good'],'stagedScrapUnits'=>$h['scrap'],
+                    'sourceChanged'=>$order->snapshot!==$source['snapshot'] || $order->status!==$source['status']];
+            }
+            return ['companyId'=>$company,'calendarSnapshot'=>$row->snapshot,
+                'resourceRevisionChanged'=>($p['resourceSnapshot']??null)!==($catalog?$catalog->snapshot:null),
+                'projection'=>\App\Domain\Production\CapacityDashboard::project($p['calendar']),
+                'orders'=>$sources,'syntheticOnly'=>true,'booked'=>false,'actualTelemetry'=>false];
         });
     }
 

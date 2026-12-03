@@ -204,3 +204,9 @@ PR #268 foundation run 47092869842 and artifact run 47092869781 passed; merged 8
 
 ## R3.3D4C/D5B candidate — excess consumption and cost allocation preview
 Local/testing SQLite QA only: explicit opt-in excess consumption, limited to free stock beyond outstanding reservations; clamp own remaining reservation to zero. Mandatory approval by a different actor even for direct company policy; hash binds input and current stock. Existing normative snapshots and replay contract retained. Per-component accumulated quantity bounded. Targeted integration test includes competing reservation, dual-role self-approval denial, replay, subsequent stage and exact final settlement. Separate pure completed-batch cost projection distinguishes illustrative normal and abnormal scrap and exact cumulative allocation of good-output value to partial receipts; no actual partial receipt, WIP release, ledger posting or accounting policy activation. No hosted migrations or public endpoints. CI pending. Persistent capacity plan, scheduling UI, partial receipt execution and validated scrap accounting remain pending. No operator action.
+
+## R3.3D5C/D5D — 2026-12-03
+PR #270 calendar: CI 47095709761 and 47095709831 success, merged b349a3254a89e57ec1d9a3861645c5eaa32f9f1a; API run 47096072198 job 144217501262 actual STAGE/PROMOTE PASS. PR #271 deferred output: CI 47096038867 and 47096038981 success, merged 396c72e6ff9202346bc5098d13be896d653ba2d0; deployment evidence to be recorded separately. No operator action.
+
+## R3.3D6A candidate — resource catalog and dashboard projection
+Immutable synthetic resource catalog revisions, current snapshot bound to new calendars when catalog exists, active machine/center and correct mapping, historical compatibility. Read-only schedule KPI/Gantt projection and source status comparison. Local/testing SQLite only; no actual telemetry, production booking, public UI or migration. Targeted integration tests pending. No operator action.
