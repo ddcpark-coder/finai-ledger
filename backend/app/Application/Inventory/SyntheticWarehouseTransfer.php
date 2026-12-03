@@ -1533,7 +1533,7 @@ final class SyntheticWarehouseTransfer
         $this->qaGuard();
         $this->require($calendarVersion>=1 && $calendarVersion<=100 &&
             (bool)preg_match('/^SYN-OP-[0-9]{1,12}$/D',$operation) && ($version===null || ($version>=1 && $version<=100)));
-        return $this->transaction($company,$actor,'projects.read',function() use($company,$calendarVersion,$operation,$version) {
+        return $this->transaction($company,$actor,'projects.read',function() use($company,$actor,$calendarVersion,$operation,$version) {
             $this->guard($company,$actor,'inventory.read');
             $row=$this->qaOperation($company,'SYN-VAL-CAL-'.$calendarVersion);
             if (!$row) return null;
