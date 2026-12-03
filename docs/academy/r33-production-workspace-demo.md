@@ -1,0 +1,5 @@
+# R3.3D6B – proizvodni koledar v aplikaciji
+
+V obstoječem demonstracijskem modulu Projekti → Delovni nalogi je nov Ganttov koledar. Izberite sintetični datum in stroj, kliknite operacijo v grafu ali tabeli, izberite novi datum, stroj in začetek ter potrdite Premakni demo operacijo. Trajanje ostane enako; premik zunaj izmene, čez odmor ali s prekrivanjem stroja, centra ali naloga se zavrne. KPI se izračunajo iz prikazanih operacij in izmen. Ponastavi demo obnovi začetne podatke. Menjava podjetja ponovno inicializira demo. Vmesnik uporablja obstoječe barvne tokene, vodoravno pomikanje časovnice in dostopne gumbe/obrazec.
+
+Tri fiksne sintetične datumske vrednosti, trije stroji, UTC. Samo lokalno stanje trenutne seje; brez lokalStorage, API, trajnega shranjevanja, resničnih podatkov ali knjiženja. Ne gre za povezavo z Laravel QA šifrantom in koledarjem. Premikanje prek obrazca, ne drag-and-drop. Prikazane minute so načrtovane, ne dejanske. Ciljni node testi in statični build prek PR workflow, brez namestitve ali skrivnosti v tem workflowu. Vizualni pregled v brskalniku še ni opravljen.
