@@ -1,0 +1,24 @@
+name: FinAI production workspace QA
+on:
+  pull_request:
+    paths:
+      - 'app/projects/ProductionScheduleDemo.jsx'
+      - 'app/projects/demoProductionSchedule.mjs'
+      - 'app/projects/ProjectsWorkspace.jsx'
+      - 'tests/demoProductionSchedule.test.mjs'
+      - 'docs/academy/r33-production-workspace-demo.md'
+      - '.github/workflows/production-workspace-qa.yml'
+permissions:
+  contents: read
+jobs:
+  production-workspace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test production schedule model
+        run: node --test tests/demoProductionSchedule.test.mjs
+      # Static build and package integrity are covered by the existing isolated-account CI.
