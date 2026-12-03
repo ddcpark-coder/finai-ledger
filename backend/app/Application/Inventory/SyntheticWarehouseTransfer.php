@@ -1004,7 +1004,8 @@ final class SyntheticWarehouseTransfer
         $good=$history['good']+$input['good'];$scrap=$history['scrap']+$input['scrap'];
         $this->require($good+$scrap<=$i['units']);
         $final=$good+$scrap===$i['units'];
-        $this->require(($final || $input['stage']<40) && (!$final || $good>0));
+        $defer=($input['deferOutput']??false)===true;
+        $this->require(($final || $input['stage']<40) && (!$final || $good>0) && (!$defer || $final));
         $lines=[];$material=0;$variance=[];$excess=[];
         foreach ($plan['lines'] as $j=>$l) {
             $q=$input['consumption'][$j];
@@ -1034,20 +1035,22 @@ final class SyntheticWarehouseTransfer
             $output=$this->qaPosition($company,$i['output'],$this->location($company,$i['warehouse'],$i['location']));
             $this->qaUnreserved($company,$i['output'],$output);
             $after=StockValuation::state($output['quantity']+$good*10000,$output['value']+$total);
+            if ($defer) $after=null;
         }
         $body=['companyId'=>$company,'input'=>$input,'lines'=>$lines,'materialValue'=>$material,'stageValue'=>$stageValue,
             'cumulativeMaterialValue'=>$history['material']+$material,'cumulativeValue'=>$total,
             'goodTotal'=>$good,'scrapTotal'=>$scrap,'remainingUnits'=>$i['units']-$good-$scrap,
-            'materialQuantityVariance'=>$variance,'wipBefore'=>$history['value'],'wipAfter'=>$final?0:$total,
+            'materialQuantityVariance'=>$variance,'wipBefore'=>$history['value'],'wipAfter'=>$final && !$defer?0:$total,
             'final'=>$final,'outputProduct'=>$i['output'],'outputBefore'=>$output,'outputAfter'=>$after,
             'plannedValue'=>$plan['plannedTotalValue'],'costVariance'=>$final?$total-$plan['plannedTotalValue']:null,
             'syntheticOnly'=>true,'stockChanged'=>false,'posted'=>false];
         if ($hasExcess) $body+=['excessQuantity'=>$excess,'requiresIndependentExcessApproval'=>true];
+        if ($defer) $body+=['deferredOutput'=>true,'pendingOutputValue'=>$total];
         return $body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
     }
 
     public function qaProductionStage(int $company,int $actor,string $reference,int $stage,int $good,int $scrap,array $consumption,
-        int $laborCents,int $overheadCents,string $action,?string $expected=null,bool $allowExcess=false): array
+        int $laborCents,int $overheadCents,string $action,?string $expected=null,bool $allowExcess=false,bool $deferOutput=false): array
     {
         $this->qaGuard();
         $this->require((bool)preg_match('/^SYN-VAL-WO-[0-9]{1,12}$/D',$reference) && $stage>=1 && $stage<=40 &&
@@ -1058,17 +1061,18 @@ final class SyntheticWarehouseTransfer
             (in_array($action,['preview','review'],true)?$expected===null:is_string($expected) && (bool)preg_match('/^[a-f0-9]{64}$/D',$expected)));
         foreach ($consumption as $q) $this->require(is_int($q) && $q>=0 && $q<=StockValuation::MAX_QUANTITY);
         $review=in_array($action,['review','approve'],true);
-        return $this->transaction($company,$actor,$review?'projects.approve':'projects.write',function() use($company,$actor,$reference,$stage,$good,$scrap,$consumption,$laborCents,$overheadCents,$action,$expected,$review,$allowExcess) {
+        return $this->transaction($company,$actor,$review?'projects.approve':'projects.write',function() use($company,$actor,$reference,$stage,$good,$scrap,$consumption,$laborCents,$overheadCents,$action,$expected,$review,$allowExcess,$deferOutput) {
             $this->guard($company,$actor,'inventory.read');
             if (!$review) $this->guard($company,$actor,'inventory.write');
             $row=$this->qaOperation($company,$reference);
-            $this->require($row!==null && in_array($row->status,['production_reserved','production_completed'],true));
+            $this->require($row!==null && in_array($row->status,['production_reserved','production_receiving','production_completed'],true));
             $plan=$this->productionStored($company,$row);
             $suffix=substr($reference,strlen('SYN-VAL-WO-'));
             $this->require(!$this->qaOperation($company,'SYN-VAL-PC-'.$suffix));
             $input=['reference'=>$reference,'planSnapshot'=>$row->snapshot,'stage'=>$stage,'good'=>$good,'scrap'=>$scrap,
                 'consumption'=>$consumption,'laborCents'=>$laborCents,'overheadCents'=>$overheadCents];
             if ($allowExcess) $input['allowExcess']=true;
+            if ($deferOutput) $input['deferOutput']=true;
             $history=$this->productionStageHistory($company,$row,$plan);
             $old=$history['applied'][$stage]??null;
             if ($old) {
@@ -1102,9 +1106,9 @@ final class SyntheticWarehouseTransfer
             } else $this->require($old===null);
             foreach ($p['lines'] as $l) $this->qaSavePosition($company,$l['product'],$l['before'],$l['after']);
             if ($p['final']) {
-                $this->qaSavePosition($company,$p['outputProduct'],$p['outputBefore'],$p['outputAfter']);
+                if (!$deferOutput) $this->qaSavePosition($company,$p['outputProduct'],$p['outputBefore'],$p['outputAfter']);
                 $this->require(DB::table('qa_valuation_operations')->where('id',$row->id)->where('status','production_reserved')
-                    ->update(['status'=>'production_completed','updated_at'=>now()])===1);
+                    ->update(['status'=>$deferOutput?'production_receiving':'production_completed','updated_at'=>now()])===1);
             }
             if ($old) $this->require(DB::table('qa_valuation_operations')->where('id',$old->id)->where('status','approved')
                 ->update(['status'=>'applied','applied_by'=>$actor,'updated_at'=>now()])===1);
@@ -1136,6 +1140,93 @@ final class SyntheticWarehouseTransfer
         });
     }
 
+    /** Deferred output must come from the final immutable applied stage. */
+    private function deferredOutput(int $company,object $row,array $plan,array $h): ?array
+    {
+        $last=$h['applied'][$h['next']-1]??null;
+        if (!$last) return null;
+        $p=json_decode($last->plan,true,32,JSON_THROW_ON_ERROR);
+        $i=$p['input']??null;
+        if (($i['deferOutput']??false)!==true) return null;
+        $this->qaStored($last,$company,$i,$last->snapshot);
+        $this->require($p['final']===true && $p['deferredOutput']===true &&
+            $h['good']>0 && $h['good']+$h['scrap']===$plan['input']['units'] &&
+            $p['pendingOutputValue']===$h['value'] && $p['outputAfter']===null && $h['pending']===null);
+        return ['snapshot'=>$last->snapshot,'good'=>$h['good'],'scrap'=>$h['scrap'],'value'=>$h['value']];
+    }
+
+    private function outputReceiptHistory(int $company,object $row,array $source): array
+    {
+        $prefix='SYN-VAL-PR-'.substr($row->reference,strlen('SYN-VAL-WO-')).'-';
+        $rows=DB::table('qa_valuation_operations')->where('company_id',$company)->where('reference','like',$prefix.'%')
+            ->orderBy('id')->limit(101)->lockForUpdate()->get();
+        $this->require($rows->count()<=100);
+        $received=0;$value=0;$next=1;$records=[];
+        foreach ($rows as $record) {
+            $p=json_decode($record->plan,true,32,JSON_THROW_ON_ERROR);$i=$p['input']??null;
+            $this->require(is_array($i) && $record->reference===$prefix.$next && $record->status==='applied' &&
+                $record->applied_by!==null && ($i['reference']??null)===$row->reference &&
+                ($i['sourceSnapshot']??null)===$source['snapshot'] && ($i['batch']??null)===$next &&
+                is_int($i['units']??null) && $i['units']>0 && $i['units']<=$source['good']-$received);
+            $this->qaStored($record,$company,$i,$record->snapshot);
+            $allocation=\App\Domain\Production\ProductionCostAllocation::project($source['value'],$source['good'],
+                $source['scrap'],0,$received,$i['units']);
+            $this->require(($p['allocation']??null)===$allocation);
+            $received+=$i['units'];$value+=$allocation['receiptValue'];$records[$next]=$record;$next++;
+        }
+        $this->require(($row->status==='production_completed')===($received===$source['good']));
+        return ['received'=>$received,'value'=>$value,'next'=>$next,'records'=>$records];
+    }
+
+    /** Fixed-value partial receipt of completed deferred synthetic output. */
+    public function qaProductionOutputReceipt(int $company,int $actor,string $reference,int $batch,int $units,
+        string $action,?string $expected=null): array
+    {
+        $this->qaGuard();
+        $this->require((bool)preg_match('/^SYN-VAL-WO-[0-9]{1,12}$/D',$reference) &&
+            $batch>=1 && $batch<=100 && $units>=1 && $units<=10000 &&
+            in_array($action,['preview','apply'],true) &&
+            ($action==='preview'?$expected===null:($expected!==null && (bool)preg_match('/^[a-f0-9]{64}$/D',$expected))));
+        return $this->transaction($company,$actor,'projects.write',function() use($company,$actor,$reference,$batch,$units,$action,$expected) {
+            $this->guard($company,$actor,'inventory.read');$this->guard($company,$actor,'inventory.write');
+            $row=$this->qaOperation($company,$reference);
+            $this->require($row!==null && in_array($row->status,['production_receiving','production_completed'],true));
+            $plan=$this->productionStored($company,$row);
+            $h=$this->productionStageHistory($company,$row,$plan);
+            $source=$this->deferredOutput($company,$row,$plan,$h);
+            $this->require($source!==null);
+            $history=$this->outputReceiptHistory($company,$row,$source);
+            $input=['reference'=>$reference,'sourceSnapshot'=>$source['snapshot'],'batch'=>$batch,'units'=>$units];
+            $old=$history['records'][$batch]??null;
+            if ($old) {
+                $this->require($action==='apply' && (int)$old->applied_by===$actor);
+                return $this->qaStored($old,$company,$input,$expected)+['status'=>'receipt_applied','replayed'=>true,'qaLedgerChanged'=>false];
+            }
+            $this->require($row->status==='production_receiving' && $batch===$history['next']);
+            $this->productionCurrentAuthorization($company,$row,$plan);
+            $allocation=\App\Domain\Production\ProductionCostAllocation::project($source['value'],$source['good'],
+                $source['scrap'],0,$history['received'],$units);
+            $this->require($batch<100 || $allocation['remainingGoodUnits']===0);
+            $i=$plan['input'];$this->productionPiece($company,$i['output']);
+            $before=$this->qaPosition($company,$i['output'],$this->location($company,$i['warehouse'],$i['location']));
+            $this->qaUnreserved($company,$i['output'],$before);
+            $after=StockValuation::state($before['quantity']+$units*10000,$before['value']+$allocation['receiptValue']);
+            $body=['companyId'=>$company,'input'=>$input,'allocation'=>$allocation,'outputProduct'=>$i['output'],
+                'before'=>$before,'after'=>$after,'syntheticOnly'=>true,'stockChanged'=>false,'posted'=>false];
+            $p=$body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
+            if ($action==='preview') return $p;
+            $this->require(hash_equals($p['snapshot'],$expected));
+            $this->qaSavePosition($company,$i['output'],$before,$after);
+            if ($allocation['remainingGoodUnits']===0) $this->require(DB::table('qa_valuation_operations')->where('id',$row->id)
+                ->where('status','production_receiving')->update(['status'=>'production_completed','updated_at'=>now()])===1);
+            $ref='SYN-VAL-PR-'.substr($reference,strlen('SYN-VAL-WO-')).'-'.$batch;
+            DB::table('qa_valuation_operations')->insert(['company_id'=>$company,'reference'=>$ref,'snapshot'=>$expected,
+                'plan'=>json_encode($p,JSON_THROW_ON_ERROR),'status'=>'applied','applied_by'=>$actor,'created_at'=>now(),'updated_at'=>now()]);
+            $this->qaAudit($company,$actor,$ref,'synthetic_inventory.production_output_received',$expected);
+            return $p+['status'=>'receipt_applied','replayed'=>false,'qaLedgerChanged'=>true];
+        });
+    }
+
     public function qaProductionProgress(int $company,int $actor,string $reference): array
     {
         $this->qaGuard();
@@ -1143,14 +1234,22 @@ final class SyntheticWarehouseTransfer
         return $this->transaction($company,$actor,'projects.read',function() use($company,$actor,$reference) {
             $this->guard($company,$actor,'inventory.read');
             $row=$this->qaOperation($company,$reference);
-            $this->require($row!==null && in_array($row->status,['production_reserved','production_completed'],true) &&
+            $this->require($row!==null && in_array($row->status,['production_reserved','production_receiving','production_completed'],true) &&
                 !$this->qaOperation($company,'SYN-VAL-PC-'.substr($reference,strlen('SYN-VAL-WO-'))));
             $plan=$this->productionStored($company,$row);
             $h=$this->productionStageHistory($company,$row,$plan);
-            return ['companyId'=>$company,'reference'=>$reference,'status'=>$row->status,'good'=>$h['good'],'scrap'=>$h['scrap'],
+            $source=$this->deferredOutput($company,$row,$plan,$h);
+            $receipt=$source?$this->outputReceiptHistory($company,$row,$source):null;
+            $result=['companyId'=>$company,'reference'=>$reference,'status'=>$row->status,'good'=>$h['good'],'scrap'=>$h['scrap'],
                 'remainingUnits'=>$plan['input']['units']-$h['good']-$h['scrap'],'consumed'=>$h['consumed'],
                 'cumulativeValue'=>$h['value'],'wipValue'=>$row->status==='production_completed'?0:$h['value'],
                 'nextStage'=>$h['next'],'nextAttempt'=>$h['attempt'],'pendingApproval'=>$h['pending']!==null,'syntheticOnly'=>true];
+            if ($receipt!==null) {
+                $result['wipValue']=$source['value']-$receipt['value'];
+                $result+=['receivedUnits'=>$receipt['received'],'remainingOutputUnits'=>$source['good']-$receipt['received'],
+                    'pendingOutputValue'=>$result['wipValue'],'nextReceipt'=>$receipt['next']];
+            }
+            return $result;
         });
     }
 
