@@ -28,11 +28,21 @@ return new class extends Migration {
             $table->string('item_reference', 32)->nullable();
             $table->unique(['company_id', 'account_ref', 'transaction_ref'], 'qa_bank_transactions_identity');
         });
+        Schema::create('qa_bank_confirmations', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('bank_transaction_id')->constrained('qa_bank_transactions')->unique();
+            $table->foreignId('actor_id')->constrained('users');
+            $table->date('as_of');
+            $table->string('snapshot', 64);
+            $table->text('evidence');
+            $table->timestamp('created_at');
+        });
     }
 
     public function down(): void
     {
         $this->requireIsolatedTest();
+        Schema::dropIfExists('qa_bank_confirmations');
         Schema::dropIfExists('qa_bank_transactions');
     }
 };

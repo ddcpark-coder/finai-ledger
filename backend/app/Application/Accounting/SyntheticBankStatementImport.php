@@ -7,7 +7,7 @@ namespace App\Application\Accounting;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 
-/** Bounded QA-only import and read-only suggestions; never creates a payment, allocation, or journal. */
+/** Bounded QA-only import and QA confirmation evidence; never creates a payment, allocation, or journal. */
 final class SyntheticBankStatementImport
 {
     /** @param list<array{transactionId:string,bookedOn:string,amountCents:int,reference?:string}> $rows */
@@ -63,7 +63,8 @@ final class SyntheticBankStatementImport
                 'company_id' => $company, 'account_ref' => $account, 'transaction_ref' => $transaction,
             ])->first();
             // The import fixture is EUR-only. This slice suggests positive receipts only.
-            if ($row === null || (int) $row->amount_cents <= 0 || $row->item_reference === null || $row->booked_on > $asOf) {
+            if ($row === null || (int) $row->amount_cents <= 0 || $row->item_reference === null || $row->booked_on > $asOf
+                || DB::table('qa_bank_confirmations')->where('bank_transaction_id', $row->id)->exists()) {
                 return null;
             }
 
@@ -90,8 +91,13 @@ final class SyntheticBankStatementImport
                 return null;
             }
 
-            return [
+            $proposal = [
+                'companyId' => $company,
+                'actorId' => $actor,
+                'account' => $account,
+                'asOf' => $asOf,
                 'transactionId' => $transaction,
+                'bookedOn' => $row->booked_on,
                 'openItemId' => $item['id'],
                 'reference' => $item['reference'],
                 'currency' => 'EUR',
@@ -99,6 +105,54 @@ final class SyntheticBankStatementImport
                 'openBalanceCents' => $item['remainingCents'],
                 'projectedRemainingCents' => $item['remainingCents'] - $amount,
             ];
+            return $proposal + ['snapshot' => hash('sha256', json_encode($proposal, JSON_THROW_ON_ERROR))];
+        });
+    }
+
+    /** Explicit confirmation stores evidence only, not a reservation or financial record. */
+    public function confirm(int $company, int $actor, string $account, string $transaction, string $asOf, string $snapshot): array
+    {
+        $this->requireEnabledWriter($company, $actor);
+        if (! config('finai.synthetic_open_item_settlement_enabled', false)
+            || ! preg_match('/^[a-f0-9]{64}$/D', $snapshot) || ! $this->validDate($asOf)) {
+            throw new DomainException('Invalid synthetic confirmation.');
+        }
+
+        return DB::transaction(function () use ($company, $actor, $account, $transaction, $asOf, $snapshot): array {
+            $row = DB::table('qa_bank_transactions')->where([
+                'company_id' => $company, 'account_ref' => $account, 'transaction_ref' => $transaction,
+            ])->first();
+            if ($row === null) {
+                throw new DomainException('Synthetic confirmation transaction unavailable.');
+            }
+
+            $existing = DB::table('qa_bank_confirmations')->where('bank_transaction_id', $row->id)->first();
+            if ($existing !== null) {
+                if ((int) $existing->actor_id !== $actor || $existing->as_of !== $asOf
+                    || ! hash_equals($existing->snapshot, $snapshot)) {
+                    throw new DomainException('Synthetic transaction already has distinct confirmation evidence.');
+                }
+                return ['confirmationId' => (int) $existing->id, 'replayed' => true, 'posted' => false];
+            }
+
+            $proposal = $this->suggest($company, $actor, $account, $transaction, $asOf);
+            if ($proposal === null || ! hash_equals($proposal['snapshot'], $snapshot)) {
+                throw new DomainException('Synthetic bank proposal is no longer valid.');
+            }
+
+            $now = now();
+            $confirmationId = DB::table('qa_bank_confirmations')->insertGetId([
+                'bank_transaction_id' => $row->id, 'actor_id' => $actor, 'as_of' => $asOf,
+                'snapshot' => $snapshot, 'evidence' => json_encode($proposal, JSON_THROW_ON_ERROR), 'created_at' => $now,
+            ]);
+            DB::table('audit_logs')->insert([
+                'company_id' => $company, 'actor_user_id' => $actor,
+                'event_type' => 'synthetic_bank.confirmation_recorded', 'entity_type' => 'qa_bank_confirmation',
+                'entity_id' => (string) $confirmationId, 'metadata' => json_encode(['snapshot' => $snapshot], JSON_THROW_ON_ERROR),
+                'created_at' => $now,
+            ]);
+
+            return ['confirmationId' => (int) $confirmationId, 'replayed' => false, 'posted' => false];
         });
     }
 

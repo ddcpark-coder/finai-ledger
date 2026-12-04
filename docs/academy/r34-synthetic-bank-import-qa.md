@@ -23,7 +23,13 @@ ambiguous, incompatible, future-dated, or over-balance transaction stays
 unassigned. Amounts alone never select a match. Suggestions are independent,
 read-only projections, not reservations or accounting entries.
 
-`cd backend && php artisan test --filter=test_bank_import_suggests_only_a_unique_exact_receivable_without_allocating`
+`cd backend && php artisan test --filter=test_synthetic_bank_match_confirmation_records_evidence_without_allocating`
 
-Manual confirmation, payable suggestions, bank feeds and posting are not
-implemented.
+An explicit confirmation must present the exact snapshot for the same
+operator, company, transaction, account and business date. The current
+proposal is recomputed before recording immutable QA evidence and an audit
+event in a single transaction. Same-operator exact replay returns the prior
+evidence; changed or stale requests are denied. Confirmation does not reserve
+the balance, allocate payment or create a journal.
+
+Payable suggestions, bank feeds and posting are not implemented.

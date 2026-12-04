@@ -164,7 +164,7 @@ final class SyntheticOpenItemSettlementTest extends TestCase
         $this->denied(fn()=>$s->ageing($company,$actor,[$one],'2026-12-04'));
     }
 
-    public function test_bank_import_suggests_only_a_unique_exact_receivable_without_allocating(): void
+    public function test_synthetic_bank_match_confirmation_records_evidence_without_allocating(): void
     {
         config(['finai.synthetic_bank_statement_import_enabled' => true]);
         $this->artisan('migrate', ['--path' => 'tests/fixtures/bank-import-migrations/2026_12_04_000001_create_qa_bank_transactions.php',
@@ -189,7 +189,7 @@ final class SyntheticOpenItemSettlementTest extends TestCase
             'amountCents' => $amount, 'reference' => $reference];
         $s->import($company, $actor, 'SYN-BANK-1', [
             $row(21, 6000, '  syn-oi-21  '), $row(22, 13000, 'SYN-OI-21'),
-            $row(23, -6000, 'SYN-OI-21'), $row(24, 6000, 'SYN-OI-99'),
+            $row(23, -6000, 'SYN-OI-21'), $row(24, 6000, 'SYN-OI-99'), $row(27, 6000, 'SYN-OI-21'),
         ]);
         $suggest = fn ($n) => $s->suggest($company, $actor, 'SYN-BANK-1', "SYN-TXN-$n", '2026-12-04');
 
@@ -202,6 +202,18 @@ final class SyntheticOpenItemSettlementTest extends TestCase
         $this->assertNull($suggest(23)); // Outflow, not a receipt.
         $this->assertNull($suggest(24)); // No exact reference.
         $this->assertNull($suggest(25)); // Transaction not imported.
+        $this->assertDatabaseCount('qa_bank_confirmations', 0);
+        $confirm = fn ($n, $snapshot) => $s->confirm($company, $actor, 'SYN-BANK-1', "SYN-TXN-$n", '2026-12-04', $snapshot);
+        $this->denied(fn () => $confirm(27, $match['snapshot'])); // Wrong transaction identity.
+        $secondMatch = $suggest(27);
+        $saved = $confirm(27, $secondMatch['snapshot']);
+        $this->assertFalse($saved['replayed']);
+        $this->assertFalse($saved['posted']);
+        $replay = $confirm(27, $secondMatch['snapshot']);
+        $this->assertTrue($replay['replayed']);
+        $this->assertSame($saved['confirmationId'], $replay['confirmationId']);
+        $this->assertNull($suggest(27));
+        $this->denied(fn () => $confirm(27, $match['snapshot']));
 
         // Existing synthetic QA allocation changes available balance; no bank suggestion is applied.
         $payment = $this->journal($company, $actor, $year, $period, $ar, $offset, 'SYN-PAY-24',
@@ -210,6 +222,7 @@ final class SyntheticOpenItemSettlementTest extends TestCase
         $plan = $settlement->allocate($company, $actor, $expected, $payment, 8000, 'SYN-SET-21', 'preview');
         $settlement->allocate($company, $actor, $expected, $payment, 8000, 'SYN-SET-21', 'apply', $plan['snapshot']);
         $this->assertNull($suggest(21)); // 60 EUR exceeds the actual 40 EUR remaining.
+        $this->denied(fn () => $confirm(21, $match['snapshot']));
         $s->import($company, $actor, 'SYN-BANK-1', [$row(26, 3000, 'SYN-OI-21')]);
         $this->assertSame(1000, $suggest(26)['projectedRemainingCents']);
 
@@ -218,6 +231,11 @@ final class SyntheticOpenItemSettlementTest extends TestCase
         $this->assertNull($suggest(21));
         $this->assertDatabaseCount('qa_open_item_allocations', 1);
         $this->assertDatabaseCount('journals', 4);
+        $this->assertDatabaseCount('qa_bank_confirmations', 1);
+        $this->assertSame(1, DB::table('audit_logs')->where('company_id', $company)
+            ->where('actor_user_id', $actor)->where('event_type', 'synthetic_bank.confirmation_recorded')->count());
+        $this->assertDatabaseHas('qa_bank_confirmations', ['id' => $saved['confirmationId'],
+            'actor_id' => $actor, 'snapshot' => $secondMatch['snapshot']]);
         $this->assertDatabaseHas('open_items', ['id' => $expected, 'open_amount' => 120, 'status' => 'open']);
     }
 }
