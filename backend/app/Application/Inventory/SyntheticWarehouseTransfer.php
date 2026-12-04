@@ -1686,9 +1686,19 @@ final class SyntheticWarehouseTransfer
     /** Read-only cumulative reconciliation, not an incremental journal or posting instruction. */
     public function qaProductionJournalProjection(int $company,int $actor,string $reference): array
     {
+        return $this->qaProductionJournalView($company,$actor,$reference,false);
+    }
+
+    public function qaProductionJournalEvents(int $company,int $actor,string $reference): array
+    {
+        return $this->qaProductionJournalView($company,$actor,$reference,true);
+    }
+
+    private function qaProductionJournalView(int $company,int $actor,string $reference,bool $includeEvents): array
+    {
         $this->qaGuard();
         $this->require((bool)preg_match('/^SYN-VAL-WO-[0-9]{1,12}$/D',$reference));
-        return $this->transaction($company,$actor,'projects.read',function() use($company,$actor,$reference) {
+        return $this->transaction($company,$actor,'projects.read',function() use($company,$actor,$reference,$includeEvents) {
             $this->guard($company,$actor,'inventory.read');
             $this->guard($company,$actor,\App\Domain\Identity\Permission::LedgerPost->value);
             $row=$this->qaOperation($company,$reference);
@@ -1696,7 +1706,7 @@ final class SyntheticWarehouseTransfer
             $plan=$this->productionStored($company,$row);
             $history=$this->productionStageHistory($company,$row,$plan);
             $completion=$this->qaOperation($company,'SYN-VAL-PC-'.substr($reference,strlen('SYN-VAL-WO-')));
-            $labor=0;$overhead=0;$material=$history['material'];$total=$history['value'];$received=0;$sources=[];
+            $labor=0;$overhead=0;$material=$history['material'];$total=$history['value'];$received=0;$sources=[];$eventSources=[];
             if ($completion && $completion->status==='applied') {
                 $this->require($row->status==='production_completed' && !$history['hasRecords'] && $completion->applied_by!==null);
                 $p=json_decode($completion->plan,true,32,JSON_THROW_ON_ERROR);$i=$p['input'];
@@ -1704,18 +1714,28 @@ final class SyntheticWarehouseTransfer
                 $this->require($i['reference']===$reference && $i['planSnapshot']===$row->snapshot);
                 $material=$p['materialValue'];$total=$p['actualValue'];$received=$total;
                 $labor=$i['laborCents'];$overhead=$i['overheadCents'];$sources[]=$completion->snapshot;
+                $eventSources[]=['reference'=>$completion->reference,'snapshot'=>$completion->snapshot,'kind'=>'completion',
+                    'materialValue'=>$material,'laborCents'=>$labor,'overheadCents'=>$overhead,'totalValue'=>$total,'receivedValue'=>$total];
             } else {
                 $this->require($completion===null || ($completion->status==='approved' && !$history['hasRecords'] &&
                     $row->status==='production_reserved'));
                 foreach ($history['applied'] as $stage) {
                     $p=json_decode($stage->plan,true,32,JSON_THROW_ON_ERROR);
                     $labor+=$p['input']['laborCents'];$overhead+=$p['input']['overheadCents'];$sources[]=$stage->snapshot;
+                    $eventSources[]=['reference'=>$stage->reference,'snapshot'=>$stage->snapshot,'kind'=>'stage',
+                        'materialValue'=>$p['materialValue'],'laborCents'=>$p['input']['laborCents'],'overheadCents'=>$p['input']['overheadCents'],
+                        'totalValue'=>$p['stageValue'],'receivedValue'=>$p['final'] && !($p['deferredOutput']??false)?$p['cumulativeValue']:0];
                 }
                 $deferred=$this->deferredOutput($company,$row,$plan,$history);
                 if ($deferred!==null) {
                     $receipts=$this->outputReceiptHistory($company,$row,$deferred);
                     $received=$receipts['value'];
-                    foreach ($receipts['records'] as $receipt) $sources[]=$receipt->snapshot;
+                    foreach ($receipts['records'] as $receipt) {
+                        $sources[]=$receipt->snapshot;
+                        $rp=json_decode($receipt->plan,true,32,JSON_THROW_ON_ERROR);
+                        $eventSources[]=['reference'=>$receipt->reference,'snapshot'=>$receipt->snapshot,'kind'=>'receipt',
+                            'materialValue'=>0,'laborCents'=>0,'overheadCents'=>0,'totalValue'=>0,'receivedValue'=>$rp['allocation']['receiptValue']];
+                    }
                 } elseif ($row->status==='production_completed') {
                     $this->require($history['good']>0 && $history['good']+$history['scrap']===$plan['input']['units']);
                     $received=$total;
@@ -1724,6 +1744,11 @@ final class SyntheticWarehouseTransfer
             $body=['companyId'=>$company,'reference'=>$reference,'orderSnapshot'=>$row->snapshot,'status'=>$row->status,
                 'sourceSnapshots'=>$sources,'projection'=>\App\Domain\Production\ProductionJournalProjection::project(
                     $material,$labor,$overhead,$total,$received),'accountMappingVerified'=>false,'posted'=>false];
+            if ($includeEvents) {
+                $events=\App\Domain\Production\ProductionJournalEvents::project($company,$reference,$row->snapshot,$eventSources);
+                $this->require($events['projection']===$body['projection']);
+                $body['events']=$events['events'];$body['lastEvent']=$events['lastEvent'];
+            }
             return $body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
         });
     }
