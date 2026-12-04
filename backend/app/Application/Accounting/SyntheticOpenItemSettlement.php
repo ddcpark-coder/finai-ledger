@@ -116,7 +116,7 @@ final class SyntheticOpenItemSettlement
                 ($p['amountCents']??null)===(int)$r->cents && (int)$r->cents>0 &&
                 $this->hash($p)===$r->snapshot);
             $snapshots[]=$r->snapshot;
-            $date=$this->date($p['payment']['postingDate']);
+            $date=$this->date($p['effectiveDate']??$p['payment']['postingDate']);
             $rev=$this->reversal($company,$r);
             if ($rev!==null) {
                 $snapshots[]=$rev['snapshot'];
@@ -138,13 +138,16 @@ final class SyntheticOpenItemSettlement
 
     /** Preview/apply one partial allocation, not an actual bank reconciliation or posting. */
     public function allocate(int $company,int $actor,int $itemId,int $paymentId,int $amount,string $reference,
-        string $action,?string $expected=null): array
+        string $action,?string $expected=null,?string $effectiveDate=null,?int $yearId=null,?int $periodId=null): array
     {
+        $this->require(($effectiveDate===null && $yearId===null && $periodId===null) ||
+            ($effectiveDate!==null && $yearId!==null && $periodId!==null));
+        if ($effectiveDate!==null) $this->date($effectiveDate);
         $this->require($amount>0 && $amount<=1000000000000 &&
             (bool)preg_match('/^SYN-SET-[0-9]{1,12}$/D',$reference) &&
             in_array($action,['preview','apply'],true) &&
             ($action==='preview'?$expected===null:($expected!==null && (bool)preg_match('/^[a-f0-9]{64}$/D',$expected))));
-        return $this->transaction($company,$actor,function() use($company,$actor,$itemId,$paymentId,$amount,$reference,$action,$expected) {
+        return $this->transaction($company,$actor,function() use($company,$actor,$itemId,$paymentId,$amount,$reference,$action,$expected,$effectiveDate,$yearId,$periodId) {
             $item=$this->item($company,$itemId);$payment=$this->entry($company,$paymentId,'payment');
             $this->require($item['source']['accountId']===$payment['accountId'] &&
                 $item['source']['counterparty']===$payment['counterparty'] &&
@@ -156,17 +159,23 @@ final class SyntheticOpenItemSettlement
                 $this->require($action==='apply' && (int)$prior->actor_id===$actor &&
                     (int)$prior->open_item_id===$itemId && (int)$prior->payment_entry_id===$paymentId &&
                     (int)$prior->cents===$amount && hash_equals($prior->snapshot,$expected));
-                return json_decode($prior->plan,true,32,JSON_THROW_ON_ERROR)+['snapshot'=>$prior->snapshot,'replayed'=>true,
+                $old=json_decode($prior->plan,true,32,JSON_THROW_ON_ERROR);
+                $this->require(($old['effectiveDate']??null)===$effectiveDate &&
+                    ($old['yearId']??null)===$yearId && ($old['periodId']??null)===$periodId);
+                return $old+['snapshot'=>$prior->snapshot,'replayed'=>true,
                     'reversed'=>$this->reversal($company,$prior)!==null];
             }
-            $period=LedgerPostingGuard::openPeriod($company,$payment['yearId'],$payment['periodId']);
-            $this->require($payment['postingDate']>=$period->starts_on && $payment['postingDate']<=$period->ends_on &&
+            $date=$effectiveDate??$payment['postingDate'];
+            $period=LedgerPostingGuard::openPeriod($company,$yearId??$payment['yearId'],$periodId??$payment['periodId']);
+            $this->require($date>=$period->starts_on && $date<=$period->ends_on && $date>=$payment['postingDate'] &&
+                $date>=($ih['latestDate']??$date) && $date>=($ph['latestDate']??$date) &&
                 $amount<=$ih['remaining'] && $amount<=$ph['remaining'] &&
                 $ih['count']<100 && $ph['count']<100);
             $body=['companyId'=>$company,'reference'=>$reference,'item'=>$item,'payment'=>$payment,'amountCents'=>$amount,
                 'itemHistory'=>$ih['snapshots'],'paymentHistory'=>$ph['snapshots'],
                 'itemRemainingCents'=>$ih['remaining']-$amount,'paymentRemainingCents'=>$ph['remaining']-$amount,
                 'syntheticOnly'=>true,'posted'=>false];
+            if ($effectiveDate!==null) $body+=['effectiveDate'=>$effectiveDate,'yearId'=>$yearId,'periodId'=>$periodId];
             $snapshot=$this->hash($body);
             if ($action==='preview') return $body+['snapshot'=>$snapshot];
             $this->require(hash_equals($snapshot,$expected));
