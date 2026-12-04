@@ -1683,6 +1683,51 @@ final class SyntheticWarehouseTransfer
         });
     }
 
+    /** Read-only cumulative reconciliation, not an incremental journal or posting instruction. */
+    public function qaProductionJournalProjection(int $company,int $actor,string $reference): array
+    {
+        $this->qaGuard();
+        $this->require((bool)preg_match('/^SYN-VAL-WO-[0-9]{1,12}$/D',$reference));
+        return $this->transaction($company,$actor,'projects.read',function() use($company,$actor,$reference) {
+            $this->guard($company,$actor,'inventory.read');
+            $this->guard($company,$actor,\App\Domain\Identity\Permission::LedgerPost->value);
+            $row=$this->qaOperation($company,$reference);
+            $this->require($row!==null && in_array($row->status,['production_reserved','production_receiving','production_completed'],true));
+            $plan=$this->productionStored($company,$row);
+            $history=$this->productionStageHistory($company,$row,$plan);
+            $completion=$this->qaOperation($company,'SYN-VAL-PC-'.substr($reference,strlen('SYN-VAL-WO-')));
+            $labor=0;$overhead=0;$material=$history['material'];$total=$history['value'];$received=0;$sources=[];
+            if ($completion && $completion->status==='applied') {
+                $this->require($row->status==='production_completed' && !$history['hasRecords'] && $completion->applied_by!==null);
+                $p=json_decode($completion->plan,true,32,JSON_THROW_ON_ERROR);$i=$p['input'];
+                $this->qaStored($completion,$company,$i,$completion->snapshot);
+                $this->require($i['reference']===$reference && $i['planSnapshot']===$row->snapshot);
+                $material=$p['materialValue'];$total=$p['actualValue'];$received=$total;
+                $labor=$i['laborCents'];$overhead=$i['overheadCents'];$sources[]=$completion->snapshot;
+            } else {
+                $this->require($completion===null || ($completion->status==='approved' && !$history['hasRecords'] &&
+                    $row->status==='production_reserved'));
+                foreach ($history['applied'] as $stage) {
+                    $p=json_decode($stage->plan,true,32,JSON_THROW_ON_ERROR);
+                    $labor+=$p['input']['laborCents'];$overhead+=$p['input']['overheadCents'];$sources[]=$stage->snapshot;
+                }
+                $deferred=$this->deferredOutput($company,$row,$plan,$history);
+                if ($deferred!==null) {
+                    $receipts=$this->outputReceiptHistory($company,$row,$deferred);
+                    $received=$receipts['value'];
+                    foreach ($receipts['records'] as $receipt) $sources[]=$receipt->snapshot;
+                } elseif ($row->status==='production_completed') {
+                    $this->require($history['good']>0 && $history['good']+$history['scrap']===$plan['input']['units']);
+                    $received=$total;
+                } else $this->require($row->status==='production_reserved');
+            }
+            $body=['companyId'=>$company,'reference'=>$reference,'orderSnapshot'=>$row->snapshot,'status'=>$row->status,
+                'sourceSnapshots'=>$sources,'projection'=>\App\Domain\Production\ProductionJournalProjection::project(
+                    $material,$labor,$overhead,$total,$received),'accountMappingVerified'=>false,'posted'=>false];
+            return $body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
+        });
+    }
+
     public function qaReadPosition(int $company,int $actor,int $product,int $warehouse,int $location): array
     {
         $this->qaGuard();
