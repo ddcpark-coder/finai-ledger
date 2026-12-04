@@ -1045,6 +1045,15 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $s->qaMaintenancePlan($company->id,$writer->id,$mt,'save',null,$mp['snapshot']);
         $this->assertTrue($s->qaMaintenancePlan($company->id,$writer->id,$mt,'save',null,$mp['snapshot'])['replayed']);
         $this->assertNull($s->qaReadMaintenancePlan($other->id,$outsider->id));
+        $adjusted=$s->qaCapacityCalendar($company->id,$writer->id,[$day],'preview',$bound['snapshot']);
+        $this->assertSame($mp['snapshot'],$adjusted['maintenanceSnapshot']);
+        foreach ($adjusted['netCapacity']['resources'] as $net) {
+            $this->assertSame(480,$net['grossMinutes']);$this->assertSame(60,$net['maintenanceMinutes']);
+            $this->assertSame(420,$net['netMinutes']);$this->assertSame(300,$net['freeMinutes']);
+            $this->assertSame(2857,$net['utilizationBasisPoints']);
+        }
+        $this->assertSame(480,$adjusted['calendar']['resources'][0]['capacityMinutes']);
+
         $conflict=$day;$conflict['operations'][0]['start']=780;$conflict['operations'][0]['end']=900;
         $this->denied(fn()=>$s->qaCapacityCalendar($company->id,$writer->id,[$conflict],'preview',$bound['snapshot']));
         $empty=$s->qaProductionPerformance($company->id,$writer->id,'2026-12-03');
