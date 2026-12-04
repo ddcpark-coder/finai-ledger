@@ -22,12 +22,17 @@ final class ResourceCatalog
             $c[$row['code']]=['code'=>$row['code'],'active'=>$row['active']];
         }
         foreach ($machines as $row) {
-            self::require(is_array($row) && count($row)===3 && is_string($row['code']??null) &&
+            self::require(is_array($row) && (count($row)===3 || (count($row)===4 && array_key_exists('rateCentsPerMinute',$row))) && is_string($row['code']??null) &&
                 (bool)preg_match('/^SYN-M-[0-9]{1,8}$/D',$row['code']) &&
                 is_string($row['center']??null) && isset($c[$row['center']]) &&
                 is_bool($row['active']??null) && !isset($m[$row['code']]) &&
                 (!$row['active'] || $c[$row['center']]['active']));
             $m[$row['code']]=['code'=>$row['code'],'center'=>$row['center'],'active'=>$row['active']];
+            if (array_key_exists('rateCentsPerMinute',$row)) {
+                self::require(is_int($row['rateCentsPerMinute']) && $row['rateCentsPerMinute']>=0 &&
+                    $row['rateCentsPerMinute']<=100000);
+                $m[$row['code']]['rateCentsPerMinute']=$row['rateCentsPerMinute'];
+            }
         }
         ksort($c);ksort($m);
         return ['centers'=>$c,'machines'=>$m];
