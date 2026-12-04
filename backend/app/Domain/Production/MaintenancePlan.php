@@ -42,6 +42,47 @@ final class MaintenancePlan
                 foreach ($entries as $entry) self::noOverlap($entry,$op+['date'=>$day['date']]);
     }
 
+    /** Separate net-capacity projection; original gross calendar remains immutable. */
+    public static function netCapacity(array $entries,array $calendar): array
+    {
+        self::validateCalendar($entries,$calendar);
+        $days=[];$totals=[];
+        foreach ($calendar['days'] as $day) {
+            $resources=[];
+            foreach ($day['resources'] as $r) {
+                $code=$r['code'];$blocked=0;$free=$r['freeIntervals'];
+                foreach ($entries as $e) {
+                    if ($e['date']!==$day['date'] || !in_array($code,[$e['machine'],$e['center']],true)) continue;
+                    $next=[];
+                    foreach ($free as $slot) {
+                        $start=max($slot['start'],$e['start']);$end=min($slot['end'],$e['end']);
+                        if ($start>=$end) {$next[]=$slot;continue;}
+                        $blocked+=$end-$start;
+                        if ($slot['start']<$start) $next[]=['start'=>$slot['start'],'end'=>$start];
+                        if ($end<$slot['end']) $next[]=['start'=>$end,'end'=>$slot['end']];
+                    }
+                    $free=$next;
+                }
+                $net=$r['capacityMinutes']-$blocked;$busy=$r['busyMinutes'];
+                self::require($net>=$busy);
+                $resources[]=['code'=>$code,'kind'=>$r['kind'],'grossMinutes'=>$r['capacityMinutes'],
+                    'maintenanceMinutes'=>$blocked,'netMinutes'=>$net,'busyMinutes'=>$busy,'freeMinutes'=>$net-$busy,
+                    'freeIntervals'=>$free,'utilizationBasisPoints'=>$net?intdiv($busy*10000+intdiv($net,2),$net):null];
+                $totals[$code]??=['code'=>$code,'kind'=>$r['kind'],'grossMinutes'=>0,'maintenanceMinutes'=>0,'netMinutes'=>0,'busyMinutes'=>0];
+                foreach (['grossMinutes'=>$r['capacityMinutes'],'maintenanceMinutes'=>$blocked,'netMinutes'=>$net,'busyMinutes'=>$busy] as $k=>$v)
+                    $totals[$code][$k]+=$v;
+            }
+            $days[]=['date'=>$day['date'],'resources'=>$resources];
+        }
+        ksort($totals);
+        foreach ($totals as &$r) {
+            $r['freeMinutes']=$r['netMinutes']-$r['busyMinutes'];
+            $r['utilizationBasisPoints']=$r['netMinutes']?intdiv($r['busyMinutes']*10000+intdiv($r['netMinutes'],2),$r['netMinutes']):null;
+        }
+        unset($r);
+        return ['days'=>$days,'resources'=>array_values($totals),'syntheticOnly'=>true,'booked'=>false];
+    }
+
     private static function noOverlap(array $a,array $b): void
     {
         self::require($a['date']!==$b['date'] || ($a['machine']!==$b['machine'] && $a['center']!==$b['center']) ||
