@@ -36,6 +36,8 @@ return [
     'synthetic_warehouse_transfer_enabled' => (bool) env('FINAI_SYNTHETIC_WAREHOUSE_TRANSFER_ENABLED', false),
     // R3.2: local/testing commercial document chain, no public route or side effects.
     'synthetic_commercial_chain_enabled' => (bool) env('FINAI_SYNTHETIC_COMMERCIAL_CHAIN_ENABLED', false),
+    // R3.4: isolated SQLite settlement evidence, never actual bank or ledger posting.
+    'synthetic_open_item_settlement_enabled' => (bool) env('FINAI_SYNTHETIC_OPEN_ITEM_SETTLEMENT_ENABLED', false),
     // R3: policy-aware outgoing invoice pilot, no public route.
     'synthetic_issued_invoice_policy_enabled' => (bool) env('FINAI_SYNTHETIC_ISSUED_INVOICE_POLICY_ENABLED', false),
 ];
