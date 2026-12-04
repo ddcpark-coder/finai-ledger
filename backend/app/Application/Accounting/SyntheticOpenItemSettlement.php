@@ -106,7 +106,7 @@ final class SyntheticOpenItemSettlement
         $rows=DB::table('qa_open_item_allocations')->where('company_id',$company)->where($field,$id)
             ->orderBy('id')->limit(101)->lockForUpdate()->get();
         $this->require($rows->count()<=100);
-        $used=0;$snapshots=[];
+        $used=0;$snapshots=[];$latestDate=null;$active=0;
         foreach ($rows as $r) {
             $p=json_decode($r->plan,true,32,JSON_THROW_ON_ERROR);
             $this->require(is_array($p) && ($p['companyId']??null)===$company &&
@@ -115,11 +115,25 @@ final class SyntheticOpenItemSettlement
                 ($p[$key]['snapshot']??null)===$source['snapshot'] &&
                 ($p['amountCents']??null)===(int)$r->cents && (int)$r->cents>0 &&
                 $this->hash($p)===$r->snapshot);
-            $used+=(int)$r->cents;$snapshots[]=$r->snapshot;
+            $snapshots[]=$r->snapshot;
+            $date=$this->date($p['payment']['postingDate']);
+            $rev=$this->reversal($company,$r);
+            if ($rev!==null) {
+                $snapshots[]=$rev['snapshot'];
+                $date=$rev['effectiveDate'];
+            } else {
+                // Both sides must still be valid, even when viewing only one side.
+                $other=$key==='item'?$this->entry($company,(int)$r->payment_entry_id,'payment'):
+                    $this->item($company,(int)$r->open_item_id);
+                $this->require(($p[$key==='item'?'payment':'item']['snapshot']??null)===$other['snapshot']);
+                $used+=(int)$r->cents;$active++;
+            }
+            if ($latestDate===null || $date>$latestDate) $latestDate=$date;
         }
         $limit=$source['originalCents']??$source['amountCents'];
         $this->require($used<=$limit);
-        return ['used'=>$used,'remaining'=>$limit-$used,'snapshots'=>$snapshots];
+        return ['used'=>$used,'remaining'=>$limit-$used,'snapshots'=>$snapshots,'count'=>$rows->count(),
+            'active'=>$active,'latestDate'=>$latestDate];
     }
 
     /** Preview/apply one partial allocation, not an actual bank reconciliation or posting. */
@@ -142,12 +156,13 @@ final class SyntheticOpenItemSettlement
                 $this->require($action==='apply' && (int)$prior->actor_id===$actor &&
                     (int)$prior->open_item_id===$itemId && (int)$prior->payment_entry_id===$paymentId &&
                     (int)$prior->cents===$amount && hash_equals($prior->snapshot,$expected));
-                return json_decode($prior->plan,true,32,JSON_THROW_ON_ERROR)+['snapshot'=>$prior->snapshot,'replayed'=>true];
+                return json_decode($prior->plan,true,32,JSON_THROW_ON_ERROR)+['snapshot'=>$prior->snapshot,'replayed'=>true,
+                    'reversed'=>$this->reversal($company,$prior)!==null];
             }
             $period=LedgerPostingGuard::openPeriod($company,$payment['yearId'],$payment['periodId']);
             $this->require($payment['postingDate']>=$period->starts_on && $payment['postingDate']<=$period->ends_on &&
                 $amount<=$ih['remaining'] && $amount<=$ph['remaining'] &&
-                count($ih['snapshots'])<100 && count($ph['snapshots'])<100);
+                $ih['count']<100 && $ph['count']<100);
             $body=['companyId'=>$company,'reference'=>$reference,'item'=>$item,'payment'=>$payment,'amountCents'=>$amount,
                 'itemHistory'=>$ih['snapshots'],'paymentHistory'=>$ph['snapshots'],
                 'itemRemainingCents'=>$ih['remaining']-$amount,'paymentRemainingCents'=>$ph['remaining']-$amount,
@@ -165,6 +180,89 @@ final class SyntheticOpenItemSettlement
         });
     }
 
+    private function reversal(int $company,object $allocation): ?array
+    {
+        $r=DB::table('qa_open_item_reversals')->where('allocation_id',$allocation->id)->lockForUpdate()->first();
+        if (!$r) return null;
+        $p=json_decode($r->plan,true,32,JSON_THROW_ON_ERROR);
+        $this->require(is_array($p) && (int)$r->company_id===$company && ($p['companyId']??null)===$company &&
+            ($p['allocationId']??null)===(int)$allocation->id && ($p['allocationSnapshot']??null)===$allocation->snapshot &&
+            ($p['reference']??null)===$r->reference && ($p['effectiveDate']??null)===$r->effective_date &&
+            ($p['amountCents']??null)===(int)$allocation->cents && $this->hash($p)===$r->snapshot);
+        $this->date($p['effectiveDate']);
+        return $p+['snapshot'=>$r->snapshot];
+    }
+
+    /** Reverse a complete allocation; preserve original evidence and both financial sources. */
+    public function reverseAllocation(int $company,int $actor,string $allocationReference,string $reference,
+        string $date,int $year,int $period,string $action,?string $expected=null): array
+    {
+        $this->date($date);
+        $this->require((bool)preg_match('/^SYN-SET-[0-9]{1,12}$/D',$allocationReference) &&
+            (bool)preg_match('/^SYN-REV-[0-9]{1,12}$/D',$reference) &&
+            in_array($action,['preview','apply'],true) &&
+            ($action==='preview'?$expected===null:($expected!==null && (bool)preg_match('/^[a-f0-9]{64}$/D',$expected))));
+        return $this->transaction($company,$actor,function() use($company,$actor,$allocationReference,$reference,$date,$year,$period,$action,$expected) {
+            $a=DB::table('qa_open_item_allocations')->where('company_id',$company)->where('reference',$allocationReference)->lockForUpdate()->first();
+            $this->require($a!==null);
+            $item=$this->item($company,(int)$a->open_item_id);
+            $payment=$this->entry($company,(int)$a->payment_entry_id,'payment');
+            $ih=$this->history($company,'open_item_id',$item['id'],$item,'item');
+            $ph=$this->history($company,'payment_entry_id',$payment['id'],$payment,'payment');
+            $old=$this->reversal($company,$a);
+            if ($old!==null) {
+                $row=DB::table('qa_open_item_reversals')->where('allocation_id',$a->id)->first();
+                $this->require($action==='apply' && (int)$row->actor_id===$actor &&
+                    $old['reference']===$reference && $old['effectiveDate']===$date &&
+                    $old['yearId']===$year && $old['periodId']===$period && hash_equals($old['snapshot'],$expected));
+                return $old+['replayed'=>true];
+            }
+            $this->require(!DB::table('qa_open_item_reversals')->where('company_id',$company)->where('reference',$reference)->exists());
+            $p=LedgerPostingGuard::openPeriod($company,$year,$period);
+            $this->require($date>=$p->starts_on && $date<=$p->ends_on && $date>=$payment['postingDate'] &&
+                $date>=($ih['latestDate']??$date) && $date>=($ph['latestDate']??$date));
+            $amount=(int)$a->cents;
+            $this->require($ih['used']>=$amount && $ph['used']>=$amount);
+            $body=['companyId'=>$company,'reference'=>$reference,'allocationId'=>(int)$a->id,
+                'allocationReference'=>$allocationReference,'allocationSnapshot'=>$a->snapshot,'effectiveDate'=>$date,
+                'yearId'=>$year,'periodId'=>$period,'amountCents'=>$amount,'itemSnapshot'=>$item['snapshot'],
+                'paymentSnapshot'=>$payment['snapshot'],'itemHistory'=>$ih['snapshots'],'paymentHistory'=>$ph['snapshots'],
+                'itemRemainingCents'=>$ih['remaining']+$amount,'paymentRemainingCents'=>$ph['remaining']+$amount,
+                'syntheticOnly'=>true,'posted'=>false];
+            $snapshot=$this->hash($body);
+            if ($action==='preview') return $body+['snapshot'=>$snapshot];
+            $this->require(hash_equals($snapshot,$expected));
+            DB::table('qa_open_item_reversals')->insert(['company_id'=>$company,'allocation_id'=>$a->id,
+                'reference'=>$reference,'effective_date'=>$date,'snapshot'=>$snapshot,'plan'=>json_encode($body,JSON_THROW_ON_ERROR),
+                'actor_id'=>$actor,'created_at'=>now(),'updated_at'=>now()]);
+            DB::table('audit_logs')->insert(['company_id'=>$company,'actor_user_id'=>$actor,'event_type'=>'synthetic_open_item.reversed',
+                'entity_type'=>'synthetic_open_item','entity_id'=>$reference,'metadata'=>json_encode(['snapshot'=>$snapshot],JSON_THROW_ON_ERROR),
+                'created_at'=>now()]);
+            return $body+['snapshot'=>$snapshot,'replayed'=>false];
+        });
+    }
+
+    /** Read-only payment reconciliation: explicit verified payment entry IDs, no bank connection. */
+    public function paymentReconciliation(int $company,int $actor,array $ids): array
+    {
+        $this->require(array_is_list($ids) && count($ids)<=100 && count(array_unique($ids,SORT_REGULAR))===count($ids));
+        return $this->transaction($company,$actor,function() use($company,$ids) {
+            $rows=[];$totals=['receivable'=>['paymentCents'=>0,'allocatedCents'=>0,'unallocatedCents'=>0],
+                'payable'=>['paymentCents'=>0,'allocatedCents'=>0,'unallocatedCents'=>0]];
+            foreach ($ids as $id) {
+                $this->require(is_int($id) && $id>0);
+                $payment=$this->entry($company,$id,'payment');
+                $h=$this->history($company,'payment_entry_id',$id,$payment,'payment');
+                $amounts=['paymentCents'=>$payment['amountCents'],'allocatedCents'=>$h['used'],'unallocatedCents'=>$h['remaining']];
+                foreach ($amounts as $key=>$v) $totals[$payment['direction']][$key]+=$v;
+                $rows[]=['id'=>$id,'reference'=>$payment['journalNumber'],'direction'=>$payment['direction'],
+                    'postingDate'=>$payment['postingDate'],'activeAllocations'=>$h['active'],
+                    'status'=>$h['remaining']===0?'matched':($h['used']>0?'partial':'unmatched')]+$amounts;
+            }
+            return ['companyId'=>$company,'rows'=>$rows,'totals'=>$totals,'syntheticOnly'=>true,'posted'=>false];
+        });
+    }
+
     /** Current balances for explicit item IDs, aged against a specified business date. */
     public function ageing(int $company,int $actor,array $ids,string $date): array
     {
@@ -179,10 +277,7 @@ final class SyntheticOpenItemSettlement
                 $this->require($date>=$item['source']['postingDate']);
                 $h=$this->history($company,'open_item_id',$id,$item,'item');
                 // This is current-state ageing, not reconstruction of a historical balance.
-                foreach (DB::table('qa_open_item_allocations')->where('company_id',$company)->where('open_item_id',$id)->get() as $r) {
-                    $p=json_decode($r->plan,true,32,JSON_THROW_ON_ERROR);
-                    $this->require($p['payment']['postingDate']<=$date);
-                }
+                $this->require($h['latestDate']===null || $h['latestDate']<=$date);
                 $days=(int)(new \DateTimeImmutable($item['dueDate'],new \DateTimeZone('UTC')))->diff(
                     new \DateTimeImmutable($date,new \DateTimeZone('UTC')))->format('%r%a');
                 $bucket=$days<=0?'not_due':($days<=30?'1_30':($days<=60?'31_60':($days<=90?'61_90':'over_90')));
