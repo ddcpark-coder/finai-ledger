@@ -894,7 +894,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->artisan('migrate',['--path'=>'tests/fixtures/valuation-migrations/2026_12_02_000001_create_qa_valuation_tables.php','--force'=>true])->assertExitCode(0);
         $company=Company::create(['name'=>'Synthetic execution','active'=>true]);
         $other=Company::create(['name'=>'Synthetic other execution','active'=>true]);
-        $writer=$this->actor($company,'execution-writer',['projects.write','inventory.read','inventory.write']);
+        $writer=$this->actor($company,'execution-writer',['projects.write','projects.read','inventory.read','inventory.write',\App\Domain\Identity\Permission::LedgerPost->value]);
         $approver=$this->actor($company,'execution-approver',['projects.approve','inventory.read']);
         $outsider=$this->actor($other,'execution-outsider',['projects.write','inventory.read','inventory.write']);
         $unit=DB::table('units_of_measure')->insertGetId(['company_id'=>$company->id,'code'=>'SYN-KOS','name'=>'Synthetic unit']);
@@ -943,6 +943,15 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame(2500000000,$v['value']);
         $this->assertSame(2400000000,$s->qaReadPosition($company->id,$writer->id,$b,$warehouse,$location)['value']);
         $this->assertSame(15100000000,$s->qaReadPosition($company->id,$writer->id,$output,$warehouse,$location)['value']);
+        $journal=$s->qaProductionJournalProjection($company->id,$writer->id,$ref);
+        $this->assertSame(15100,$journal['projection']['receivedCents']);
+        $this->assertSame(0,$journal['projection']['wipCents']);
+        $this->assertSame(30200,$journal['projection']['totalDebitCents']);
+        $this->assertSame(30200,$journal['projection']['totalCreditCents']);
+        $this->assertSame([$c['snapshot']],$journal['sourceSnapshots']);
+        $this->assertFalse($journal['projection']['postingAllowed']);
+        $this->denied(fn()=>$s->qaProductionJournalProjection($company->id,$approver->id,$ref));
+        $this->denied(fn()=>$s->qaProductionJournalProjection($other->id,$outsider->id,$ref));
         $this->denied(fn()=>$s->qaProductionReservation(...[...$reserve,'release']));
         $args[4]=1;$args[10]='SYN-VAL-WO-302';
         $p2=$s->qaProductionOrder(...[...$args,'preview']);$ap=$args;$ap[1]=$approver->id;
@@ -962,7 +971,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->artisan('migrate',['--path'=>'tests/fixtures/valuation-migrations/2026_12_02_000001_create_qa_valuation_tables.php','--force'=>true])->assertExitCode(0);
         $company=Company::create(['name'=>'Synthetic staged production','active'=>true]);
         $other=Company::create(['name'=>'Synthetic other staged production','active'=>true]);
-        $writer=$this->actor($company,'stage-writer',['projects.write','projects.read','inventory.read','inventory.write']);
+        $writer=$this->actor($company,'stage-writer',['projects.write','projects.read','inventory.read','inventory.write',\App\Domain\Identity\Permission::LedgerPost->value]);
         $approver=$this->actor($company,'stage-approver',['projects.approve','inventory.read']);
         $outsider=$this->actor($other,'stage-outsider',['projects.write','projects.read','inventory.read','inventory.write']);
         $unit=DB::table('units_of_measure')->insertGetId(['company_id'=>$company->id,'code'=>'SYN-KOS','name'=>'Synthetic unit']);
@@ -1033,6 +1042,32 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame(1,$dash['projection']['operationCount']);
         $this->assertSame($ref,$dash['projection']['ganttRows'][0]['operations'][0]['order']);
         $this->assertFalse($dash['orders'][0]['sourceChanged']);
+        // Maintenance windows must not overlap a saved production operation.
+        $mt=[['reference'=>'SYN-MT-1','machine'=>'SYN-M-1','date'=>'2026-12-03','start'=>780,'end'=>840,'kind'=>'preventive']];
+        $this->assertNull($s->qaReadMaintenancePlan($company->id,$writer->id));
+        $bad=$mt;$bad[0]['start']=660;
+        $this->denied(fn()=>$s->qaMaintenancePlan($company->id,$writer->id,$bad,'preview'));
+        $bad=$mt;$bad[0]['date']='2026-02-30';
+        $this->denied(fn()=>$s->qaMaintenancePlan($company->id,$writer->id,$bad,'preview'));
+        $this->denied(fn()=>$s->qaMaintenancePlan($company->id,$approver->id,$mt,'preview'));
+        $mp=$s->qaMaintenancePlan($company->id,$writer->id,$mt,'preview');
+        $s->qaMaintenancePlan($company->id,$writer->id,$mt,'save',null,$mp['snapshot']);
+        $this->assertTrue($s->qaMaintenancePlan($company->id,$writer->id,$mt,'save',null,$mp['snapshot'])['replayed']);
+        $this->assertNull($s->qaReadMaintenancePlan($other->id,$outsider->id));
+        $adjusted=$s->qaCapacityCalendar($company->id,$writer->id,[$day],'preview',$bound['snapshot']);
+        $this->assertSame($mp['snapshot'],$adjusted['maintenanceSnapshot']);
+        foreach ($adjusted['netCapacity']['resources'] as $net) {
+            $this->assertSame(480,$net['grossMinutes']);$this->assertSame(60,$net['maintenanceMinutes']);
+            $this->assertSame(420,$net['netMinutes']);$this->assertSame(300,$net['freeMinutes']);
+            $this->assertSame(2857,$net['utilizationBasisPoints']);
+        }
+        $this->assertSame(480,$adjusted['calendar']['resources'][0]['capacityMinutes']);
+
+        $conflict=$day;$conflict['operations'][0]['start']=780;$conflict['operations'][0]['end']=900;
+        $this->denied(fn()=>$s->qaCapacityCalendar($company->id,$writer->id,[$conflict],'preview',$bound['snapshot']));
+        $empty=$s->qaProductionPerformance($company->id,$writer->id,'2026-12-03');
+        $this->assertSame(0,$empty['recorded']);$this->assertSame(1,$empty['unrecorded']);
+        $this->assertNull($empty['runningShareBasisPoints']);$this->assertTrue($empty['maintenanceRevisionChanged']);
         $operation='SYN-OP-401';
         $this->assertNull($s->qaReadProductionExecution($company->id,$writer->id,3,$operation));
         $this->assertNull($s->qaReadProductionExecution($other->id,$outsider->id,3,$operation));
@@ -1051,6 +1086,16 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $ex2=$s->qaProductionExecution($company->id,$writer->id,$operation,110,0,'','preview',$ex['snapshot']);
         $s->qaProductionExecution($company->id,$writer->id,$operation,110,0,'','save',$ex['snapshot'],$ex2['snapshot']);
         $this->assertSame(-800,$s->qaReadProductionExecution($company->id,$writer->id,3,$operation)['costVarianceCents']);
+        $perf=$s->qaProductionPerformance($company->id,$writer->id,'2026-12-03');
+        $this->assertSame(1,$perf['recorded']);$this->assertSame(0,$perf['unrecorded']);
+        $this->assertSame(10000,$perf['coverageBasisPoints']);$this->assertSame(10000,$perf['runningShareBasisPoints']);
+        $this->assertSame(110,$perf['totals']['runningMinutes']);$this->assertSame(-800,$perf['totals']['costVarianceCents']);
+        $this->assertSame(0,$perf['downtimeByReason']['maintenance']);
+        $this->assertNull($s->qaProductionPerformance($other->id,$outsider->id,'2026-12-03'));
+        $clear=$s->qaMaintenancePlan($company->id,$writer->id,[],'preview',$mp['snapshot']);
+        $s->qaMaintenancePlan($company->id,$writer->id,[],'save',$mp['snapshot'],$clear['snapshot']);
+        $this->assertSame('maintenance_archived',$s->qaReadMaintenancePlan($company->id,$writer->id,1)['status']);
+        $this->assertSame([],$s->qaReadMaintenancePlan($company->id,$writer->id)['input']['entries']);
         $this->assertSame($ex['snapshot'],$s->qaReadProductionExecution($company->id,$writer->id,3,$operation,1)['snapshot']);
         $machines[0]['rateCentsPerMinute']=120;
         $machines[0]['active']=false;
@@ -1189,6 +1234,12 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertTrue($s->qaProductionOutputReceipt(...[...$receipt,'apply',$preview['snapshot']])['replayed']);
         $progress=$s->qaProductionProgress($company->id,$writer->id,$ref);
         $this->assertSame(3525000000,$progress['pendingOutputValue']);
+        $journal=$s->qaProductionJournalProjection($company->id,$writer->id,$ref);
+        $this->assertSame(7050,$journal['projection']['totalCents']);
+        $this->assertSame(3525,$journal['projection']['receivedCents']);
+        $this->assertSame(3525,$journal['projection']['wipCents']);
+        $this->assertCount(3,$journal['sourceSnapshots']);
+        $this->assertSame($journal,$s->qaProductionJournalProjection($company->id,$writer->id,$ref));
         $this->assertSame(1,$progress['remainingOutputUnits']);
         $receipt[3]=2;
         $preview=$s->qaProductionOutputReceipt(...[...$receipt,'preview']);
@@ -1199,6 +1250,15 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame(2,$progress['receivedUnits']);
         $this->denied(fn()=>$s->qaProductionOutputReceipt($company->id,$writer->id,$ref,3,1,'preview'));
         $this->assertSame(20900000000,$s->qaReadPosition($company->id,$writer->id,$output,$warehouse,$location)['value']);
+        $settled=$s->qaProductionJournalProjection($company->id,$writer->id,$ref);
+        $this->assertSame(7050,$settled['projection']['receivedCents']);
+        $this->assertSame(0,$settled['projection']['wipCents']);
+        $this->assertCount(4,$settled['sourceSnapshots']);
+        $this->assertNotSame($journal['snapshot'],$settled['snapshot']);
+        $fraction=\App\Domain\Production\ProductionJournalProjection::project(1500000,1,0,2500000,1200000);
+        $this->assertSame(3,$fraction['totalCents']);$this->assertSame(1,$fraction['receivedCents']);
+        $this->assertSame(2,$fraction['wipCents']);$this->assertSame(-700000,$fraction['wipRoundingResidualValue']);
+        $this->assertSame($fraction['totalDebitCents'],$fraction['totalCreditCents']);
         $v=$s->qaAvailability($company->id,$writer->id,$a,$warehouse,$location);
         $this->assertSame(20000,$v['reserved']);$this->assertSame(0,$v['available']);
         foreach (['inventory_balances','inventory_movements','inventory_reservations','journals'] as $table)

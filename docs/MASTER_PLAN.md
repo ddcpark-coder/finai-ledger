@@ -42,3 +42,6 @@ To ne razširja uporabniških dovoljenj, ne izključi validacije, zakonskih kont
 
 ## Nespremenljive meje
 Izključno FinAI, brez sprememb drugih projektov ali skupnega računa laskot48. Pisanje le v tehnično izoliranem okolju po preverjanju identitete, lastništva, poti, DB, SHA256, testov, obnovitvene točke in rollbacka. Brez skrivnosti v kodi/dnevnikih. Samo sintetični podatki do zaključka varnostnega in računovodskega QA. Pred javno produkcijo ločeno izolirano okolje in izrecni GO. Podrobnejši prejšnji načrt: FINAI_PRODUCT_DELIVERY_PLAN.md.
+
+## Razširitev funkcionalne pokritosti — 2026-12-04
+Obvezna dopolnitev ciljev R3.1–R3.6 je matrika [PRODUCT_COVERAGE_REVIEW_2026-12-04.md](PRODUCT_COVERAGE_REVIEW_2026-12-04.md). Pred komercialnim GO zahtevamo dokaz pokritosti osnovnih sredstev, kadrov/plač (lastna preverjena funkcija ali ustrezna integracija), potnih nalogov, saldakontov in zaključka leta, aktualnih davčnih formatov in trajnega celovitega CRM. Napredne kampanje in specializirane panoge so lahko poznejše izdaje. To je razširjen backlog, ne izjava o implementaciji ali odobritev produkcije. Najprej dokončaj varno integrirano računovodsko in CRM jedro, nato širitev; oceno števila paketov redno posodabljaj.
