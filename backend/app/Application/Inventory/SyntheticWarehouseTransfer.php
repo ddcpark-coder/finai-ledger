@@ -1321,6 +1321,81 @@ final class SyntheticWarehouseTransfer
         });
     }
 
+    private function maintenanceCurrent(int $company): ?object
+    {
+        $rows=DB::table('qa_valuation_operations')->where('company_id',$company)
+            ->where('reference','like','SYN-VAL-MT-%')->where('status','maintenance_active')
+            ->limit(2)->lockForUpdate()->get();
+        $this->require($rows->count()<=1);
+        return $rows->first();
+    }
+
+    private function maintenanceStored(int $company,object $row): array
+    {
+        $p=json_decode($row->plan,true,32,JSON_THROW_ON_ERROR);
+        $i=$p['input']??null;
+        $this->require(is_array($i) && is_int($i['version']??null) && $i['version']>=1 && $i['version']<=100 &&
+            $row->reference==='SYN-VAL-MT-'.$i['version'] && ($i['reference']??null)===$row->reference &&
+            $row->applied_by!==null && in_array($row->status,['maintenance_active','maintenance_archived'],true));
+        return $this->qaStored($row,$company,$i,$row->snapshot);
+    }
+
+    /** Replace a bounded synthetic maintenance plan; empty entries clear the active windows. */
+    public function qaMaintenancePlan(int $company,int $actor,array $entries,string $action,
+        ?string $previous=null,?string $expected=null): array
+    {
+        $this->qaGuard();
+        $this->require(in_array($action,['preview','save'],true) &&
+            ($previous===null || (bool)preg_match('/^[a-f0-9]{64}$/D',$previous)) &&
+            ($action==='preview'?$expected===null:($expected!==null && (bool)preg_match('/^[a-f0-9]{64}$/D',$expected))));
+        return $this->transaction($company,$actor,'projects.write',function() use($company,$actor,$entries,$action,$previous,$expected) {
+            $this->guard($company,$actor,'inventory.read');
+            $current=$this->maintenanceCurrent($company);
+            $old=$current?$this->maintenanceStored($company,$current):null;
+            $catalogRow=$this->resourceCurrent($company);
+            $this->require($catalogRow!==null);
+            $catalog=$this->resourceStored($company,$catalogRow);
+            $windows=\App\Domain\Production\MaintenancePlan::normalize($entries,$catalog['input']['catalog']);
+            if ($action==='save' && $current && hash_equals($current->snapshot,$expected)) {
+                $this->require((int)$current->applied_by===$actor && $old['input']['previous']===$previous &&
+                    $old['input']['entries']===$windows && $old['resourceSnapshot']===$catalogRow->snapshot);
+                return $old+['status'=>'maintenance_saved','replayed'=>true];
+            }
+            $this->require(($current?$current->snapshot:null)===$previous);
+            $version=($old['input']['version']??0)+1;
+            $this->require($version<=100);
+            $reference='SYN-VAL-MT-'.$version;
+            $this->require(!$this->qaOperation($company,$reference));
+            $calendar=$this->capacityCurrent($company);
+            if ($calendar) \App\Domain\Production\MaintenancePlan::validateCalendar($windows,
+                $this->capacityStored($company,$calendar)['calendar']);
+            $input=['reference'=>$reference,'version'=>$version,'previous'=>$previous,'entries'=>$windows];
+            $body=['companyId'=>$company,'input'=>$input,'resourceSnapshot'=>$catalogRow->snapshot,
+                'checkedCalendarSnapshot'=>$calendar?$calendar->snapshot:null,'syntheticOnly'=>true,'booked'=>false];
+            $p=$body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
+            if ($action==='preview') return $p;
+            $this->require(hash_equals($p['snapshot'],$expected));
+            if ($current) $this->require(DB::table('qa_valuation_operations')->where('id',$current->id)
+                ->where('status','maintenance_active')->update(['status'=>'maintenance_archived','updated_at'=>now()])===1);
+            DB::table('qa_valuation_operations')->insert(['company_id'=>$company,'reference'=>$reference,
+                'snapshot'=>$expected,'plan'=>json_encode($p,JSON_THROW_ON_ERROR),'applied_by'=>$actor,
+                'status'=>'maintenance_active','created_at'=>now(),'updated_at'=>now()]);
+            $this->qaAudit($company,$actor,$reference,'synthetic_production.maintenance_saved',$expected);
+            return $p+['status'=>'maintenance_saved','replayed'=>false];
+        });
+    }
+
+    public function qaReadMaintenancePlan(int $company,int $actor,?int $version=null): ?array
+    {
+        $this->qaGuard();
+        $this->require($version===null || ($version>=1 && $version<=100));
+        return $this->transaction($company,$actor,'projects.read',function() use($company,$actor,$version) {
+            $this->guard($company,$actor,'inventory.read');
+            $row=$version===null?$this->maintenanceCurrent($company):$this->qaOperation($company,'SYN-VAL-MT-'.$version);
+            return $row?$this->maintenanceStored($company,$row)+['status'=>$row->status]:null;
+        });
+    }
+
     /** Exactly one current synthetic calendar per company. Old versions remain immutable. */
     private function capacityCurrent(int $company): ?object
     {
@@ -1368,6 +1443,12 @@ final class SyntheticWarehouseTransfer
             $catalogRow=$this->resourceCurrent($company);
             $catalog=$catalogRow?$this->resourceStored($company,$catalogRow):null;
             if ($catalog!==null) \App\Domain\Production\ResourceCatalog::validateCalendar($catalog['input']['catalog'],$calendar);
+            $maintenanceRow=$this->maintenanceCurrent($company);
+            $maintenance=$maintenanceRow?$this->maintenanceStored($company,$maintenanceRow):null;
+            if ($maintenance!==null) {
+                $this->require($catalog!==null && $maintenance['resourceSnapshot']===$catalog['snapshot']);
+                \App\Domain\Production\MaintenancePlan::validateCalendar($maintenance['input']['entries'],$calendar);
+            }
             $orders=[];
             foreach ($calendar['days'] as $day) {
                 foreach ($day['operations'] as $op) {
@@ -1386,6 +1467,7 @@ final class SyntheticWarehouseTransfer
             $body=['companyId'=>$company,'input'=>$input,'calendar'=>$calendar,'orders'=>$orders,
                 'syntheticOnly'=>true,'booked'=>false,'posted'=>false];
             if ($catalog!==null) $body+=['resourceSnapshot'=>$catalog['snapshot'],'resourceVersion'=>$catalog['input']['version']];
+            if ($maintenance!==null) $body['maintenanceSnapshot']=$maintenance['snapshot'];
             $p=$body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
             if ($action==='preview') return $p;
             $this->require(hash_equals($p['snapshot'],$expected));
@@ -1546,6 +1628,55 @@ final class SyntheticWarehouseTransfer
             $history=$this->executionHistory($company,$source);
             $record=$history['records'][$version??($history['next']-1)]??null;
             return $record?$record['plan']+['historicalProjection'=>true]:null;
+        });
+    }
+
+    /** Scoped day performance, latest saved execution only, never OEE or accounting posting. */
+    public function qaProductionPerformance(int $company,int $actor,string $date): ?array
+    {
+        $this->qaGuard();
+        $this->require((bool)preg_match('/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/D',$date) &&
+            checkdate((int)substr($date,5,2),(int)substr($date,8,2),(int)substr($date,0,4)));
+        return $this->transaction($company,$actor,'projects.read',function() use($company,$actor,$date) {
+            $this->guard($company,$actor,'inventory.read');
+            $row=$this->capacityCurrent($company);
+            if (!$row) return null;
+            $p=$this->capacityStored($company,$row);
+            $day=null;
+            foreach ($p['calendar']['days'] as $candidate) if ($candidate['date']===$date) $day=$candidate;
+            if (!$day) return null;
+            $catalog=$this->resourceCurrent($company);
+            if ($catalog) $this->resourceStored($company,$catalog);
+            $maintenance=$this->maintenanceCurrent($company);
+            if ($maintenance) $this->maintenanceStored($company,$maintenance);
+            $totals=['plannedMinutes'=>0,'runningMinutes'=>0,'downtimeMinutes'=>0,'elapsedMinutes'=>0,
+                'plannedCostCents'=>0,'executionCostCents'=>0,'timeVarianceMinutes'=>0,'costVarianceCents'=>0];
+            $reasons=['breakdown'=>0,'maintenance'=>0,'material_wait'=>0,'setup'=>0];
+            $recorded=0;$rows=[];
+            foreach ($day['operations'] as $op) {
+                $source=['calendarVersion'=>$p['input']['version'],'calendarSnapshot'=>$row->snapshot,
+                    'date'=>$date,'operation'=>$op,'orderSnapshot'=>$p['orders'][$op['order']]['snapshot']];
+                $history=$this->executionHistory($company,$source);
+                $last=$history['records'][$history['next']-1]['plan']??null;
+                if (!$last) continue;
+                $recorded++;
+                $i=$last['input'];
+                $totals['runningMinutes']+=$i['running'];$totals['downtimeMinutes']+=$i['stopped'];
+                if ($i['stopped']>0) $reasons[$i['reason']]+=$i['stopped'];
+                foreach (['plannedMinutes','elapsedMinutes','plannedCostCents','executionCostCents',
+                    'timeVarianceMinutes','costVarianceCents'] as $key) $totals[$key]+=$last[$key];
+                $rows[]=['operation'=>$op['reference'],'machine'=>$op['machine'],'executionSnapshot'=>$last['snapshot'],
+                    'runningMinutes'=>$i['running'],'downtimeMinutes'=>$i['stopped'],'reason'=>$i['reason'],
+                    'timeVarianceMinutes'=>$last['timeVarianceMinutes'],'costVarianceCents'=>$last['costVarianceCents']];
+            }
+            $all=count($day['operations']);
+            return ['companyId'=>$company,'date'=>$date,'calendarSnapshot'=>$row->snapshot,'recorded'=>$recorded,
+                'unrecorded'=>$all-$recorded,'coverageBasisPoints'=>$all?intdiv($recorded*10000+intdiv($all,2),$all):null,
+                'runningShareBasisPoints'=>$totals['elapsedMinutes']?intdiv($totals['runningMinutes']*10000+intdiv($totals['elapsedMinutes'],2),$totals['elapsedMinutes']):null,
+                'totals'=>$totals,'downtimeByReason'=>$reasons,'rows'=>$rows,
+                'resourceRevisionChanged'=>($p['resourceSnapshot']??null)!==($catalog?$catalog->snapshot:null),
+                'maintenanceRevisionChanged'=>($p['maintenanceSnapshot']??null)!==($maintenance?$maintenance->snapshot:null),
+                'syntheticOnly'=>true,'actualTelemetry'=>false,'posted'=>false];
         });
     }
 
