@@ -1467,7 +1467,10 @@ final class SyntheticWarehouseTransfer
             $body=['companyId'=>$company,'input'=>$input,'calendar'=>$calendar,'orders'=>$orders,
                 'syntheticOnly'=>true,'booked'=>false,'posted'=>false];
             if ($catalog!==null) $body+=['resourceSnapshot'=>$catalog['snapshot'],'resourceVersion'=>$catalog['input']['version']];
-            if ($maintenance!==null) $body['maintenanceSnapshot']=$maintenance['snapshot'];
+            if ($maintenance!==null) {
+                $body['maintenanceSnapshot']=$maintenance['snapshot'];
+                $body['netCapacity']=\App\Domain\Production\MaintenancePlan::netCapacity($maintenance['input']['entries'],$calendar);
+            }
             $p=$body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
             if ($action==='preview') return $p;
             $this->require(hash_equals($p['snapshot'],$expected));
