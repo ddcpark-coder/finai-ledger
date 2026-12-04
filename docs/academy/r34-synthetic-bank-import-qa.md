@@ -32,4 +32,12 @@ event in a single transaction. Same-operator exact replay returns the prior
 evidence; changed or stale requests are denied. Confirmation does not reserve
 the balance, allocate payment or create a journal.
 
-Payable suggestions, bank feeds and posting are not implemented.
+The unassigned QA list distinguishes no proposal, available proposal, and
+recorded confirmation evidence. All of these remain financially unassigned:
+evidence does not reduce incoming/outgoing totals. Exact EUR-cent totals cover
+all rows in the same tenant and synthetic bank account through the supplied
+date. Lists use stable ID paging of at most 100 records; totals are unaffected
+by paging. No list or suggestion creates financial records.
+
+Payable suggestions, bank feeds and posting are not implemented. Journal
+proposal preparation is deferred until the accounting mapping is approved.

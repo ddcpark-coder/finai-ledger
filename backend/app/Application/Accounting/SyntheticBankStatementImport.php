@@ -156,6 +156,57 @@ final class SyntheticBankStatementImport
         });
     }
 
+    /** Scoped list of synthetic receipts/outflows not financially settled by this QA slice. */
+    public function unassigned(int $company, int $actor, string $account, string $asOf, int $afterId = 0): array
+    {
+        $this->requireEnabledWriter($company, $actor);
+        if (! config('finai.synthetic_open_item_settlement_enabled', false)
+            || ! preg_match('/^SYN-BANK-[1-9][0-9]{0,11}$/D', $account) || ! $this->validDate($asOf) || $afterId < 0) {
+            throw new DomainException('Synthetic bank unassigned list is unavailable.');
+        }
+
+        return DB::transaction(function () use ($company, $actor, $account, $asOf, $afterId): array {
+            $scope = DB::table('qa_bank_transactions as t')->where('t.company_id', $company)
+                ->where('t.account_ref', $account)->where('t.booked_on', '<=', $asOf);
+            $total = (clone $scope)->selectRaw('COUNT(*) AS row_count,
+                COALESCE(SUM(CASE WHEN t.amount_cents > 0 THEN t.amount_cents ELSE 0 END), 0) AS incoming_cents,
+                COALESCE(SUM(CASE WHEN t.amount_cents < 0 THEN -t.amount_cents ELSE 0 END), 0) AS outgoing_cents')->first();
+            $page = $scope->leftJoin('qa_bank_confirmations as c', 'c.bank_transaction_id', '=', 't.id')
+                ->where('t.id', '>', $afterId)->orderBy('t.id')->limit(101)
+                ->get(['t.id', 't.transaction_ref', 't.booked_on', 't.amount_cents', 'c.id as confirmation_id']);
+            $rows = [];
+            $last = null;
+            foreach ($page->take(100) as $row) {
+                $last = (int) $row->id;
+                $proposal = $row->confirmation_id === null
+                    ? $this->suggest($company, $actor, $account, $row->transaction_ref, $asOf) : null;
+                $amount = (int) $row->amount_cents;
+                $rows[] = [
+                    'transactionId' => $row->transaction_ref,
+                    'bookedOn' => $row->booked_on,
+                    'direction' => $amount > 0 ? 'incoming' : 'outgoing',
+                    'signedAmountCents' => $amount,
+                    'financialStatus' => 'unassigned',
+                    'reviewState' => $row->confirmation_id !== null ? 'confirmed_evidence'
+                        : ($proposal !== null ? 'proposal_available' : 'no_proposal'),
+                    'proposedOpenItemId' => $proposal['openItemId'] ?? null,
+                ];
+            }
+
+            return [
+                'currency' => 'EUR',
+                'rows' => $rows,
+                'nextAfterId' => $page->count() > 100 ? $last : null,
+                'summary' => [
+                    'unassignedCount' => (int) $total->row_count,
+                    'incomingCents' => (int) $total->incoming_cents,
+                    'outgoingCents' => (int) $total->outgoing_cents,
+                    'netCents' => (int) $total->incoming_cents - (int) $total->outgoing_cents,
+                ],
+            ];
+        });
+    }
+
     private function requireEnabledWriter(int $company, int $actor): void
     {
         if (! app()->environment('testing') || config('database.default') !== 'sqlite'

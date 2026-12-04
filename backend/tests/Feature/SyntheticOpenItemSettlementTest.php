@@ -226,6 +226,34 @@ final class SyntheticOpenItemSettlementTest extends TestCase
         $s->import($company, $actor, 'SYN-BANK-1', [$row(26, 3000, 'SYN-OI-21')]);
         $this->assertSame(1000, $suggest(26)['projectedRemainingCents']);
 
+
+        // Even a writer authorized in both tenants cannot mix their rows or totals.
+        $otherCompany = Company::create(['name' => 'Synthetic bank other tenant', 'active' => true])->id;
+        $role = DB::table('company_user')->where('company_id', $company)->where('user_id', $actor)->value('role_id');
+        User::query()->findOrFail($actor)->companies()->attach($otherCompany, ['role_id' => $role, 'status' => 'active']);
+        $s->import($otherCompany, $actor, 'SYN-BANK-1', [$row(21, 8888, 'SYN-OI-21'), $row(99, -999, 'SYN-OI-21')]);
+        $auditCount = DB::table('audit_logs')->count();
+        $view = $s->unassigned($company, $actor, 'SYN-BANK-1', '2026-12-04');
+        $this->assertSame('EUR', $view['currency']);
+        $this->assertSame(['unassignedCount' => 6, 'incomingCents' => 34000, 'outgoingCents' => 6000, 'netCents' => 28000],
+            $view['summary']);
+        $this->assertNull($view['nextAfterId']);
+        $rows = array_column($view['rows'], null, 'transactionId');
+        $this->assertSame('confirmed_evidence', $rows['SYN-TXN-27']['reviewState']);
+        $this->assertSame('unassigned', $rows['SYN-TXN-27']['financialStatus']);
+        $this->assertSame('proposal_available', $rows['SYN-TXN-26']['reviewState']);
+        $this->assertSame($expected, $rows['SYN-TXN-26']['proposedOpenItemId']);
+        $this->assertSame('no_proposal', $rows['SYN-TXN-23']['reviewState']);
+        $this->assertSame('outgoing', $rows['SYN-TXN-23']['direction']);
+        $this->assertSame(-6000, $rows['SYN-TXN-23']['signedAmountCents']);
+        $this->assertArrayNotHasKey('SYN-TXN-99', $rows);
+        $this->assertSame(['unassignedCount' => 2, 'incomingCents' => 8888, 'outgoingCents' => 999, 'netCents' => 7889],
+            $s->unassigned($otherCompany, $actor, 'SYN-BANK-1', '2026-12-04')['summary']);
+        $this->assertSame($auditCount, DB::table('audit_logs')->count());
+        $this->assertDatabaseCount('qa_bank_transactions', 8);
+        $this->assertDatabaseCount('qa_bank_confirmations', 1);
+        $this->assertDatabaseCount('qa_open_item_allocations', 1);
+
         $item($otherAr, 23, 'SYN-OI-21'); // Same reference on another eligible account: ambiguous.
         $this->assertNull($suggest(26));
         $this->assertNull($suggest(21));
