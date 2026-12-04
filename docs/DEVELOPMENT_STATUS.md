@@ -235,3 +235,9 @@ PR #275 foundation 47322664066 and artifact 47322664234 PASS; merged 91cc98270bb
 
 ## R3.3D6H candidate
 Incremental read-only semantic journal event projection derived from verified applied production source snapshots, stable SHA256 event chain, cumulative cent rounding, zero-cent evidence, no duplicate source references, reconciliation to existing cumulative view. Tests extend changed production integration scenarios only. No actual journal insertion, persisted posting receipt, account mapping, period/date or public UI/API, hosted migration or real data. CI pending. Next: move to R3.4 accounting period and receivables/payables vertical pilot while retaining production posting as gated QA integration. No manual action.
+
+## R3.3D6H — merged 2026-12-04
+PR #277 artifact 47324114597 and foundation 47324114640 PASS; merged e255d4d564e4509433f8eb8c21b6f7a71bc8238b. Main run 47324434009 completed success; actual promotion markers must be verified separately. No operator action.
+
+## R3.4A candidate — synthetic receivables/payables settlement
+Reuse accounting-core tables, posted synthetic EUR source/payment entries, explicit same-party/account opposite direction, dedicated test-only SQLite allocation fixture and default-off local/testing flag. Atomic preview/apply, immutable company reference/snapshot, partial allocation and splitting across items, overpayment denial, period validation, audit and current-state ageing. No change to source open_items or journals, actual bank import, public route or UI. New integration test verifies split, partial/closed, stale snapshot, permission/tenant, closed period and gate. CI pending. No hosted migration. Next: read-only reconciliation and allocation correction, banking import pilot and ledger-linked accounting QA; do not activate real data. No manual action.
