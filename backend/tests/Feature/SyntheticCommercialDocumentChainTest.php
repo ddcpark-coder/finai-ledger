@@ -894,7 +894,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->artisan('migrate',['--path'=>'tests/fixtures/valuation-migrations/2026_12_02_000001_create_qa_valuation_tables.php','--force'=>true])->assertExitCode(0);
         $company=Company::create(['name'=>'Synthetic execution','active'=>true]);
         $other=Company::create(['name'=>'Synthetic other execution','active'=>true]);
-        $writer=$this->actor($company,'execution-writer',['projects.write','inventory.read','inventory.write']);
+        $writer=$this->actor($company,'execution-writer',['projects.write','projects.read','inventory.read','inventory.write',\App\Domain\Identity\Permission::LedgerPost->value]);
         $approver=$this->actor($company,'execution-approver',['projects.approve','inventory.read']);
         $outsider=$this->actor($other,'execution-outsider',['projects.write','inventory.read','inventory.write']);
         $unit=DB::table('units_of_measure')->insertGetId(['company_id'=>$company->id,'code'=>'SYN-KOS','name'=>'Synthetic unit']);
@@ -943,6 +943,15 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame(2500000000,$v['value']);
         $this->assertSame(2400000000,$s->qaReadPosition($company->id,$writer->id,$b,$warehouse,$location)['value']);
         $this->assertSame(15100000000,$s->qaReadPosition($company->id,$writer->id,$output,$warehouse,$location)['value']);
+        $journal=$s->qaProductionJournalProjection($company->id,$writer->id,$ref);
+        $this->assertSame(15100,$journal['projection']['receivedCents']);
+        $this->assertSame(0,$journal['projection']['wipCents']);
+        $this->assertSame(30200,$journal['projection']['totalDebitCents']);
+        $this->assertSame(30200,$journal['projection']['totalCreditCents']);
+        $this->assertSame([$c['snapshot']],$journal['sourceSnapshots']);
+        $this->assertFalse($journal['projection']['postingAllowed']);
+        $this->denied(fn()=>$s->qaProductionJournalProjection($company->id,$approver->id,$ref));
+        $this->denied(fn()=>$s->qaProductionJournalProjection($other->id,$outsider->id,$ref));
         $this->denied(fn()=>$s->qaProductionReservation(...[...$reserve,'release']));
         $args[4]=1;$args[10]='SYN-VAL-WO-302';
         $p2=$s->qaProductionOrder(...[...$args,'preview']);$ap=$args;$ap[1]=$approver->id;
@@ -962,7 +971,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->artisan('migrate',['--path'=>'tests/fixtures/valuation-migrations/2026_12_02_000001_create_qa_valuation_tables.php','--force'=>true])->assertExitCode(0);
         $company=Company::create(['name'=>'Synthetic staged production','active'=>true]);
         $other=Company::create(['name'=>'Synthetic other staged production','active'=>true]);
-        $writer=$this->actor($company,'stage-writer',['projects.write','projects.read','inventory.read','inventory.write']);
+        $writer=$this->actor($company,'stage-writer',['projects.write','projects.read','inventory.read','inventory.write',\App\Domain\Identity\Permission::LedgerPost->value]);
         $approver=$this->actor($company,'stage-approver',['projects.approve','inventory.read']);
         $outsider=$this->actor($other,'stage-outsider',['projects.write','projects.read','inventory.read','inventory.write']);
         $unit=DB::table('units_of_measure')->insertGetId(['company_id'=>$company->id,'code'=>'SYN-KOS','name'=>'Synthetic unit']);
@@ -1225,6 +1234,12 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertTrue($s->qaProductionOutputReceipt(...[...$receipt,'apply',$preview['snapshot']])['replayed']);
         $progress=$s->qaProductionProgress($company->id,$writer->id,$ref);
         $this->assertSame(3525000000,$progress['pendingOutputValue']);
+        $journal=$s->qaProductionJournalProjection($company->id,$writer->id,$ref);
+        $this->assertSame(7050,$journal['projection']['totalCents']);
+        $this->assertSame(3525,$journal['projection']['receivedCents']);
+        $this->assertSame(3525,$journal['projection']['wipCents']);
+        $this->assertCount(3,$journal['sourceSnapshots']);
+        $this->assertSame($journal,$s->qaProductionJournalProjection($company->id,$writer->id,$ref));
         $this->assertSame(1,$progress['remainingOutputUnits']);
         $receipt[3]=2;
         $preview=$s->qaProductionOutputReceipt(...[...$receipt,'preview']);
@@ -1235,6 +1250,15 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame(2,$progress['receivedUnits']);
         $this->denied(fn()=>$s->qaProductionOutputReceipt($company->id,$writer->id,$ref,3,1,'preview'));
         $this->assertSame(20900000000,$s->qaReadPosition($company->id,$writer->id,$output,$warehouse,$location)['value']);
+        $settled=$s->qaProductionJournalProjection($company->id,$writer->id,$ref);
+        $this->assertSame(7050,$settled['projection']['receivedCents']);
+        $this->assertSame(0,$settled['projection']['wipCents']);
+        $this->assertCount(4,$settled['sourceSnapshots']);
+        $this->assertNotSame($journal['snapshot'],$settled['snapshot']);
+        $fraction=\App\Domain\Production\ProductionJournalProjection::project(1500000,1,0,2500000,1200000);
+        $this->assertSame(3,$fraction['totalCents']);$this->assertSame(1,$fraction['receivedCents']);
+        $this->assertSame(2,$fraction['wipCents']);$this->assertSame(-700000,$fraction['wipRoundingResidualValue']);
+        $this->assertSame($fraction['totalDebitCents'],$fraction['totalCreditCents']);
         $v=$s->qaAvailability($company->id,$writer->id,$a,$warehouse,$location);
         $this->assertSame(20000,$v['reserved']);$this->assertSame(0,$v['available']);
         foreach (['inventory_balances','inventory_movements','inventory_reservations','journals'] as $table)
