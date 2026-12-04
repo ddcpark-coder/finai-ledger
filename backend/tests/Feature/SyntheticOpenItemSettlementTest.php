@@ -147,8 +147,12 @@ final class SyntheticOpenItemSettlementTest extends TestCase
         $this->assertSame('partial',$after['rows'][0]['status']);
         $this->assertSame(6000,$after['rows'][0]['unallocatedCents']);
         $this->assertSame(1,$after['rows'][0]['activeAllocations']);
-        $replacement=$s->allocate($company,$actor,$two,$payment,6000,'SYN-SET-5','preview');
-        $s->allocate($company,$actor,$two,$payment,6000,'SYN-SET-5','apply',$replacement['snapshot']);
+        DB::table('accounting_periods')->where('id',$period)->update(['status'=>'closed']);
+        $this->denied(fn()=>$s->allocate($company,$actor,$two,$payment,6000,'SYN-SET-5','preview'));
+        $this->denied(fn()=>$s->allocate($company,$actor,$two,$payment,6000,'SYN-SET-5','preview',null,'2026-12-03',$year,$dec));
+        $replacement=$s->allocate($company,$actor,$two,$payment,6000,'SYN-SET-5','preview',null,'2026-12-04',$year,$dec);
+        $s->allocate($company,$actor,$two,$payment,6000,'SYN-SET-5','apply',$replacement['snapshot'],'2026-12-04',$year,$dec);
+        $this->assertTrue($s->allocate($company,$actor,$two,$payment,6000,'SYN-SET-5','apply',$replacement['snapshot'],'2026-12-04',$year,$dec)['replayed']);
         $this->assertSame('matched',$s->paymentReconciliation($company,$actor,[$payment])['rows'][0]['status']);
         $this->assertSame(1000,$s->ageing($company,$actor,[$two],'2026-12-04')['rows'][0]['remainingCents']);
         $this->assertDatabaseCount('qa_open_item_reversals',1);
