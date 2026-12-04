@@ -1,0 +1,125 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Application\Accounting\SyntheticOpenItemSettlement;
+use App\Application\Accounting\PostJournal;
+use App\Models\Company;
+use App\Models\User;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+final class SyntheticOpenItemSettlementTest extends TestCase
+{
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->artisan('migrate',['--path'=>'database/migrations/2026_11_01_000002_create_accounting_core_tables.php','--force'=>true])->assertExitCode(0);
+        config(['finai.synthetic_open_item_settlement_enabled'=>true]);
+        $this->artisan('migrate',['--path'=>'tests/fixtures/settlement-migrations/2026_12_04_000001_create_qa_open_item_allocations.php','--force'=>true])->assertExitCode(0);
+    }
+
+    private function actor(int $company,string $name,bool $writer=true): int
+    {
+        $u=User::create(['name'=>$name,'email'=>$name.'@example.test','password'=>'synthetic-not-for-login','active'=>true]);
+        $u->forceFill(['email_verified_at'=>now()])->save();
+        $role=DB::table('roles')->insertGetId(['key'=>'qa-settle-'.$name,'name'=>'Synthetic settlement']);
+        if ($writer) {
+            $p=DB::table('permissions')->where('key','ledger.post')->value('id') ??
+                DB::table('permissions')->insertGetId(['key'=>'ledger.post','name'=>'Post journal']);
+            DB::table('permission_role')->insert(['role_id'=>$role,'permission_id'=>$p]);
+        }
+        $u->companies()->attach($company,['role_id'=>$role,'status'=>'active']);
+        return $u->id;
+    }
+
+    private function account(int $company,string $code,string $type,bool $open): int
+    {
+        return DB::table('accounts')->insertGetId(['company_id'=>$company,'code'=>$code,
+            'name'=>'Synthetic account '.$code,'type'=>$type,'requires_open_item'=>$open]);
+    }
+
+    private function journal(int $company,int $actor,int $year,int $period,int $account,int $offset,
+        string $number,string $date,int $amount,bool $debit,?string $ref,string $party='SYN-PART-1'): int
+    {
+        $id=DB::table('journals')->insertGetId(['company_id'=>$company,'fiscal_year_id'=>$year,'accounting_period_id'=>$period,
+            'number'=>$number,'posting_date'=>$date,'description'=>'Synthetic isolated journal','status'=>'draft','created_by'=>$actor]);
+        $line=DB::table('journal_entries')->insertGetId(['journal_id'=>$id,'line_no'=>1,'account_id'=>$account,
+            'counterparty_ref'=>$party,'open_item_ref'=>$ref,'debit'=>$debit?$amount:0,'credit'=>$debit?0:$amount]);
+        DB::table('journal_entries')->insert(['journal_id'=>$id,'line_no'=>2,'account_id'=>$offset,
+            'debit'=>$debit?0:$amount,'credit'=>$debit?$amount:0]);
+        app(PostJournal::class)->execute($id,$actor);
+        return $line;
+    }
+
+    private function item(int $company,int $account,int $entry,string $ref,int $amount,string $due): int
+    {
+        return DB::table('open_items')->insertGetId(['company_id'=>$company,'account_id'=>$account,
+            'source_journal_entry_id'=>$entry,'counterparty_ref'=>'SYN-PART-1','reference'=>$ref,'due_date'=>$due,
+            'original_amount'=>$amount,'open_amount'=>$amount,'currency'=>'EUR','status'=>'open']);
+    }
+
+    private function denied(callable $fn): void
+    {
+        try {$fn();$this->fail('Unsafe synthetic allocation must be denied.');}
+        catch (\DomainException) {$this->assertTrue(true);}
+    }
+
+    public function test_posted_receivables_payables_split_payments_and_stale_snapshots(): void
+    {
+        $company=Company::create(['name'=>'Synthetic settlement A','active'=>true])->id;
+        $other=Company::create(['name'=>'Synthetic settlement B','active'=>true])->id;
+        $actor=$this->actor($company,'writer');$reader=$this->actor($company,'reader',false);$outsider=$this->actor($other,'other');
+        $year=DB::table('fiscal_years')->insertGetId(['company_id'=>$company,'year'=>2026,'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31','status'=>'open']);
+        $period=DB::table('accounting_periods')->insertGetId(['fiscal_year_id'=>$year,'period_no'=>11,'starts_on'=>'2026-11-01','ends_on'=>'2026-11-30','status'=>'open']);
+        $ar=$this->account($company,'1200','synthetic_receivable',true);
+        $ap=$this->account($company,'2200','synthetic_payable',true);
+        $offset=$this->account($company,'1100','synthetic',false);
+        $j=fn($account,$number,$date,$amount,$debit,$ref,$party='SYN-PART-1')=>
+            $this->journal($company,$actor,$year,$period,$account,$offset,$number,$date,$amount,$debit,$ref,$party);
+        $one=$this->item($company,$ar,$j($ar,'SYN-INV-1','2026-11-01',100,true,'SYN-OI-1'),'SYN-OI-1',100,'2026-11-15');
+        $two=$this->item($company,$ar,$j($ar,'SYN-INV-2','2026-11-02',70,true,'SYN-OI-2'),'SYN-OI-2',70,'2026-12-15');
+        $payable=$this->item($company,$ap,$j($ap,'SYN-INV-3','2026-11-03',90,false,'SYN-OI-3'),'SYN-OI-3',90,'2026-11-20');
+        $payment=$j($ar,'SYN-PAY-1','2026-11-25',120,false,null);
+        $supplier=$j($ap,'SYN-PAY-2','2026-11-26',40,true,null);
+        $foreignParty=$j($ar,'SYN-PAY-3','2026-11-25',50,false,null,'SYN-PART-2');
+        $s=app(SyntheticOpenItemSettlement::class);
+        $this->denied(fn()=>$s->ageing($company,$reader,[$one],'2026-12-04'));
+        $this->denied(fn()=>$s->ageing($other,$outsider,[$one],'2026-12-04'));
+        $this->denied(fn()=>$s->allocate($company,$actor,$one,$foreignParty,100,'SYN-SET-8','preview'));
+        $this->denied(fn()=>$s->allocate($company,$actor,$one,$supplier,100,'SYN-SET-8','preview'));
+        $this->denied(fn()=>$s->allocate($company,$actor,$one,$payment,10001,'SYN-SET-8','preview'));
+        $first=$s->allocate($company,$actor,$one,$payment,6000,'SYN-SET-1','preview');
+        $stale=$s->allocate($company,$actor,$two,$payment,7000,'SYN-SET-2','preview');
+        $this->assertSame(4000,$first['itemRemainingCents']);
+        $this->assertSame(6000,$first['paymentRemainingCents']);
+        $this->assertFalse($s->allocate($company,$actor,$one,$payment,6000,'SYN-SET-1','apply',$first['snapshot'])['replayed']);
+        $this->assertTrue($s->allocate($company,$actor,$one,$payment,6000,'SYN-SET-1','apply',$first['snapshot'])['replayed']);
+        $this->denied(fn()=>$s->allocate($company,$actor,$one,$payment,5000,'SYN-SET-1','apply',$first['snapshot']));
+        $this->denied(fn()=>$s->allocate($company,$actor,$two,$payment,7000,'SYN-SET-2','apply',$stale['snapshot']));
+        $second=$s->allocate($company,$actor,$two,$payment,6000,'SYN-SET-2','preview');
+        $s->allocate($company,$actor,$two,$payment,6000,'SYN-SET-2','apply',$second['snapshot']);
+        $this->denied(fn()=>$s->allocate($company,$actor,$one,$payment,1,'SYN-SET-3','preview'));
+        $p=$s->allocate($company,$actor,$payable,$supplier,4000,'SYN-SET-3','preview');
+        $s->allocate($company,$actor,$payable,$supplier,4000,'SYN-SET-3','apply',$p['snapshot']);
+        $view=$s->ageing($company,$actor,[$one,$two,$payable],'2026-12-04');
+        $this->assertSame(['receivable'=>5000,'payable'=>5000],$view['totals']);
+        $this->assertSame(4000,$view['buckets']['receivable']['1_30']);
+        $this->assertSame(1000,$view['buckets']['receivable']['not_due']);
+        $this->assertSame(5000,$view['buckets']['payable']['1_30']);
+        $this->assertSame('partial',$view['rows'][0]['status']);
+        $this->denied(fn()=>$s->ageing($company,$actor,[$one],'2026-11-24'));
+        $payment2=$j($ar,'SYN-PAY-4','2026-11-27',40,false,null);
+        $close=$s->allocate($company,$actor,$one,$payment2,4000,'SYN-SET-4','preview');
+        DB::table('accounting_periods')->where('id',$period)->update(['status'=>'closed']);
+        $this->denied(fn()=>$s->allocate($company,$actor,$one,$payment2,4000,'SYN-SET-4','apply',$close['snapshot']));
+        DB::table('accounting_periods')->where('id',$period)->update(['status'=>'open']);
+        $s->allocate($company,$actor,$one,$payment2,4000,'SYN-SET-4','apply',$close['snapshot']);
+        $this->assertSame('closed',$s->ageing($company,$actor,[$one],'2026-12-04')['rows'][0]['status']);
+        $this->assertDatabaseCount('qa_open_item_allocations',4);
+        $this->assertDatabaseHas('open_items',['id'=>$one,'open_amount'=>100,'status'=>'open']);
+        $this->assertDatabaseCount('journals',7);
+        config(['finai.synthetic_open_item_settlement_enabled'=>false]);
+        $this->denied(fn()=>$s->ageing($company,$actor,[$one],'2026-12-04'));
+    }
+}
