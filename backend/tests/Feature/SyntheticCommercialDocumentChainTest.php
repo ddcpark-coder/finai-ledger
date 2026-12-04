@@ -949,6 +949,15 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame(30200,$journal['projection']['totalDebitCents']);
         $this->assertSame(30200,$journal['projection']['totalCreditCents']);
         $this->assertSame([$c['snapshot']],$journal['sourceSnapshots']);
+        $events=$s->qaProductionJournalEvents($company->id,$writer->id,$ref);
+        $this->assertSame($journal['projection'],$events['projection']);
+        $this->assertCount(1,$events['events']);
+        $this->assertSame('completion',$events['events'][0]['kind']);
+        $this->assertSame(30200,$events['events'][0]['debitCents']);
+        $this->assertNull($events['events'][0]['previousEvent']);
+        $this->assertSame($events['events'][0]['eventId'],$events['lastEvent']);
+        $this->denied(fn()=>$s->qaProductionJournalEvents($company->id,$approver->id,$ref));
+        $this->denied(fn()=>$s->qaProductionJournalEvents($other->id,$outsider->id,$ref));
         $this->assertFalse($journal['projection']['postingAllowed']);
         $this->denied(fn()=>$s->qaProductionJournalProjection($company->id,$approver->id,$ref));
         $this->denied(fn()=>$s->qaProductionJournalProjection($other->id,$outsider->id,$ref));
@@ -1240,6 +1249,12 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame(3525,$journal['projection']['wipCents']);
         $this->assertCount(3,$journal['sourceSnapshots']);
         $this->assertSame($journal,$s->qaProductionJournalProjection($company->id,$writer->id,$ref));
+        $partialEvents=$s->qaProductionJournalEvents($company->id,$writer->id,$ref);
+        $this->assertCount(3,$partialEvents['events']);
+        $this->assertSame(3525,$partialEvents['events'][2]['debitCents']);
+        $this->assertSame('receipt',$partialEvents['events'][2]['kind']);
+        $this->assertSame(3525,$partialEvents['events'][2]['wipCentsAfter']);
+        $this->assertSame($partialEvents,$s->qaProductionJournalEvents($company->id,$writer->id,$ref));
         $this->assertSame(1,$progress['remainingOutputUnits']);
         $receipt[3]=2;
         $preview=$s->qaProductionOutputReceipt(...[...$receipt,'preview']);
@@ -1255,10 +1270,35 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame(0,$settled['projection']['wipCents']);
         $this->assertCount(4,$settled['sourceSnapshots']);
         $this->assertNotSame($journal['snapshot'],$settled['snapshot']);
+        $finalEvents=$s->qaProductionJournalEvents($company->id,$writer->id,$ref);
+        $this->assertCount(4,$finalEvents['events']);
+        $this->assertSame($partialEvents['events'],array_slice($finalEvents['events'],0,3));
+        $this->assertSame($partialEvents['lastEvent'],$finalEvents['events'][3]['previousEvent']);
+        $this->assertSame(3525,$finalEvents['events'][3]['debitCents']);
+        $this->assertSame(0,$finalEvents['events'][3]['wipCentsAfter']);
+        $this->assertSame($settled['projection']['totalDebitCents'],array_sum(array_column($finalEvents['events'],'debitCents')));
+        $this->assertSame($settled['projection']['totalCreditCents'],array_sum(array_column($finalEvents['events'],'creditCents')));
+        $this->assertCount(4,array_unique(array_column($finalEvents['events'],'eventId')));
         $fraction=\App\Domain\Production\ProductionJournalProjection::project(1500000,1,0,2500000,1200000);
         $this->assertSame(3,$fraction['totalCents']);$this->assertSame(1,$fraction['receivedCents']);
         $this->assertSame(2,$fraction['wipCents']);$this->assertSame(-700000,$fraction['wipRoundingResidualValue']);
         $this->assertSame($fraction['totalDebitCents'],$fraction['totalCreditCents']);
+        // Two sub-cent stage values round cumulatively, not independently.
+        $sources=[
+            ['reference'=>'SYN-VAL-PS-900-1','snapshot'=>str_repeat('a',64),'kind'=>'stage',
+                'materialValue'=>400000,'laborCents'=>0,'overheadCents'=>0,'totalValue'=>400000,'receivedValue'=>0],
+            ['reference'=>'SYN-VAL-PS-900-2','snapshot'=>str_repeat('b',64),'kind'=>'stage',
+                'materialValue'=>400000,'laborCents'=>0,'overheadCents'=>0,'totalValue'=>400000,'receivedValue'=>0],
+            ['reference'=>'SYN-VAL-PR-900-1','snapshot'=>str_repeat('c',64),'kind'=>'receipt',
+                'materialValue'=>0,'laborCents'=>0,'overheadCents'=>0,'totalValue'=>0,'receivedValue'=>800000],
+        ];
+        $rounded=\App\Domain\Production\ProductionJournalEvents::project($company->id,'SYN-VAL-WO-900',str_repeat('d',64),$sources);
+        $this->assertSame([0,1,1],array_column($rounded['events'],'debitCents'));
+        $this->assertTrue($rounded['events'][0]['zeroCentEvent']);
+        $this->assertSame(0,$rounded['projection']['wipCents']);
+        $this->denied(fn()=>\App\Domain\Production\ProductionJournalEvents::project(
+            $company->id,'SYN-VAL-WO-900',str_repeat('d',64),[...$sources,$sources[2]]));
+
         $v=$s->qaAvailability($company->id,$writer->id,$a,$warehouse,$location);
         $this->assertSame(20000,$v['reserved']);$this->assertSame(0,$v['available']);
         foreach (['inventory_balances','inventory_movements','inventory_reservations','journals'] as $table)
