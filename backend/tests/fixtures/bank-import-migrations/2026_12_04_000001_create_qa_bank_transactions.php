@@ -25,6 +25,7 @@ return new class extends Migration {
             $table->string('transaction_ref', 32);
             $table->date('booked_on');
             $table->integer('amount_cents');
+            $table->string('item_reference', 32)->nullable();
             $table->unique(['company_id', 'account_ref', 'transaction_ref'], 'qa_bank_transactions_identity');
         });
     }

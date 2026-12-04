@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Application\Accounting\SyntheticBankStatementImport;
 use App\Application\Accounting\SyntheticOpenItemSettlement;
 use App\Application\Accounting\PostJournal;
 use App\Models\Company;
@@ -161,5 +162,62 @@ final class SyntheticOpenItemSettlementTest extends TestCase
         $this->assertDatabaseHas('open_items',['id'=>$two,'open_amount'=>70,'status'=>'open']);
         config(['finai.synthetic_open_item_settlement_enabled'=>false]);
         $this->denied(fn()=>$s->ageing($company,$actor,[$one],'2026-12-04'));
+    }
+
+    public function test_bank_import_suggests_only_a_unique_exact_receivable_without_allocating(): void
+    {
+        config(['finai.synthetic_bank_statement_import_enabled' => true]);
+        $this->artisan('migrate', ['--path' => 'tests/fixtures/bank-import-migrations/2026_12_04_000001_create_qa_bank_transactions.php',
+            '--force' => true])->assertExitCode(0);
+        $company = Company::create(['name' => 'Synthetic statement matching', 'active' => true])->id;
+        $actor = $this->actor($company, 'bankmatcher');
+        $year = DB::table('fiscal_years')->insertGetId(['company_id' => $company, 'year' => 2026,
+            'starts_on' => '2026-01-01', 'ends_on' => '2026-12-31', 'status' => 'open']);
+        $period = DB::table('accounting_periods')->insertGetId(['fiscal_year_id' => $year, 'period_no' => 12,
+            'starts_on' => '2026-12-01', 'ends_on' => '2026-12-31', 'status' => 'open']);
+        $ar = $this->account($company, '1200', 'synthetic_receivable', true);
+        $otherAr = $this->account($company, '1201', 'synthetic_receivable', true);
+        $offset = $this->account($company, '1100', 'synthetic', false);
+        $item = fn ($account, $n, $reference) => $this->item($company, $account,
+            $this->journal($company, $actor, $year, $period, $account, $offset, "SYN-INV-$n",
+                '2026-12-01', 120, true, $reference), $reference, 120, '2026-12-31');
+
+        $expected = $item($ar, 21, 'SYN-OI-21');
+        $item($ar, 22, 'SYN-OI-22'); // Same open amount is not a matching reference.
+        $s = app(SyntheticBankStatementImport::class);
+        $row = fn ($n, $amount, $reference) => ['transactionId' => "SYN-TXN-$n", 'bookedOn' => '2026-12-04',
+            'amountCents' => $amount, 'reference' => $reference];
+        $s->import($company, $actor, 'SYN-BANK-1', [
+            $row(21, 6000, '  syn-oi-21  '), $row(22, 13000, 'SYN-OI-21'),
+            $row(23, -6000, 'SYN-OI-21'), $row(24, 6000, 'SYN-OI-99'),
+        ]);
+        $suggest = fn ($n) => $s->suggest($company, $actor, 'SYN-BANK-1', "SYN-TXN-$n", '2026-12-04');
+
+        $match = $suggest(21);
+        $this->assertSame($expected, $match['openItemId']);
+        $this->assertSame('EUR', $match['currency']);
+        $this->assertSame(12000, $match['openBalanceCents']);
+        $this->assertSame(6000, $match['projectedRemainingCents']);
+        $this->assertNull($suggest(22)); // More than the current balance.
+        $this->assertNull($suggest(23)); // Outflow, not a receipt.
+        $this->assertNull($suggest(24)); // No exact reference.
+        $this->assertNull($suggest(25)); // Transaction not imported.
+
+        // Existing synthetic QA allocation changes available balance; no bank suggestion is applied.
+        $payment = $this->journal($company, $actor, $year, $period, $ar, $offset, 'SYN-PAY-24',
+            '2026-12-03', 80, false, null);
+        $settlement = app(SyntheticOpenItemSettlement::class);
+        $plan = $settlement->allocate($company, $actor, $expected, $payment, 8000, 'SYN-SET-21', 'preview');
+        $settlement->allocate($company, $actor, $expected, $payment, 8000, 'SYN-SET-21', 'apply', $plan['snapshot']);
+        $this->assertNull($suggest(21)); // 60 EUR exceeds the actual 40 EUR remaining.
+        $s->import($company, $actor, 'SYN-BANK-1', [$row(26, 3000, 'SYN-OI-21')]);
+        $this->assertSame(1000, $suggest(26)['projectedRemainingCents']);
+
+        $item($otherAr, 23, 'SYN-OI-21'); // Same reference on another eligible account: ambiguous.
+        $this->assertNull($suggest(26));
+        $this->assertNull($suggest(21));
+        $this->assertDatabaseCount('qa_open_item_allocations', 1);
+        $this->assertDatabaseCount('journals', 4);
+        $this->assertDatabaseHas('open_items', ['id' => $expected, 'open_amount' => 120, 'status' => 'open']);
     }
 }

@@ -14,4 +14,16 @@ rolls back the entire batch.
 `cd backend && php artisan test --filter=SyntheticBankStatementImportTest`
 
 No posting, allocation, payment creation, route, hosted migration or release.
-Matching suggestions and manual confirmation are separate follow-on work.
+The same isolated fixture can suggest a positive EUR receipt against one
+open synthetic receivable in the same company. An optional synthetic
+open-item reference is trimmed and uppercased when imported. A suggestion
+requires a unique exact reference and enough current balance from the
+existing settlement ageing view, as of a supplied business date. A missing,
+ambiguous, incompatible, future-dated, or over-balance transaction stays
+unassigned. Amounts alone never select a match. Suggestions are independent,
+read-only projections, not reservations or accounting entries.
+
+`cd backend && php artisan test --filter=test_bank_import_suggests_only_a_unique_exact_receivable_without_allocating`
+
+Manual confirmation, payable suggestions, bank feeds and posting are not
+implemented.
