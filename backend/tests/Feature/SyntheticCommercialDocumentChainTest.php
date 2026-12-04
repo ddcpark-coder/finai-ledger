@@ -1283,6 +1283,22 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame(3,$fraction['totalCents']);$this->assertSame(1,$fraction['receivedCents']);
         $this->assertSame(2,$fraction['wipCents']);$this->assertSame(-700000,$fraction['wipRoundingResidualValue']);
         $this->assertSame($fraction['totalDebitCents'],$fraction['totalCreditCents']);
+        // Two sub-cent stage values round cumulatively, not independently.
+        $sources=[
+            ['reference'=>'SYN-VAL-PS-900-1','snapshot'=>str_repeat('a',64),'kind'=>'stage',
+                'materialValue'=>400000,'laborCents'=>0,'overheadCents'=>0,'totalValue'=>400000,'receivedValue'=>0],
+            ['reference'=>'SYN-VAL-PS-900-2','snapshot'=>str_repeat('b',64),'kind'=>'stage',
+                'materialValue'=>400000,'laborCents'=>0,'overheadCents'=>0,'totalValue'=>400000,'receivedValue'=>0],
+            ['reference'=>'SYN-VAL-PR-900-1','snapshot'=>str_repeat('c',64),'kind'=>'receipt',
+                'materialValue'=>0,'laborCents'=>0,'overheadCents'=>0,'totalValue'=>0,'receivedValue'=>800000],
+        ];
+        $rounded=\App\Domain\Production\ProductionJournalEvents::project($company->id,'SYN-VAL-WO-900',str_repeat('d',64),$sources);
+        $this->assertSame([0,1,1],array_column($rounded['events'],'debitCents'));
+        $this->assertTrue($rounded['events'][0]['zeroCentEvent']);
+        $this->assertSame(0,$rounded['projection']['wipCents']);
+        $this->denied(fn()=>\App\Domain\Production\ProductionJournalEvents::project(
+            $company->id,'SYN-VAL-WO-900',str_repeat('d',64),[...$sources,$sources[2]]));
+
         $v=$s->qaAvailability($company->id,$writer->id,$a,$warehouse,$location);
         $this->assertSame(20000,$v['reserved']);$this->assertSame(0,$v['available']);
         foreach (['inventory_balances','inventory_movements','inventory_reservations','journals'] as $table)
