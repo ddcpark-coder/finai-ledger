@@ -216,3 +216,9 @@ PR #272 CI 47099193021 and 47099192948 passed, merged 6dfe99b4e83d7a169ad320d25d
 
 ## R3.3D6B/D6C candidate — combined production workspace demo
 PR #273: Gantt, filters, bounded rescheduling, synthetic execution minutes, downtime reason (including maintenance), planned/elapsed variance and illustrative integer-cent cost comparisons. One editable execution entry per operation; moving a recorded operation is blocked in UI. Session only, no API or real data. Initial model tests and existing isolated static build passed (47181782352 model step, 47181781827 build job); additional redundant npm ci failed because repository has no package-lock.json. Corrected targeted workflow to run dependency-free model tests, retaining existing static build/deployment guard. New execution tests and final-head build pending. No new hosted migrations. No operator action. Real timing, maintenance work orders, persistence, audit, accounting integration and frontend browser QA remain pending.
+
+## R3.3D6B–D6D — 2026-12-04
+PR #273 model 47189695250 and web build 47189695099 PASS; merged 416057131db244b2e1f868c17aa13b7f28cf4920. Web push 47190154844 job 144554030038 actual FINAI_HIPERM_PUBLISH=PASS, FINAI_LIVE_SMOKE=PASS and isolated deny check PASS. PR #274 actor closure fix and machine-specific rates: artifact 47190222685 and foundation 47190222763 PASS; merged 93fc47adf0f8d3c2ae71622a08753a82abd1a39f. Backend deployment not yet verified.
+
+## R3.3D6E candidate
+Versioned synthetic maintenance windows and conflict checks against saved/new calendar, resource revision binding, tenant audit and daily performance aggregation of latest execution revisions. Gross shift capacity not adjusted for maintenance; no recurring maintenance or OEE. No hosted migrations, live API or posting. CI pending. No operator action.
