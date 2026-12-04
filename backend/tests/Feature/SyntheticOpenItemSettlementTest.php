@@ -17,6 +17,7 @@ final class SyntheticOpenItemSettlementTest extends TestCase
         $this->artisan('migrate',['--path'=>'database/migrations/2026_11_01_000002_create_accounting_core_tables.php','--force'=>true])->assertExitCode(0);
         config(['finai.synthetic_open_item_settlement_enabled'=>true]);
         $this->artisan('migrate',['--path'=>'tests/fixtures/settlement-migrations/2026_12_04_000001_create_qa_open_item_allocations.php','--force'=>true])->assertExitCode(0);
+        $this->artisan('migrate',['--path'=>'tests/fixtures/settlement-migrations/2026_12_04_000002_create_qa_open_item_reversals.php','--force'=>true])->assertExitCode(0);
     }
 
     private function actor(int $company,string $name,bool $writer=true): int
@@ -119,6 +120,41 @@ final class SyntheticOpenItemSettlementTest extends TestCase
         $this->assertDatabaseCount('qa_open_item_allocations',4);
         $this->assertDatabaseHas('open_items',['id'=>$one,'open_amount'=>100,'status'=>'open']);
         $this->assertDatabaseCount('journals',7);
+        // Reverse one split allocation in a later open accounting period.
+        $dec=DB::table('accounting_periods')->insertGetId(['fiscal_year_id'=>$year,'period_no'=>12,
+            'starts_on'=>'2026-12-01','ends_on'=>'2026-12-31','status'=>'open']);
+        $rev=[$company,$actor,'SYN-SET-2','SYN-REV-1','2026-12-04',$year,$dec];
+        $before=$s->paymentReconciliation($company,$actor,[$payment,$supplier,$foreignParty,$payment2]);
+        $this->assertSame('matched',$before['rows'][0]['status']);
+        $this->assertSame('unmatched',$before['rows'][2]['status']);
+        $this->assertSame(16000,$before['totals']['receivable']['allocatedCents']);
+        $this->denied(fn()=>$s->paymentReconciliation($other,$outsider,[$payment]));
+        $bad=$rev;$bad[1]=$reader;$this->denied(fn()=>$s->reverseAllocation(...[...$bad,'preview']));
+        $bad=$rev;$bad[0]=$other;$bad[1]=$outsider;$this->denied(fn()=>$s->reverseAllocation(...[...$bad,'preview']));
+        $r=$s->reverseAllocation(...[...$rev,'preview']);
+        $this->assertSame(7000,$r['itemRemainingCents']);
+        $this->assertSame(6000,$r['paymentRemainingCents']);
+        DB::table('accounting_periods')->where('id',$dec)->update(['status'=>'closed']);
+        $this->denied(fn()=>$s->reverseAllocation(...[...$rev,'apply',$r['snapshot']]));
+        DB::table('accounting_periods')->where('id',$dec)->update(['status'=>'open']);
+        $this->assertFalse($s->reverseAllocation(...[...$rev,'apply',$r['snapshot']])['replayed']);
+        $this->assertTrue($s->reverseAllocation(...[...$rev,'apply',$r['snapshot']])['replayed']);
+        $bad=$rev;$bad[3]='SYN-REV-2';$this->denied(fn()=>$s->reverseAllocation(...[...$bad,'preview']));
+        $this->assertTrue($s->allocate($company,$actor,$two,$payment,6000,'SYN-SET-2','apply',$second['snapshot'])['reversed']);
+        $this->assertSame(7000,$s->ageing($company,$actor,[$two],'2026-12-04')['rows'][0]['remainingCents']);
+        $this->denied(fn()=>$s->ageing($company,$actor,[$two],'2026-12-03'));
+        $after=$s->paymentReconciliation($company,$actor,[$payment]);
+        $this->assertSame('partial',$after['rows'][0]['status']);
+        $this->assertSame(6000,$after['rows'][0]['unallocatedCents']);
+        $this->assertSame(1,$after['rows'][0]['activeAllocations']);
+        $replacement=$s->allocate($company,$actor,$two,$payment,6000,'SYN-SET-5','preview');
+        $s->allocate($company,$actor,$two,$payment,6000,'SYN-SET-5','apply',$replacement['snapshot']);
+        $this->assertSame('matched',$s->paymentReconciliation($company,$actor,[$payment])['rows'][0]['status']);
+        $this->assertSame(1000,$s->ageing($company,$actor,[$two],'2026-12-04')['rows'][0]['remainingCents']);
+        $this->assertDatabaseCount('qa_open_item_reversals',1);
+        $this->assertDatabaseCount('qa_open_item_allocations',5);
+        $this->assertDatabaseCount('journals',7);
+        $this->assertDatabaseHas('open_items',['id'=>$two,'open_amount'=>70,'status'=>'open']);
         config(['finai.synthetic_open_item_settlement_enabled'=>false]);
         $this->denied(fn()=>$s->ageing($company,$actor,[$one],'2026-12-04'));
     }
