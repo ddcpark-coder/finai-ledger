@@ -559,6 +559,28 @@ final class SyntheticOpenItemSettlement
         });
     }
 
+    /** Read immutable link and revocation evidence; never reconstruct past financial balances. */
+    public function bankPaymentLinkHistory(int $company,int $actor,int $account,string $reference): array
+    {
+        return $this->bankTransaction($company,$actor,false,function() use($company,$account,$reference) {
+            $tx=$this->bankTx($company,$account,$reference);
+            $h=$this->bankLinkHistory($company,'transaction_id',$tx['id']);
+            $rows=DB::table('qa_bank_payment_links')->where('transaction_id',$tx['id'])->orderBy('id')->limit(21)->get();
+            $this->require($rows->count()===$h['count']);
+            $events=[];
+            foreach ($rows as $r) {
+                $p=$this->bankLinkEvidence($company,$r);
+                $this->require($p['transactionSnapshot']===$tx['snapshot']);
+                $rev=$this->bankLinkRevocation($company,$r);
+                $events[]=['link'=>$p+['snapshot'=>$r->snapshot],'revocation'=>$rev,
+                    'status'=>$rev!==null?'revoked':'active'];
+            }
+            $active=$this->bankLinkStored($company,$tx);
+            return ['companyId'=>$company,'reference'=>$reference,'events'=>$events,
+                'activeSnapshot'=>$active['snapshot']??null,'syntheticOnly'=>true,'posted'=>false];
+        });
+    }
+
     /** Exact-reference suggestions, never apply a settlement automatically. */
     public function bankOpenItemSuggestions(int $company,int $actor,int $account,string $reference,array $ids): array
     {
@@ -637,7 +659,8 @@ final class SyntheticOpenItemSettlement
                     return ['status'=>'review_confirmed','evidence'=>$old,'replayed'=>true,'posted'=>false];
                 }
                 $fresh=$this->bankReviewProposal($company,$old['actorId'],$tx,$asOf);
-                $matches=$asOf>=$old['asOf'] && $fresh!==null && $fresh['itemId']===$old['itemId'] &&
+                $lh=$this->bankLinkHistory($company,'transaction_id',$tx['id']);
+                $matches=$lh['count']===0 && $asOf>=$old['asOf'] && $fresh!==null && $fresh['itemId']===$old['itemId'] &&
                     $fresh['itemSnapshot']===$old['itemSnapshot'] && $fresh['itemHistory']===$old['itemHistory'];
                 return ['status'=>$matches?'review_confirmed':'historical_review','evidence'=>$old,'posted'=>false];
             }
@@ -691,7 +714,7 @@ final class SyntheticOpenItemSettlement
                     } else {
                         $proposal=$this->bankReviewProposal($company,$review['actorId']??$actor,$tx,$asOf);
                         $state=$proposal?'proposal_available':'no_proposal';
-                        if ($review!==null) $state=$asOf>=$review['asOf'] && $proposal!==null &&
+                        if ($review!==null) $state=$lh['count']===0 && $asOf>=$review['asOf'] && $proposal!==null &&
                             $proposal['itemId']===$review['itemId'] && $proposal['itemSnapshot']===$review['itemSnapshot'] &&
                             $proposal['itemHistory']===$review['itemHistory']?'review_confirmed':'historical_review';
                     }
