@@ -180,6 +180,17 @@ final class SyntheticOpenItemSettlementTest extends TestCase
         $this->assertDatabaseCount('journals',5);
         $this->assertDatabaseHas('open_items',['id'=>$item,'open_amount'=>100,'status'=>'open']);
         $this->denied(fn()=>$s->bankStatementOverview($other,$outsider,'SYN-BST-1'));
+        // A shared reference across two eligible receivable accounts is ambiguous even at an exact amount.
+        $ar2=$this->account($company,'1201','synthetic_receivable',true);
+        $a1=$this->journal($company,$actor,$year,$period,$ar,$offset,'SYN-INV-21','2026-11-01',60,true,'SYN-OI-21');
+        $a2=$this->journal($company,$actor,$year,$period,$ar2,$offset,'SYN-INV-22','2026-11-01',60,true,'SYN-OI-21');
+        $this->item($company,$ar,$a1,'SYN-OI-21',60,'2026-11-15');
+        $this->item($company,$ar2,$a2,'SYN-OI-21',60,'2026-11-15');
+        $ambiguous=$header."SYN-BTX-4,2026-11-25,SYN-PART-1,SYN-OI-21,6000,EUR\n";
+        $amb=$s->importBankStatement($company,$actor,$bank,'SYN-BST-2',$ambiguous,'preview');
+        $s->importBankStatement($company,$actor,$bank,'SYN-BST-2',$ambiguous,'apply',$amb['snapshot']);
+        $this->assertSame('no_proposal',$s->reviewUnbookedBankItem($company,$actor,$bank,'SYN-BTX-4',$asOf,'preview')['status']);
+        $this->assertDatabaseCount('qa_bank_item_reviews',2);
         config(['finai.synthetic_bank_statement_enabled'=>false]);
         $this->denied(fn()=>$s->bankStatementOverview($company,$actor,'SYN-BST-1'));
     }
