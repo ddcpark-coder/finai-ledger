@@ -241,3 +241,9 @@ PR #277 artifact 47324114597 and foundation 47324114640 PASS; merged e255d4d564e
 
 ## R3.4A candidate — synthetic receivables/payables settlement
 Reuse accounting-core tables, posted synthetic EUR source/payment entries, explicit same-party/account opposite direction, dedicated test-only SQLite allocation fixture and default-off local/testing flag. Atomic preview/apply, immutable company reference/snapshot, partial allocation and splitting across items, overpayment denial, period validation, audit and current-state ageing. No change to source open_items or journals, actual bank import, public route or UI. New integration test verifies split, partial/closed, stale snapshot, permission/tenant, closed period and gate. CI pending. No hosted migration. Next: read-only reconciliation and allocation correction, banking import pilot and ledger-linked accounting QA; do not activate real data. No manual action.
+
+## R3.4A — published
+PR #278 all five CI workflows PASS (47324980028, 47324979966, 47324979927, 47324979998, 47324980194). Merged a045a21aa7f21dff7de0fe7954bb0d67f263e6c5; push 47325231384 promotion job 145014782562 actual FINAI_API_STAGE=PASS and FINAI_API_PROMOTE=PASS. No operator action.
+
+## R3.4B candidate — allocation correction and payment reconciliation
+Immutable QA-only reversal evidence, later open-period effective date and optional later-period replacement allocation, chronological guards, preserved source journal and open item, both active source snapshots revalidated, current ageing and scoped posted-payment reconciliation totals. No bank import or actual bank connection, historical report, posting, public UI/API or hosted migration. Targeted integration scenario extended; CI pending. Next: isolated bank statement import and human-confirmed matching against existing QA settlement evidence; then R3.4 tax/e-invoice sandbox and other accounting requirements. No manual action.
