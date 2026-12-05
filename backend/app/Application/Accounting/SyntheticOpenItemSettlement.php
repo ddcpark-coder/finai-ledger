@@ -523,7 +523,7 @@ final class SyntheticOpenItemSettlement
                     return ['status'=>'review_confirmed','evidence'=>$old,'replayed'=>true,'posted'=>false];
                 }
                 $fresh=$this->bankReviewProposal($company,$old['actorId'],$tx,$asOf);
-                $matches=$fresh!==null && $fresh['itemId']===$old['itemId'] &&
+                $matches=$asOf>=$old['asOf'] && $fresh!==null && $fresh['itemId']===$old['itemId'] &&
                     $fresh['itemSnapshot']===$old['itemSnapshot'] && $fresh['itemHistory']===$old['itemHistory'];
                 return ['status'=>$matches?'review_confirmed':'historical_review','evidence'=>$old,'posted'=>false];
             }
@@ -539,13 +539,16 @@ final class SyntheticOpenItemSettlement
         });
     }
 
-    public function bankStatementOverview(int $company,int $actor,string $reference): array
+    public function bankStatementOverview(int $company,int $actor,string $reference,?string $asOf=null): array
     {
-        return $this->bankTransaction($company,$actor,false,function() use($company,$reference) {
+        if ($asOf!==null) $this->date($asOf);
+        return $this->bankTransaction($company,$actor,false,function() use($company,$actor,$reference,$asOf) {
             $r=DB::table('qa_bank_statements')->where('company_id',$company)->where('reference',$reference)->first();
             $this->require($r!==null);$p=$this->bankStatementStored($company,$r);
             $totals=['inflowCents'=>0,'outflowCents'=>0,'linkedInflowCents'=>0,'linkedOutflowCents'=>0,
                 'unlinkedInflowCents'=>0,'unlinkedOutflowCents'=>0];$rows=[];
+            $reviewTotals=['allocatedInflowCents'=>0,'allocatedOutflowCents'=>0,
+                'unassignedInflowCents'=>0,'unassignedOutflowCents'=>0];
             // The complete statement and its stored row hashes were verified above.
             $transactions=DB::table('qa_bank_transactions')->where('company_id',$company)->where('statement_id',$r->id)
                 ->orderBy('id')->limit(201)->get();
@@ -560,10 +563,33 @@ final class SyntheticOpenItemSettlement
                 $direction=$d['signedCents']>0?'Inflow':'Outflow';$amount=abs($d['signedCents']);
                 $totals[lcfirst($direction).'Cents']+=$amount;
                 $totals[($link?'linked':'unlinked').$direction.'Cents']+=$amount;
-                $rows[]=$d+['status'=>$link?'linked':'unlinked','paymentId'=>$link['payment']['id']??null];
+                $row=$d+['status'=>$link?'linked':'unlinked','paymentId'=>$link['payment']['id']??null];
+                if ($asOf!==null) {
+                    $this->require($d['date']<=$asOf);
+                    $allocated=0;$review=$this->bankReviewStored($company,$tx);
+                    if ($link!==null) {
+                        $payment=$link['payment'];
+                        $h=$this->history($company,'payment_entry_id',$payment['id'],$payment,'payment');
+                        $this->require($h['latestDate']===null || $h['latestDate']<=$asOf);
+                        $allocated=$h['used'];$state=$review?'historical_review':'linked_payment';
+                    } else {
+                        $proposal=$this->bankReviewProposal($company,$review['actorId']??$actor,$tx,$asOf);
+                        $state=$proposal?'proposal_available':'no_proposal';
+                        if ($review!==null) $state=$asOf>=$review['asOf'] && $proposal!==null &&
+                            $proposal['itemId']===$review['itemId'] && $proposal['itemSnapshot']===$review['itemSnapshot'] &&
+                            $proposal['itemHistory']===$review['itemHistory']?'review_confirmed':'historical_review';
+                    }
+                    $reviewTotals['allocated'.$direction.'Cents']+=$allocated;
+                    $reviewTotals['unassigned'.$direction.'Cents']+=$amount-$allocated;
+                    $row+=['reviewState'=>$state,'allocatedCents'=>$allocated,'unassignedCents'=>$amount-$allocated,
+                        'reviewSnapshot'=>$review['snapshot']??null];
+                }
+                $rows[]=$row;
             }
-            return ['companyId'=>$company,'reference'=>$reference,'statementSnapshot'=>$r->snapshot,'rows'=>$rows,
+            $result=['companyId'=>$company,'reference'=>$reference,'statementSnapshot'=>$r->snapshot,'rows'=>$rows,
                 'totals'=>$totals,'syntheticOnly'=>true,'posted'=>false];
+            if ($asOf!==null) $result+=['asOf'=>$asOf,'currentStateOnly'=>true,'assignmentTotals'=>$reviewTotals];
+            return $result;
         });
     }
 
