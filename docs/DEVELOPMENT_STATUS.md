@@ -247,3 +247,9 @@ PR #278 all five CI workflows PASS (47324980028, 47324979966, 47324979927, 47324
 
 ## R3.4B candidate — allocation correction and payment reconciliation
 Immutable QA-only reversal evidence, later open-period effective date and optional later-period replacement allocation, chronological guards, preserved source journal and open item, both active source snapshots revalidated, current ageing and scoped posted-payment reconciliation totals. No bank import or actual bank connection, historical report, posting, public UI/API or hosted migration. Targeted integration scenario extended; CI pending. Next: isolated bank statement import and human-confirmed matching against existing QA settlement evidence; then R3.4 tax/e-invoice sandbox and other accounting requirements. No manual action.
+
+## R3.4B — published 2026-12-05
+PR #279 foundation 47325645480 and artifact 47325645452 PASS; merged 6c485e0b207656dc81ba0a77cb7eedd678bf3917. Main run 47496966070 promotion job 145602253062 actual FINAI_API_STAGE=PASS and FINAI_API_PROMOTE=PASS. No operator action.
+
+## R3.4C candidate — bank statement import and verified payment links
+Default-off local/testing SQLite, dedicated test-only statement/transaction/link tables; normalized synthetic CSV (not CAMT.053 or actual bank format), integer EUR cents, atomic import, unique transaction reference per account/company, idempotent exact replay, ledger/bank permissions and MFA. Human-confirmed exact bank transaction to already posted two-line synthetic payment, bank account/counterpart proof, unique link; open-item suggestions by exact reference and remaining balances, linked/unlinked totals. No auto posting, actual bank import, public UI/API or hosted migration. New targeted integration test and academy note; CI pending. Next: bank-link correction and realistic synthetic bank import format adapter, then tax/e-invoice and core ledger reporting; no real data. No manual action.
