@@ -272,6 +272,223 @@ final class SyntheticOpenItemSettlement
         });
     }
 
+    /** Strict opt-in synthetic bank pilot; reuse settlement tenant and MFA boundary. */
+    private function bankTransaction(int $company,int $actor,bool $write,callable $fn): mixed
+    {
+        $this->require(config('finai.synthetic_bank_statement_enabled',false));
+        return $this->transaction($company,$actor,function() use($company,$actor,$write,$fn) {
+            foreach ($write?['bank.read','bank.reconcile']:['bank.read'] as $permission) {
+                $this->require(DB::table('company_user as m')->join('permission_role as pr','pr.role_id','=','m.role_id')
+                    ->join('permissions as p','p.id','=','pr.permission_id')->where('m.company_id',$company)
+                    ->where('m.user_id',$actor)->where('m.status','active')->where('p.key',$permission)->exists());
+            }
+            return $fn();
+        });
+    }
+
+    private function bankAccount(int $company,int $account): array
+    {
+        $r=DB::table('accounts')->where('id',$account)->where('company_id',$company)->where('active',true)
+            ->where('postable',true)->where('requires_open_item',false)->where('type','synthetic_bank')->first();
+        $this->require($r!==null && (bool)preg_match('/^[0-9]{3,8}$/D',$r->code) && $r->name==='Synthetic account '.$r->code);
+        return ['id'=>$account,'code'=>$r->code];
+    }
+
+    /** Deliberately narrow normalized CSV, not a real bank's CSV or ISO 20022 adapter. */
+    private function bankRows(string $csv): array
+    {
+        $this->require(strlen($csv)<=65536);
+        $csv=str_replace("\r\n","\n",$csv);
+        if (str_ends_with($csv,"\n")) $csv=substr($csv,0,-1);
+        $lines=explode("\n",$csv);
+        $this->require(array_shift($lines)==='transaction,date,partner,item_reference,amount_cents,currency' &&
+            count($lines)>=1 && count($lines)<=200);
+        $rows=[];$seen=[];
+        foreach ($lines as $line) {
+            $fields=explode(',',$line);
+            $this->require(count($fields)===6);
+            [$ref,$date,$partner,$item,$amount,$currency]=$fields;
+            $this->require((bool)preg_match('/^SYN-BTX-[0-9]{1,12}$/D',$ref) && !isset($seen[$ref]) &&
+                (bool)preg_match('/^SYN-PART-[0-9]{1,12}$/D',$partner) &&
+                ($item==='' || (bool)preg_match('/^SYN-OI-[0-9]{1,12}$/D',$item)) &&
+                (bool)preg_match('/^-?[1-9][0-9]{0,11}$/D',$amount) && $currency==='EUR');
+            $rows[]=['reference'=>$ref,'date'=>$this->date($date),'partner'=>$partner,'itemReference'=>$item===''?null:$item,
+                'signedCents'=>(int)$amount,'currency'=>'EUR'];
+            $seen[$ref]=true;
+        }
+        return $rows;
+    }
+
+    private function bankStatementStored(int $company,object $row): array
+    {
+        $p=json_decode($row->plan,true,32,JSON_THROW_ON_ERROR);
+        $this->require(is_array($p) && ($p['companyId']??null)===$company &&
+            ($p['reference']??null)===$row->reference && ($p['account']??null)===$this->bankAccount($company,(int)$row->account_id) &&
+            $this->hash($p)===$row->snapshot && is_array($p['rows']??null) && count($p['rows'])>=1 && count($p['rows'])<=200);
+        $stored=DB::table('qa_bank_transactions')->where('company_id',$company)->where('statement_id',$row->id)
+            ->orderBy('id')->limit(201)->get();
+        $this->require($stored->count()===count($p['rows']));
+        foreach ($stored as $i=>$tx) {
+            $data=['companyId'=>$company,'accountId'=>(int)$row->account_id,'statementSnapshot'=>$row->snapshot]+$p['rows'][$i];
+            $this->require((int)$tx->account_id===(int)$row->account_id && $tx->reference===$data['reference'] &&
+                json_decode($tx->plan,true,32,JSON_THROW_ON_ERROR)===$data && $this->hash($data)===$tx->snapshot);
+        }
+        return $p;
+    }
+
+    public function importBankStatement(int $company,int $actor,int $account,string $reference,string $csv,
+        string $action,?string $expected=null): array
+    {
+        $this->require((bool)preg_match('/^SYN-BST-[0-9]{1,12}$/D',$reference) &&
+            in_array($action,['preview','apply'],true) &&
+            ($action==='preview'?$expected===null:($expected!==null && (bool)preg_match('/^[a-f0-9]{64}$/D',$expected))));
+        return $this->bankTransaction($company,$actor,true,function() use($company,$actor,$account,$reference,$csv,$action,$expected) {
+            $bank=$this->bankAccount($company,$account);$rows=$this->bankRows($csv);
+            $body=['companyId'=>$company,'reference'=>$reference,'account'=>$bank,'rows'=>$rows,'syntheticOnly'=>true,'posted'=>false];
+            $snapshot=$this->hash($body);
+            $old=DB::table('qa_bank_statements')->where('company_id',$company)->where('reference',$reference)->lockForUpdate()->first();
+            if ($old) {
+                $this->require($action==='apply' && (int)$old->actor_id===$actor &&
+                    hash_equals($snapshot,$expected) && $this->bankStatementStored($company,$old)===$body);
+                return $body+['snapshot'=>$snapshot,'replayed'=>true];
+            }
+            foreach ($rows as $tx) $this->require(!DB::table('qa_bank_transactions')->where('company_id',$company)
+                ->where('account_id',$account)->where('reference',$tx['reference'])->exists());
+            if ($action==='preview') return $body+['snapshot'=>$snapshot];
+            $this->require(hash_equals($snapshot,$expected));
+            $id=DB::table('qa_bank_statements')->insertGetId(['company_id'=>$company,'account_id'=>$account,
+                'reference'=>$reference,'snapshot'=>$snapshot,'plan'=>json_encode($body,JSON_THROW_ON_ERROR),
+                'actor_id'=>$actor,'created_at'=>now(),'updated_at'=>now()]);
+            foreach ($rows as $tx) {
+                $data=['companyId'=>$company,'accountId'=>$account,'statementSnapshot'=>$snapshot]+$tx;
+                DB::table('qa_bank_transactions')->insert(['company_id'=>$company,'account_id'=>$account,
+                    'statement_id'=>$id,'reference'=>$tx['reference'],'snapshot'=>$this->hash($data),'plan'=>json_encode($data,JSON_THROW_ON_ERROR)]);
+            }
+            $this->bankAudit($company,$actor,$reference,'imported',$snapshot);
+            return $body+['snapshot'=>$snapshot,'replayed'=>false];
+        });
+    }
+
+    private function bankAudit(int $company,int $actor,string $reference,string $event,string $snapshot): void
+    {
+        DB::table('audit_logs')->insert(['company_id'=>$company,'actor_user_id'=>$actor,
+            'event_type'=>'synthetic_bank.'.$event,'entity_type'=>'synthetic_bank','entity_id'=>$reference,
+            'metadata'=>json_encode(['snapshot'=>$snapshot],JSON_THROW_ON_ERROR),'created_at'=>now()]);
+    }
+
+    private function bankTx(int $company,int $account,string $reference): array
+    {
+        $r=DB::table('qa_bank_transactions')->where('company_id',$company)->where('account_id',$account)
+            ->where('reference',$reference)->lockForUpdate()->first();
+        $this->require($r!==null);
+        $statement=DB::table('qa_bank_statements')->where('company_id',$company)->where('id',$r->statement_id)->first();
+        $this->require($statement!==null);
+        $this->bankStatementStored($company,$statement);
+        $p=json_decode($r->plan,true,32,JSON_THROW_ON_ERROR);
+        $this->require(($p['companyId']??null)===$company && ($p['accountId']??null)===$account &&
+            ($p['reference']??null)===$reference && $this->hash($p)===$r->snapshot);
+        return ['id'=>(int)$r->id,'data'=>$p,'snapshot'=>$r->snapshot];
+    }
+
+    private function bankPayment(int $company,array $tx,int $paymentId): array
+    {
+        $p=$this->entry($company,$paymentId,'payment');$d=$tx['data'];$signed=$d['signedCents'];
+        $this->require($p['amountCents']===abs($signed) && $p['counterparty']===$d['partner'] &&
+            $p['postingDate']===$d['date'] && ($signed>0)===($p['direction']==='receivable'));
+        // Prove the bank side of the already posted synthetic two-line payment.
+        $lines=DB::table('journal_entries')->where('journal_id',$p['journalId'])->orderBy('line_no')->get();
+        $this->require($lines->count()===2);
+        $other=$lines->first(fn($line)=>(int)$line->id!==$paymentId);
+        $this->require($other!==null && (int)$other->account_id===$d['accountId'] &&
+            $this->cents($other->debit)===max(0,$signed) && $this->cents($other->credit)===max(0,-$signed));
+        return $p;
+    }
+
+    private function bankLinkStored(int $company,array $tx): ?array
+    {
+        $r=DB::table('qa_bank_payment_links')->where('transaction_id',$tx['id'])->first();
+        if (!$r) return null;
+        $p=json_decode($r->plan,true,32,JSON_THROW_ON_ERROR);
+        $payment=$this->bankPayment($company,$tx,(int)$r->payment_entry_id);
+        $this->require((int)$r->company_id===$company && ($p['companyId']??null)===$company &&
+            ($p['transactionId']??null)===$tx['id'] && ($p['transactionSnapshot']??null)===$tx['snapshot'] &&
+            ($p['payment']??null)===$payment && $this->hash($p)===$r->snapshot);
+        return $p+['snapshot'=>$r->snapshot];
+    }
+
+    /** Explicit human confirmation; no ledger or open-item mutation. */
+    public function linkBankPayment(int $company,int $actor,int $account,string $reference,int $paymentId,
+        string $action,?string $expected=null): array
+    {
+        $this->require(in_array($action,['preview','apply'],true) &&
+            ($action==='preview'?$expected===null:($expected!==null && (bool)preg_match('/^[a-f0-9]{64}$/D',$expected))));
+        return $this->bankTransaction($company,$actor,true,function() use($company,$actor,$account,$reference,$paymentId,$action,$expected) {
+            $tx=$this->bankTx($company,$account,$reference);$payment=$this->bankPayment($company,$tx,$paymentId);
+            $body=['companyId'=>$company,'transactionId'=>$tx['id'],'transactionSnapshot'=>$tx['snapshot'],
+                'payment'=>$payment,'syntheticOnly'=>true,'posted'=>false];
+            $snapshot=$this->hash($body);$old=$this->bankLinkStored($company,$tx);
+            if ($old) {
+                $r=DB::table('qa_bank_payment_links')->where('transaction_id',$tx['id'])->first();
+                $this->require($action==='apply' && (int)$r->actor_id===$actor &&
+                    hash_equals($snapshot,$expected) && $old===$body+['snapshot'=>$snapshot]);
+                return $old+['replayed'=>true];
+            }
+            $this->require(!DB::table('qa_bank_payment_links')->where('payment_entry_id',$paymentId)->exists());
+            if ($action==='preview') return $body+['snapshot'=>$snapshot];
+            $this->require(hash_equals($snapshot,$expected));
+            DB::table('qa_bank_payment_links')->insert(['company_id'=>$company,'transaction_id'=>$tx['id'],
+                'payment_entry_id'=>$paymentId,'snapshot'=>$snapshot,'plan'=>json_encode($body,JSON_THROW_ON_ERROR),
+                'actor_id'=>$actor,'created_at'=>now(),'updated_at'=>now()]);
+            $this->bankAudit($company,$actor,$reference,'linked',$snapshot);
+            return $body+['snapshot'=>$snapshot,'replayed'=>false];
+        });
+    }
+
+    /** Exact-reference suggestions, never apply a settlement automatically. */
+    public function bankOpenItemSuggestions(int $company,int $actor,int $account,string $reference,array $ids): array
+    {
+        $this->require(array_is_list($ids) && count($ids)<=100 && count(array_unique($ids,SORT_REGULAR))===count($ids));
+        return $this->bankTransaction($company,$actor,false,function() use($company,$account,$reference,$ids) {
+            $tx=$this->bankTx($company,$account,$reference);$link=$this->bankLinkStored($company,$tx);
+            $this->require($link!==null);
+            $payment=$link['payment'];$ph=$this->history($company,'payment_entry_id',$payment['id'],$payment,'payment');
+            $matches=[];
+            foreach ($ids as $id) {
+                $this->require(is_int($id) && $id>0);
+                $item=$this->item($company,$id);
+                if ($item['reference']!==$tx['data']['itemReference'] ||
+                    $item['source']['accountId']!==$payment['accountId'] ||
+                    $item['source']['counterparty']!==$payment['counterparty'] ||
+                    $item['source']['postingDate']>$payment['postingDate']) continue;
+                $ih=$this->history($company,'open_item_id',$id,$item,'item');
+                $amount=min($ih['remaining'],$ph['remaining']);
+                if ($amount>0) $matches[]=['itemId'=>$id,'reference'=>$item['reference'],'remainingCents'=>$ih['remaining'],
+                    'suggestedCents'=>$amount,'itemSnapshot'=>$item['snapshot'],'requiresConfirmation'=>true];
+            }
+            return ['companyId'=>$company,'transactionReference'=>$reference,'paymentId'=>$payment['id'],
+                'paymentRemainingCents'=>$ph['remaining'],'matches'=>$matches,'syntheticOnly'=>true,'posted'=>false];
+        });
+    }
+
+    public function bankStatementOverview(int $company,int $actor,string $reference): array
+    {
+        return $this->bankTransaction($company,$actor,false,function() use($company,$reference) {
+            $r=DB::table('qa_bank_statements')->where('company_id',$company)->where('reference',$reference)->first();
+            $this->require($r!==null);$p=$this->bankStatementStored($company,$r);
+            $totals=['inflowCents'=>0,'outflowCents'=>0,'linkedInflowCents'=>0,'linkedOutflowCents'=>0,
+                'unlinkedInflowCents'=>0,'unlinkedOutflowCents'=>0];$rows=[];
+            foreach ($p['rows'] as $d) {
+                $tx=$this->bankTx($company,(int)$r->account_id,$d['reference']);$link=$this->bankLinkStored($company,$tx);
+                $direction=$d['signedCents']>0?'Inflow':'Outflow';$amount=abs($d['signedCents']);
+                $totals[lcfirst($direction).'Cents']+=$amount;
+                $totals[($link?'linked':'unlinked').$direction.'Cents']+=$amount;
+                $rows[]=$d+['status'=>$link?'linked':'unlinked','paymentId'=>$link['payment']['id']??null];
+            }
+            return ['companyId'=>$company,'reference'=>$reference,'statementSnapshot'=>$r->snapshot,'rows'=>$rows,
+                'totals'=>$totals,'syntheticOnly'=>true,'posted'=>false];
+        });
+    }
+
     /** Current balances for explicit item IDs, aged against a specified business date. */
     public function ageing(int $company,int $actor,array $ids,string $date): array
     {
