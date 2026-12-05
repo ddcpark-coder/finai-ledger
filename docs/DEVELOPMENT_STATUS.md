@@ -259,3 +259,9 @@ PR #281 all five CI workflows PASS (47497287734, 47497287750, 47497287715, 47497
 
 ## R3.4D candidate — consolidated pre-booking review
 Adapted useful Dot pre-booking candidate/confirmation distinction on canonical statement/transaction/link schema, unique exact reference with party and direction, stale evidence detection, audit, separate review and allocated/unassigned totals, in-memory SQLite bank gate. No duplicate bank transaction schema, actual financial posting, real-data import, hosted migration or public API/UI. Focused test extends bank scenario; CI pending. Next: synthetic CAMT adapter and immutable bank-link correction, then R3.4 tax/e-invoice and core reports. Avoid parallel bank-schema PRs; continue from current main after review. No manual action.
+
+## R3.4D — published 2026-12-05
+PR #282 foundation 47514090419 and artifact 47514090442 PASS; merged da636c9fb62fa10dc0b25addfb140119b327d888. Main run 47515570528 promotion job 145660346035 actual FINAI_API_STAGE=PASS and FINAI_API_PROMOTE=PASS. Dot draft #280 stays unmerged; no new parallel PR found. No operator action.
+
+## R3.4E candidate — synthetic CAMT.053 XML adapter
+Strict synthetic subset of camt.053.001.08, bounded XML, UTF-8, no DTD/external entity substitution/network, explicit synthetic account/statement identities, booked simple EUR entries and exact cent conversion. Uses existing authorized canonical CSV preview/apply and duplicate/replay evidence, no second bank schema. Extend changed bank integration fixture: XML apply, cross-format replay, invalid fields/structure/permission rejection. Not full XSD or actual bank compatibility, no hosted migration, real data, production posting or public UI/API. CI pending. Next: bank-link correction and reviewed accounting proposal, then tax/e-invoice and core ledger reporting. No manual action.
