@@ -66,6 +66,89 @@ final class SyntheticOpenItemSettlementTest extends TestCase
         catch (\DomainException) {$this->assertTrue(true);}
     }
 
+    public function test_synthetic_statement_import_and_confirmed_payment_link(): void
+    {
+        config(['finai.synthetic_bank_statement_enabled'=>true]);
+        $this->artisan('migrate',['--path'=>'tests/fixtures/settlement-migrations/2026_12_05_000003_create_qa_bank_statement_tables.php','--force'=>true])->assertExitCode(0);
+        $company=Company::create(['name'=>'Synthetic bank A','active'=>true])->id;
+        $other=Company::create(['name'=>'Synthetic bank B','active'=>true])->id;
+        $actor=$this->actor($company,'bank-writer');$limited=$this->actor($company,'bank-limited');
+        $outsider=$this->actor($other,'bank-outsider');
+        foreach ([$actor,$outsider] as $u) {
+            $role=DB::table('company_user')->where('user_id',$u)->value('role_id');
+            foreach (['bank.read','bank.reconcile'] as $key) {
+                $permission=DB::table('permissions')->where('key',$key)->value('id') ??
+                    DB::table('permissions')->insertGetId(['key'=>$key,'name'=>$key]);
+                DB::table('permission_role')->insert(['role_id'=>$role,'permission_id'=>$permission]);
+            }
+        }
+        $year=DB::table('fiscal_years')->insertGetId(['company_id'=>$company,'year'=>2026,'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31','status'=>'open']);
+        $period=DB::table('accounting_periods')->insertGetId(['fiscal_year_id'=>$year,'period_no'=>11,'starts_on'=>'2026-11-01','ends_on'=>'2026-11-30','status'=>'open']);
+        $ar=$this->account($company,'1200','synthetic_receivable',true);
+        $ap=$this->account($company,'2200','synthetic_payable',true);
+        $bank=$this->account($company,'1100','synthetic_bank',false);
+        $otherBank=$this->account($company,'1101','synthetic_bank',false);
+        $offset=$this->account($company,'7600','synthetic',false);
+        $invoice=$this->journal($company,$actor,$year,$period,$ar,$offset,'SYN-INV-11','2026-11-01',100,true,'SYN-OI-11');
+        $item=$this->item($company,$ar,$invoice,'SYN-OI-11',100,'2026-11-15');
+        $supplierInvoice=$this->journal($company,$actor,$year,$period,$ap,$offset,'SYN-INV-12','2026-11-01',90,false,'SYN-OI-12');
+        $supplierItem=$this->item($company,$ap,$supplierInvoice,'SYN-OI-12',90,'2026-11-15');
+        $payment=$this->journal($company,$actor,$year,$period,$ar,$bank,'SYN-PAY-11','2026-11-25',60,false,null);
+        $supplierPayment=$this->journal($company,$actor,$year,$period,$ap,$bank,'SYN-PAY-12','2026-11-26',40,true,null);
+        $wrongBankPayment=$this->journal($company,$actor,$year,$period,$ar,$otherBank,'SYN-PAY-13','2026-11-25',60,false,null);
+        $s=app(SyntheticOpenItemSettlement::class);
+        $header="transaction,date,partner,item_reference,amount_cents,currency\n";
+        $csv=$header."SYN-BTX-1,2026-11-25,SYN-PART-1,SYN-OI-11,6000,EUR\n".
+            "SYN-BTX-2,2026-11-26,SYN-PART-1,SYN-OI-12,-4000,EUR\n".
+            "SYN-BTX-3,2026-11-25,SYN-PART-1,,6000,EUR\n";
+        $this->denied(fn()=>$s->importBankStatement($company,$limited,$bank,'SYN-BST-1',$csv,'preview'));
+        $this->denied(fn()=>$s->importBankStatement($other,$outsider,$bank,'SYN-BST-1',$csv,'preview'));
+        $this->denied(fn()=>$s->importBankStatement($company,$actor,$bank,'SYN-BST-1',str_replace('EUR','USD',$csv),'preview'));
+        $this->denied(fn()=>$s->importBankStatement($company,$actor,$bank,'SYN-BST-1',str_replace('SYN-BTX-3','SYN-BTX-1',$csv),'preview'));
+        $preview=$s->importBankStatement($company,$actor,$bank,'SYN-BST-1',$csv,'preview');
+        $this->assertCount(3,$preview['rows']);
+        $this->assertDatabaseCount('qa_bank_transactions',0);
+        $this->denied(fn()=>$s->importBankStatement($company,$actor,$bank,'SYN-BST-1',$csv,'apply',str_repeat('0',64)));
+        $this->assertFalse($s->importBankStatement($company,$actor,$bank,'SYN-BST-1',$csv,'apply',$preview['snapshot'])['replayed']);
+        $this->assertTrue($s->importBankStatement($company,$actor,$bank,'SYN-BST-1',str_replace("\n","\r\n",$csv),'apply',$preview['snapshot'])['replayed']);
+        $this->denied(fn()=>$s->importBankStatement($company,$actor,$bank,'SYN-BST-2',$csv,'preview'));
+        $this->denied(fn()=>$s->importBankStatement($company,$actor,$bank,'SYN-BST-1',str_replace('6000','6001',$csv),'apply',$preview['snapshot']));
+        $this->assertDatabaseCount('qa_bank_statements',1);
+        $this->assertDatabaseCount('qa_bank_transactions',3);
+        $before=$s->bankStatementOverview($company,$actor,'SYN-BST-1');
+        $this->assertSame(12000,$before['totals']['unlinkedInflowCents']);
+        $this->assertSame(4000,$before['totals']['unlinkedOutflowCents']);
+        $this->denied(fn()=>$s->bankOpenItemSuggestions($company,$actor,$bank,'SYN-BTX-1',[$item]));
+        $this->denied(fn()=>$s->linkBankPayment($company,$actor,$bank,'SYN-BTX-1',$wrongBankPayment,'preview'));
+        $this->denied(fn()=>$s->linkBankPayment($company,$actor,$bank,'SYN-BTX-1',$supplierPayment,'preview'));
+        $link=$s->linkBankPayment($company,$actor,$bank,'SYN-BTX-1',$payment,'preview');
+        $this->denied(fn()=>$s->linkBankPayment($company,$actor,$bank,'SYN-BTX-1',$payment,'apply',str_repeat('0',64)));
+        $s->linkBankPayment($company,$actor,$bank,'SYN-BTX-1',$payment,'apply',$link['snapshot']);
+        $this->assertTrue($s->linkBankPayment($company,$actor,$bank,'SYN-BTX-1',$payment,'apply',$link['snapshot'])['replayed']);
+        $this->denied(fn()=>$s->linkBankPayment($company,$actor,$bank,'SYN-BTX-3',$payment,'preview'));
+        $link2=$s->linkBankPayment($company,$actor,$bank,'SYN-BTX-2',$supplierPayment,'preview');
+        $s->linkBankPayment($company,$actor,$bank,'SYN-BTX-2',$supplierPayment,'apply',$link2['snapshot']);
+        $suggest=$s->bankOpenItemSuggestions($company,$actor,$bank,'SYN-BTX-1',[$item,$supplierItem]);
+        $this->assertCount(1,$suggest['matches']);$this->assertSame($item,$suggest['matches'][0]['itemId']);
+        $this->assertSame(6000,$suggest['matches'][0]['suggestedCents']);
+        $this->assertSame(4000,$s->bankOpenItemSuggestions($company,$actor,$bank,'SYN-BTX-2',[$item,$supplierItem])['matches'][0]['suggestedCents']);
+        $this->assertDatabaseCount('qa_open_item_allocations',0);
+        $p=$s->allocate($company,$actor,$item,$payment,6000,'SYN-SET-11','preview');
+        $s->allocate($company,$actor,$item,$payment,6000,'SYN-SET-11','apply',$p['snapshot']);
+        $this->assertSame([],$s->bankOpenItemSuggestions($company,$actor,$bank,'SYN-BTX-1',[$item])['matches']);
+        $after=$s->bankStatementOverview($company,$actor,'SYN-BST-1');
+        $this->assertSame(6000,$after['totals']['linkedInflowCents']);
+        $this->assertSame(4000,$after['totals']['linkedOutflowCents']);
+        $this->assertSame(6000,$after['totals']['unlinkedInflowCents']);
+        $this->assertSame(0,$after['totals']['unlinkedOutflowCents']);
+        $this->assertDatabaseCount('qa_bank_payment_links',2);
+        $this->assertDatabaseCount('journals',5);
+        $this->assertDatabaseHas('open_items',['id'=>$item,'open_amount'=>100,'status'=>'open']);
+        $this->denied(fn()=>$s->bankStatementOverview($other,$outsider,'SYN-BST-1'));
+        config(['finai.synthetic_bank_statement_enabled'=>false]);
+        $this->denied(fn()=>$s->bankStatementOverview($company,$actor,'SYN-BST-1'));
+    }
+
     public function test_posted_receivables_payables_split_payments_and_stale_snapshots(): void
     {
         $company=Company::create(['name'=>'Synthetic settlement A','active'=>true])->id;
