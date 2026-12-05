@@ -108,10 +108,41 @@ final class SyntheticOpenItemSettlementTest extends TestCase
         $this->denied(fn()=>$s->importBankStatement($company,$actor,$bank,'SYN-BST-1',str_replace('SYN-BTX-3','SYN-BTX-1',$csv),'preview'));
         $preview=$s->importBankStatement($company,$actor,$bank,'SYN-BST-1',$csv,'preview');
         $this->assertCount(3,$preview['rows']);
+        // Same immutable canonical snapshot regardless of transport format.
+        $entry=fn($id,$date,$amount,$direction,$tag,$item)=>
+            '<Ntry><Amt Ccy="EUR">'.$amount.'</Amt><CdtDbtInd>'.$direction.'</CdtDbtInd>'.
+            '<Sts><Cd>BOOK</Cd></Sts><BookgDt><Dt>'.$date.'</Dt></BookgDt><AcctSvcrRef>'.$id.'</AcctSvcrRef>'.
+            '<NtryDtls><TxDtls><RltdPties><'.$tag.'><Pty><Nm>SYN-PART-1</Nm></Pty></'.$tag.'></RltdPties>'.
+            ($item===null?'':'<RmtInf><Ustrd>'.$item.'</Ustrd></RmtInf>').'</TxDtls></NtryDtls></Ntry>';
+        $xml='<?xml version="1.0" encoding="UTF-8"?><Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08">'.
+            '<BkToCstmrStmt><GrpHdr><MsgId>SYN-MSG-1</MsgId><CreDtTm>2026-11-27T00:00:00Z</CreDtTm></GrpHdr>'.
+            '<Stmt><Id>SYN-BST-1</Id><Acct><Id><Othr><Id>SYN-BANK-1100</Id></Othr></Id><Ccy>EUR</Ccy></Acct>'.
+            $entry('SYN-BTX-1','2026-11-25','60.00','CRDT','Dbtr','SYN-OI-11').
+            $entry('SYN-BTX-2','2026-11-26','40','DBIT','Cdtr','SYN-OI-12').
+            $entry('SYN-BTX-3','2026-11-25','60.0','CRDT','Dbtr',null).'</Stmt></BkToCstmrStmt></Document>';
+        $this->assertSame($preview,$s->importBankCamt053($company,$actor,$bank,'SYN-BST-1',$xml,'preview'));
+        $this->denied(fn()=>$s->importBankCamt053($company,$limited,$bank,'SYN-BST-1',$xml,'preview'));
+        $this->denied(fn()=>$s->importBankCamt053($other,$outsider,$bank,'SYN-BST-1',$xml,'preview'));
+        foreach ([
+            str_replace('SYN-BANK-1100','SYN-BANK-1101',$xml),
+            str_replace('camt.053.001.08','camt.053.001.02',$xml),
+            str_replace('60.00','60.001',$xml),
+            str_replace('40</Amt>','-40</Amt>',$xml),
+            str_replace('>BOOK<','>PDNG<',$xml),
+            str_replace('2026-11-25','2026-02-30',$xml),
+            str_replace('SYN-BTX-3','SYN-BTX-1',$xml),
+            str_replace('<Document ','<!DOCTYPE Document [<!ENTITY x SYSTEM "file:///nonexistent">]><Document ',$xml),
+            str_replace('Ccy="EUR"','Ccy="USD"',$xml),
+            str_replace('</TxDtls>','</TxDtls><TxDtls/>',$xml),
+        ] as $invalid) $this->denied(fn()=>$s->importBankCamt053($company,$actor,$bank,'SYN-BST-1',$invalid,'preview'));
+
         $this->assertDatabaseCount('qa_bank_transactions',0);
         $this->denied(fn()=>$s->importBankStatement($company,$actor,$bank,'SYN-BST-1',$csv,'apply',str_repeat('0',64)));
         $this->assertFalse($s->importBankStatement($company,$actor,$bank,'SYN-BST-1',$csv,'apply',$preview['snapshot'])['replayed']);
         $this->assertTrue($s->importBankStatement($company,$actor,$bank,'SYN-BST-1',str_replace("\n","\r\n",$csv),'apply',$preview['snapshot'])['replayed']);
+        $this->assertTrue($s->importBankCamt053($company,$actor,$bank,'SYN-BST-1',$xml,'apply',$preview['snapshot'])['replayed']);
+        $this->denied(fn()=>$s->importBankCamt053($company,$actor,$bank,'SYN-BST-9',str_replace('SYN-BST-1','SYN-BST-9',$xml),'preview'));
+
         $this->denied(fn()=>$s->importBankStatement($company,$actor,$bank,'SYN-BST-2',$csv,'preview'));
         $this->denied(fn()=>$s->importBankStatement($company,$actor,$bank,'SYN-BST-1',str_replace('6000','6001',$csv),'apply',$preview['snapshot']));
         $this->assertDatabaseCount('qa_bank_statements',1);
