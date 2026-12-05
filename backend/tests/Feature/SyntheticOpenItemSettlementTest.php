@@ -71,6 +71,7 @@ final class SyntheticOpenItemSettlementTest extends TestCase
         config(['finai.synthetic_bank_statement_enabled'=>true]);
         $this->artisan('migrate',['--path'=>'tests/fixtures/settlement-migrations/2026_12_05_000003_create_qa_bank_statement_tables.php','--force'=>true])->assertExitCode(0);
         $this->artisan('migrate',['--path'=>'tests/fixtures/settlement-migrations/2026_12_05_000004_create_qa_bank_item_reviews.php','--force'=>true])->assertExitCode(0);
+        $this->artisan('migrate',['--path'=>'tests/fixtures/settlement-migrations/2026_12_05_000005_create_qa_bank_link_revocations.php','--force'=>true])->assertExitCode(0);
         $company=Company::create(['name'=>'Synthetic bank A','active'=>true])->id;
         $other=Company::create(['name'=>'Synthetic bank B','active'=>true])->id;
         $actor=$this->actor($company,'bank-writer');$limited=$this->actor($company,'bank-limited');
@@ -211,6 +212,44 @@ final class SyntheticOpenItemSettlementTest extends TestCase
         $this->assertDatabaseCount('journals',5);
         $this->assertDatabaseHas('open_items',['id'=>$item,'open_amount'=>100,'status'=>'open']);
         $this->denied(fn()=>$s->bankStatementOverview($other,$outsider,'SYN-BST-1'));
+        // A payment with active settlements cannot be disconnected.
+        $dec=DB::table('accounting_periods')->insertGetId(['fiscal_year_id'=>$year,'period_no'=>12,
+            'starts_on'=>'2026-12-01','ends_on'=>'2026-12-31','status'=>'open']);
+        $rev=[$company,$actor,$bank,'SYN-BTX-1','SYN-BREV-1','2026-12-05',$year,$dec];
+        $this->denied(fn()=>$s->revokeBankPaymentLink(...[...$rev,'preview']));
+        $undo=$s->reverseAllocation($company,$actor,'SYN-SET-11','SYN-REV-11','2026-12-05',$year,$dec,'preview');
+        $s->reverseAllocation($company,$actor,'SYN-SET-11','SYN-REV-11','2026-12-05',$year,$dec,'apply',$undo['snapshot']);
+        $this->assertSame(10000,$s->ageing($company,$actor,[$item],$asOf)['rows'][0]['remainingCents']);
+        $r=$s->revokeBankPaymentLink(...[...$rev,'preview']);
+        $this->assertSame($link['snapshot'],$r['linkSnapshot']);
+        $this->denied(fn()=>$s->revokeBankPaymentLink(...[...$rev,'apply',str_repeat('0',64)]));
+        DB::table('accounting_periods')->where('id',$dec)->update(['status'=>'closed']);
+        $this->denied(fn()=>$s->revokeBankPaymentLink(...[...$rev,'apply',$r['snapshot']]));
+        DB::table('accounting_periods')->where('id',$dec)->update(['status'=>'open']);
+        $this->assertFalse($s->revokeBankPaymentLink(...[...$rev,'apply',$r['snapshot']])['replayed']);
+        $this->assertTrue($s->revokeBankPaymentLink(...[...$rev,'apply',$r['snapshot']])['replayed']);
+        $history=$s->bankPaymentLinkHistory($company,$actor,$bank,'SYN-BTX-1');
+        $this->assertNull($history['activeSnapshot']);
+        $this->assertSame('revoked',$history['events'][0]['status']);
+        $this->assertSame($link['snapshot'],$history['events'][0]['link']['snapshot']);
+        $this->assertSame($r['snapshot'],$history['events'][0]['revocation']['snapshot']);
+        $this->assertSame('historical_review',$s->reviewUnbookedBankItem($company,$actor,$bank,'SYN-BTX-1',$asOf,'preview')['status']);
+        $corrected=$s->bankStatementOverview($company,$actor,'SYN-BST-1',$asOf);
+        $this->assertSame(12000,$corrected['totals']['unlinkedInflowCents']);
+        $this->assertSame(12000,$corrected['assignmentTotals']['unassignedInflowCents']);
+        $this->denied(fn()=>$s->bankStatementOverview($company,$actor,'SYN-BST-1','2026-12-04'));
+        $this->denied(fn()=>$s->linkBankPayment($company,$actor,$bank,'SYN-BTX-1',$payment,'apply',$link['snapshot']));
+        $this->denied(fn()=>$s->linkBankPayment($company,$actor,$bank,'SYN-BTX-3',$payment,'preview'));
+        $this->denied(fn()=>$s->linkBankPayment($company,$actor,$bank,'SYN-BTX-3',$payment,'preview',null,'2026-12-04',$year,$dec));
+        $replacement=$s->linkBankPayment($company,$actor,$bank,'SYN-BTX-3',$payment,'preview',null,$asOf,$year,$dec);
+        $s->linkBankPayment($company,$actor,$bank,'SYN-BTX-3',$payment,'apply',$replacement['snapshot'],$asOf,$year,$dec);
+        $this->assertTrue($s->linkBankPayment($company,$actor,$bank,'SYN-BTX-3',$payment,'apply',$replacement['snapshot'],$asOf,$year,$dec)['replayed']);
+        $this->assertSame($replacement['snapshot'],$s->bankPaymentLinkHistory($company,$actor,$bank,'SYN-BTX-3')['activeSnapshot']);
+        $this->assertTrue($s->revokeBankPaymentLink(...[...$rev,'apply',$r['snapshot']])['replayed']);
+        $this->assertSame($replacement['snapshot'],$s->bankPaymentLinkHistory($company,$actor,$bank,'SYN-BTX-3')['activeSnapshot']);
+        $this->assertDatabaseCount('qa_bank_payment_links',3);
+        $this->assertDatabaseCount('qa_bank_link_revocations',1);
+        $this->assertDatabaseCount('journals',5);
         // A shared reference across two eligible receivable accounts is ambiguous even at an exact amount.
         $ar2=$this->account($company,'1201','synthetic_receivable',true);
         $a1=$this->journal($company,$actor,$year,$period,$ar,$offset,'SYN-INV-21','2026-11-01',60,true,'SYN-OI-21');
