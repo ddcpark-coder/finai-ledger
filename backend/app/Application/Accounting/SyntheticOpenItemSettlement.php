@@ -477,8 +477,17 @@ final class SyntheticOpenItemSettlement
             $this->require($r!==null);$p=$this->bankStatementStored($company,$r);
             $totals=['inflowCents'=>0,'outflowCents'=>0,'linkedInflowCents'=>0,'linkedOutflowCents'=>0,
                 'unlinkedInflowCents'=>0,'unlinkedOutflowCents'=>0];$rows=[];
-            foreach ($p['rows'] as $d) {
-                $tx=$this->bankTx($company,(int)$r->account_id,$d['reference']);$link=$this->bankLinkStored($company,$tx);
+            // The complete statement and its stored row hashes were verified above.
+            $transactions=DB::table('qa_bank_transactions')->where('company_id',$company)->where('statement_id',$r->id)
+                ->orderBy('id')->limit(201)->get();
+            $this->require($transactions->count()===count($p['rows']));
+            foreach ($transactions as $i=>$stored) {
+                $d=$p['rows'][$i];
+                $data=['companyId'=>$company,'accountId'=>(int)$r->account_id,'statementSnapshot'=>$r->snapshot]+$d;
+                $this->require((int)$stored->account_id===(int)$r->account_id && $stored->reference===$d['reference'] &&
+                    json_decode($stored->plan,true,32,JSON_THROW_ON_ERROR)===$data && $this->hash($data)===$stored->snapshot);
+                $tx=['id'=>(int)$stored->id,'data'=>$data,'snapshot'=>$stored->snapshot];
+                $link=$this->bankLinkStored($company,$tx);
                 $direction=$d['signedCents']>0?'Inflow':'Outflow';$amount=abs($d['signedCents']);
                 $totals[lcfirst($direction).'Cents']+=$amount;
                 $totals[($link?'linked':'unlinked').$direction.'Cents']+=$amount;
