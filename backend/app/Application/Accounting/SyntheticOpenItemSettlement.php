@@ -275,7 +275,8 @@ final class SyntheticOpenItemSettlement
     /** Strict opt-in synthetic bank pilot; reuse settlement tenant and MFA boundary. */
     private function bankTransaction(int $company,int $actor,bool $write,callable $fn): mixed
     {
-        $this->require(config('finai.synthetic_bank_statement_enabled',false));
+        $this->require(config('finai.synthetic_bank_statement_enabled',false) &&
+            DB::connection()->getDriverName()==='sqlite' && DB::connection()->getDatabaseName()===':memory:');
         return $this->transaction($company,$actor,function() use($company,$actor,$write,$fn) {
             foreach ($write?['bank.read','bank.reconcile']:['bank.read'] as $permission) {
                 $this->require(DB::table('company_user as m')->join('permission_role as pr','pr.role_id','=','m.role_id')
@@ -467,6 +468,74 @@ final class SyntheticOpenItemSettlement
             }
             return ['companyId'=>$company,'transactionReference'=>$reference,'paymentId'=>$payment['id'],
                 'paymentRemainingCents'=>$ph['remaining'],'matches'=>$matches,'syntheticOnly'=>true,'posted'=>false];
+        });
+    }
+
+    /** Unbooked candidate discovery. Confirmation is review evidence, not a financial assignment. */
+    private function bankReviewProposal(int $company,int $actor,array $tx,string $asOf): ?array
+    {
+        $d=$tx['data'];$ref=$d['itemReference'];$signed=$d['signedCents'];
+        if ($ref===null || $d['date']>$asOf || $this->bankLinkStored($company,$tx)!==null) return null;
+        $type=$signed>0?'synthetic_receivable':'synthetic_payable';
+        // Never break an ambiguous reference tie by amount or query order.
+        $ids=DB::table('open_items as i')->join('accounts as a','a.id','=','i.account_id')
+            ->where('i.company_id',$company)->where('a.company_id',$company)->where('i.currency','EUR')
+            ->where('i.status','open')->where('i.reference',$ref)->where('i.counterparty_ref',$d['partner'])
+            ->where('a.type',$type)->where('a.active',true)->where('a.postable',true)
+            ->where('a.requires_open_item',true)->orderBy('i.id')->limit(2)->pluck('i.id');
+        if ($ids->count()!==1) return null;
+        $item=$this->item($company,(int)$ids[0]);
+        $h=$this->history($company,'open_item_id',$item['id'],$item,'item');
+        $amount=abs($signed);
+        if ($item['source']['postingDate']>$d['date'] || ($h['latestDate']!==null && $h['latestDate']>$asOf) ||
+            $amount>$h['remaining']) return null;
+        return ['companyId'=>$company,'actorId'=>$actor,'transactionId'=>$tx['id'],'transactionSnapshot'=>$tx['snapshot'],
+            'asOf'=>$asOf,'itemId'=>$item['id'],'itemSnapshot'=>$item['snapshot'],'itemReference'=>$ref,
+            'itemHistory'=>$h['snapshots'],'direction'=>$item['source']['direction'],'amountCents'=>$amount,
+            'openBalanceCents'=>$h['remaining'],'projectedRemainingCents'=>$h['remaining']-$amount,
+            'syntheticOnly'=>true,'reviewOnly'=>true,'reserved'=>false,'posted'=>false];
+    }
+
+    private function bankReviewStored(int $company,array $tx): ?array
+    {
+        $r=DB::table('qa_bank_item_reviews')->where('transaction_id',$tx['id'])->first();
+        if (!$r) return null;
+        $p=json_decode($r->plan,true,32,JSON_THROW_ON_ERROR);
+        $this->require(is_array($p) && (int)$r->company_id===$company && ($p['companyId']??null)===$company &&
+            ($p['actorId']??null)===(int)$r->actor_id && ($p['itemId']??null)===(int)$r->open_item_id &&
+            ($p['transactionId']??null)===$tx['id'] && ($p['transactionSnapshot']??null)===$tx['snapshot'] &&
+            $this->hash($p)===$r->snapshot);
+        return $p+['snapshot'=>$r->snapshot];
+    }
+
+    public function reviewUnbookedBankItem(int $company,int $actor,int $account,string $reference,string $asOf,
+        string $action,?string $expected=null): array
+    {
+        $this->date($asOf);
+        $this->require(in_array($action,['preview','confirm'],true) &&
+            ($action==='preview'?$expected===null:($expected!==null && (bool)preg_match('/^[a-f0-9]{64}$/D',$expected))));
+        return $this->bankTransaction($company,$actor,$action==='confirm',function() use($company,$actor,$account,$reference,$asOf,$action,$expected) {
+            $tx=$this->bankTx($company,$account,$reference);
+            $old=$this->bankReviewStored($company,$tx);
+            if ($old!==null) {
+                if ($action==='confirm') {
+                    $this->require($old['actorId']===$actor && $old['asOf']===$asOf && hash_equals($old['snapshot'],$expected));
+                    return ['status'=>'review_confirmed','evidence'=>$old,'replayed'=>true,'posted'=>false];
+                }
+                $fresh=$this->bankReviewProposal($company,$old['actorId'],$tx,$asOf);
+                $matches=$fresh!==null && $fresh['itemId']===$old['itemId'] &&
+                    $fresh['itemSnapshot']===$old['itemSnapshot'] && $fresh['itemHistory']===$old['itemHistory'];
+                return ['status'=>$matches?'review_confirmed':'historical_review','evidence'=>$old,'posted'=>false];
+            }
+            $p=$this->bankReviewProposal($company,$actor,$tx,$asOf);
+            if ($action==='preview') return $p===null?['status'=>'no_proposal','posted'=>false]:
+                ['status'=>'proposal_available','proposal'=>$p+['snapshot'=>$this->hash($p)],'posted'=>false];
+            $this->require($p!==null && hash_equals($this->hash($p),$expected));
+            DB::table('qa_bank_item_reviews')->insert(['company_id'=>$company,'transaction_id'=>$tx['id'],
+                'open_item_id'=>$p['itemId'],'actor_id'=>$actor,'snapshot'=>$expected,
+                'plan'=>json_encode($p,JSON_THROW_ON_ERROR),'created_at'=>now(),'updated_at'=>now()]);
+            $this->bankAudit($company,$actor,$reference,'item_review_confirmed',$expected);
+            return ['status'=>'review_confirmed','evidence'=>$p+['snapshot'=>$expected],'replayed'=>false,'posted'=>false];
         });
     }
 
