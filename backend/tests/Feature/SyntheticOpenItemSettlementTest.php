@@ -138,7 +138,7 @@ final class SyntheticOpenItemSettlementTest extends TestCase
 
         $this->assertDatabaseCount('qa_bank_transactions',0);
         $this->denied(fn()=>$s->importBankStatement($company,$actor,$bank,'SYN-BST-1',$csv,'apply',str_repeat('0',64)));
-        $this->assertFalse($s->importBankStatement($company,$actor,$bank,'SYN-BST-1',$csv,'apply',$preview['snapshot'])['replayed']);
+        $this->assertFalse($s->importBankCamt053($company,$actor,$bank,'SYN-BST-1',$xml,'apply',$preview['snapshot'])['replayed']);
         $this->assertTrue($s->importBankStatement($company,$actor,$bank,'SYN-BST-1',str_replace("\n","\r\n",$csv),'apply',$preview['snapshot'])['replayed']);
         $this->assertTrue($s->importBankCamt053($company,$actor,$bank,'SYN-BST-1',$xml,'apply',$preview['snapshot'])['replayed']);
         $this->denied(fn()=>$s->importBankCamt053($company,$actor,$bank,'SYN-BST-9',str_replace('SYN-BST-1','SYN-BST-9',$xml),'preview'));
