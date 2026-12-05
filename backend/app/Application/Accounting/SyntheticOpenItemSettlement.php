@@ -337,6 +337,17 @@ final class SyntheticOpenItemSettlement
         return $p;
     }
 
+    /** Convert the bounded synthetic XML subset into the same canonical CSV import. */
+    public function importBankCamt053(int $company,int $actor,int $account,string $reference,string $xml,
+        string $action,?string $expected=null): array
+    {
+        return $this->bankTransaction($company,$actor,true,function() use($company,$actor,$account,$reference,$xml,$action,$expected) {
+            $bank=$this->bankAccount($company,$account);
+            $csv=\App\Domain\Accounting\SyntheticCamt053::toCsv($xml,$reference,$bank['code']);
+            return $this->importBankStatement($company,$actor,$account,$reference,$csv,$action,$expected);
+        });
+    }
+
     public function importBankStatement(int $company,int $actor,int $account,string $reference,string $csv,
         string $action,?string $expected=null): array
     {
