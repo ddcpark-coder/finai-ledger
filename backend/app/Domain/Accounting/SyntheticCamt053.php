@@ -53,12 +53,14 @@ final class SyntheticCamt053
     public static function toCsv(string $xml,string $statement,string $accountCode): string
     {
         self::require(strlen($xml)>0 && strlen($xml)<=262144 &&
-            !str_contains($xml,"\0") && !preg_match('/<!|<\?(?!xml\s)/i',$xml) &&
+            !str_contains($xml,"\0") && preg_match('//u',$xml)===1 && !preg_match('/<!|<\?(?!xml\s)/i',$xml) &&
+            (!str_starts_with($xml,'<?xml') || (bool)preg_match('/^<\?xml version="1\.0"(?: encoding="UTF-8")?\?>/D',$xml)) &&
             (bool)preg_match('/^[0-9]{3,8}$/D',$accountCode) &&
             (bool)preg_match('/^SYN-BST-[0-9]{1,12}$/D',$statement));
         // No entity expansion, external DTD, validation network access or XInclude.
         $doc=new DOMDocument();
-        self::require(@$doc->loadXML($xml,LIBXML_NONET|LIBXML_NO_XXE) && $doc->doctype===null);
+        $flags=LIBXML_NONET|(defined('LIBXML_NO_XXE')?constant('LIBXML_NO_XXE'):0);
+        self::require(@$doc->loadXML($xml,$flags) && $doc->doctype===null);
         $root=$doc->documentElement;
         self::require($root instanceof DOMElement && $root->localName==='Document' && $root->namespaceURI===self::NS);
         $message=self::one(self::children($root,['BkToCstmrStmt']),'BkToCstmrStmt');
