@@ -3,11 +3,13 @@
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\DB;
 
 return new class extends Migration {
     private function guard(): void
     {
         if (!app()->environment('local','testing') || config('database.default')!=='sqlite' ||
+            DB::connection()->getDriverName()!=='sqlite' || DB::connection()->getDatabaseName()!==':memory:' ||
             !config('finai.synthetic_open_item_settlement_enabled',false) ||
             !config('finai.synthetic_bank_statement_enabled',false))
             throw new \DomainException('Synthetic bank statement fixture unavailable.');
