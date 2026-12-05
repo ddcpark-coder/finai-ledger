@@ -42,12 +42,15 @@ return new class extends Migration {
         Schema::create('qa_bank_payment_links',function(Blueprint $t) {
             $t->id();
             $t->foreignId('company_id')->constrained();
-            $t->foreignId('transaction_id')->constrained('qa_bank_transactions')->unique();
-            $t->foreignId('payment_entry_id')->constrained('journal_entries')->unique();
+            $t->foreignId('transaction_id')->constrained('qa_bank_transactions');
+            $t->index(['company_id','transaction_id']);
+            $t->foreignId('payment_entry_id')->constrained('journal_entries');
+            $t->index(['company_id','payment_entry_id']);
             $t->string('snapshot',64);
             $t->text('plan');
             $t->foreignId('actor_id')->constrained('users');
             $t->timestamps();
+            $t->unique(['company_id','snapshot']);
         });
     }
 
