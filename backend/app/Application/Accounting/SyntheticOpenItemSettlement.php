@@ -676,6 +676,101 @@ final class SyntheticOpenItemSettlement
         });
     }
 
+    /** Conservative collision guard, not a proof of absence of a real-world duplicate. */
+    private function bankJournalCollision(int $company,array $tx): bool
+    {
+        $d=$tx['data'];$amount=abs($d['signedCents']);
+        if (DB::table('journals')->where('company_id',$company)->where('document_ref',$d['reference'])->exists()) return true;
+        $rows=DB::table('journal_entries as e')->join('journals as j','j.id','=','e.journal_id')
+            ->where('j.company_id',$company)->where('e.account_id',$d['accountId'])
+            ->where('j.posting_date',$d['date'])->limit(201)->get(['e.debit','e.credit']);
+        // If the bounded search cannot prove a clear result, refuse a proposal.
+        if ($rows->count()>200) return true;
+        foreach ($rows as $r) {
+            $debit=$this->cents($r->debit);$credit=$this->cents($r->credit);
+            if ($debit===($d['signedCents']>0?$amount:0) && $credit===($d['signedCents']<0?$amount:0)) return true;
+        }
+        return false;
+    }
+
+    private function bankJournalPlan(int $company,int $actor,array $tx,string $asOf,int $year,int $period): ?array
+    {
+        $review=$this->bankReviewStored($company,$tx);
+        $lh=$this->bankLinkHistory($company,'transaction_id',$tx['id']);
+        if ($review===null || $lh['count']!==0 || $asOf<$review['asOf']) return null;
+        $fresh=$this->bankReviewProposal($company,$review['actorId'],$tx,$asOf);
+        if ($fresh===null || $fresh['itemId']!==$review['itemId'] || $fresh['itemSnapshot']!==$review['itemSnapshot'] ||
+            $fresh['itemHistory']!==$review['itemHistory'] || $this->bankJournalCollision($company,$tx)) return null;
+        $item=$this->item($company,$review['itemId']);
+        $bank=$this->bankAccount($company,$tx['data']['accountId']);
+        $date=$tx['data']['date'];$p=LedgerPostingGuard::openPeriod($company,$year,$period);
+        $this->require($date>=$p->starts_on && $date<=$p->ends_on);
+        $account=DB::table('accounts')->where('company_id',$company)->where('id',$item['source']['accountId'])->first();
+        $this->require($account!==null && $account->active && $account->postable && $account->requires_open_item &&
+            (bool)preg_match('/^[0-9]{3,8}$/D',$account->code) && $account->name==='Synthetic account '.$account->code);
+        $amount=$fresh['amountCents'];$in=$fresh['direction']==='receivable';
+        $lines=[
+            ['accountId'=>$bank['id'],'accountCode'=>$bank['code'],'role'=>'bank','debitCents'=>$in?$amount:0,'creditCents'=>$in?0:$amount],
+            ['accountId'=>(int)$account->id,'accountCode'=>$account->code,'role'=>$fresh['direction'],
+                'debitCents'=>$in?0:$amount,'creditCents'=>$in?$amount:0,'counterpartyRef'=>$item['source']['counterparty'],
+                'openItemId'=>$item['id'],'openItemReference'=>$item['reference']],
+        ];
+        $debit=array_sum(array_column($lines,'debitCents'));$credit=array_sum(array_column($lines,'creditCents'));
+        $this->require($debit===$credit && $debit===$amount && $amount>0);
+        return ['companyId'=>$company,'actorId'=>$actor,'transactionId'=>$tx['id'],'transactionSnapshot'=>$tx['snapshot'],
+            'reviewSnapshot'=>$review['snapshot'],'itemSnapshot'=>$item['snapshot'],'itemHistory'=>$fresh['itemHistory'],
+            'documentReference'=>$tx['data']['reference'],'asOf'=>$asOf,'postingDate'=>$date,'yearId'=>$year,'periodId'=>$period,
+            'periodStartsOn'=>$p->starts_on,'periodEndsOn'=>$p->ends_on,'currency'=>'EUR','lines'=>$lines,
+            'totalDebitCents'=>$debit,'totalCreditCents'=>$credit,'projectedRemainingCents'=>$fresh['projectedRemainingCents'],
+            'syntheticOnly'=>true,'reviewOnly'=>true,'postingAllowed'=>false,'reserved'=>false,'posted'=>false];
+    }
+
+    /** Preview/confirm evidence only; never insert a journal, reserve a balance or post. */
+    public function proposeBankJournal(int $company,int $actor,int $account,string $reference,string $asOf,int $year,int $period,
+        string $action,?string $expected=null): array
+    {
+        $this->date($asOf);
+        $this->require(in_array($action,['preview','confirm'],true) &&
+            ($action==='preview'?$expected===null:($expected!==null && (bool)preg_match('/^[a-f0-9]{64}$/D',$expected))));
+        return $this->bankTransaction($company,$actor,$action==='confirm',function() use($company,$actor,$account,$reference,$asOf,$year,$period,$action,$expected) {
+            $tx=$this->bankTx($company,$account,$reference);
+            $old=DB::table('qa_bank_journal_proposals')->where('transaction_id',$tx['id'])->first();
+            if ($old!==null) {
+                $stored=json_decode($old->plan,true,32,JSON_THROW_ON_ERROR);
+                $this->require(is_array($stored) && (int)$old->company_id===$company &&
+                    ($stored['companyId']??null)===$company && ($stored['actorId']??null)===(int)$old->actor_id &&
+                    ($stored['transactionId']??null)===$tx['id'] && ($stored['transactionSnapshot']??null)===$tx['snapshot'] &&
+                    $this->hash($stored)===$old->snapshot);
+                if ($action==='confirm') {
+                    $this->require((int)$old->actor_id===$actor && $stored['asOf']===$asOf &&
+                        $stored['yearId']===$year && $stored['periodId']===$period && hash_equals($old->snapshot,$expected));
+                    return ['status'=>'historical_confirmation','evidence'=>$stored+['snapshot'=>$old->snapshot],
+                        'replayed'=>true,'postingAllowed'=>false,'posted'=>false];
+                }
+                // Compare the exact historical input again; a closed period or stale source does not erase evidence.
+                $current=null;
+                if ($asOf>=$stored['asOf'] && $year===$stored['yearId'] && $period===$stored['periodId']) {
+                    try {
+                        $current=$this->bankJournalPlan($company,(int)$old->actor_id,$tx,$asOf,$year,$period);
+                        if ($current!==null) $current['asOf']=$stored['asOf'];
+                    } catch (\DomainException) { $current=null; }
+                }
+                return ['status'=>$current!==null && $this->hash($current)===$old->snapshot?'confirmed_review':'historical_confirmation',
+                    'evidence'=>$stored+['snapshot'=>$old->snapshot],'postingAllowed'=>false,'posted'=>false];
+            }
+            $p=$this->bankJournalPlan($company,$actor,$tx,$asOf,$year,$period);
+            if ($action==='preview') return $p===null?['status'=>'no_proposal','postingAllowed'=>false,'posted'=>false]:
+                ['status'=>'proposal_available','proposal'=>$p+['snapshot'=>$this->hash($p)],'postingAllowed'=>false,'posted'=>false];
+            $this->require($p!==null && hash_equals($this->hash($p),$expected));
+            DB::table('qa_bank_journal_proposals')->insert(['company_id'=>$company,'transaction_id'=>$tx['id'],
+                'actor_id'=>$actor,'snapshot'=>$expected,'plan'=>json_encode($p,JSON_THROW_ON_ERROR),
+                'created_at'=>now(),'updated_at'=>now()]);
+            $this->bankAudit($company,$actor,$reference,'journal_proposal_confirmed',$expected);
+            return ['status'=>'confirmed_review','evidence'=>$p+['snapshot'=>$expected],'replayed'=>false,
+                'postingAllowed'=>false,'posted'=>false];
+        });
+    }
+
     public function bankStatementOverview(int $company,int $actor,string $reference,?string $asOf=null): array
     {
         if ($asOf!==null) $this->date($asOf);
