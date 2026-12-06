@@ -300,6 +300,13 @@ final class SyntheticOpenItemSettlementTest extends TestCase
         $out=$s->proposeBankJournal(...[...$outArgs,'preview'])['proposal'];
         $this->assertSame(2000,$out['lines'][0]['creditCents']);
         $this->assertSame($ap,$out['lines'][1]['accountId']);$this->assertSame(2000,$out['lines'][1]['debitCents']);
+        // Any existing draft with the exact source reference blocks even before a bank line exists.
+        $draft=DB::table('journals')->insertGetId(['company_id'=>$company,'fiscal_year_id'=>$year,'accounting_period_id'=>$dec,
+            'number'=>'SYN-PAY-23','posting_date'=>'2026-12-03','document_ref'=>'SYN-BTX-6',
+            'description'=>'Synthetic isolated journal','status'=>'draft','created_by'=>$actor]);
+        $this->assertSame('no_proposal',$s->proposeBankJournal(...[...$outArgs,'preview'])['status']);
+        $this->denied(fn()=>$s->proposeBankJournal(...[...$outArgs,'confirm',$out['snapshot']]));
+        DB::table('journals')->where('id',$draft)->where('company_id',$company)->where('status','draft')->delete();
         $s->proposeBankJournal(...[...$outArgs,'confirm',$out['snapshot']]);
         $this->assertDatabaseCount('qa_bank_journal_proposals',2);
         $this->assertDatabaseCount('journals',7);
