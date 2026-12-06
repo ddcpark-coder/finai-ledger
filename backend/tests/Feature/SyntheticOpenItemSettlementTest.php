@@ -72,6 +72,7 @@ final class SyntheticOpenItemSettlementTest extends TestCase
         $this->artisan('migrate',['--path'=>'tests/fixtures/settlement-migrations/2026_12_05_000003_create_qa_bank_statement_tables.php','--force'=>true])->assertExitCode(0);
         $this->artisan('migrate',['--path'=>'tests/fixtures/settlement-migrations/2026_12_05_000004_create_qa_bank_item_reviews.php','--force'=>true])->assertExitCode(0);
         $this->artisan('migrate',['--path'=>'tests/fixtures/settlement-migrations/2026_12_05_000005_create_qa_bank_link_revocations.php','--force'=>true])->assertExitCode(0);
+        $this->artisan('migrate',['--path'=>'tests/fixtures/settlement-migrations/2026_12_06_000006_create_qa_bank_journal_proposals.php','--force'=>true])->assertExitCode(0);
         $company=Company::create(['name'=>'Synthetic bank A','active'=>true])->id;
         $other=Company::create(['name'=>'Synthetic bank B','active'=>true])->id;
         $actor=$this->actor($company,'bank-writer');$limited=$this->actor($company,'bank-limited');
@@ -175,6 +176,9 @@ final class SyntheticOpenItemSettlementTest extends TestCase
         $this->assertSame(12000,$reviewed['assignmentTotals']['unassignedInflowCents']);
         $this->assertSame(4000,$reviewed['assignmentTotals']['unassignedOutflowCents']);
         $this->assertSame(0,$reviewed['assignmentTotals']['allocatedInflowCents']);
+        // Posted payment already exists on the same bank account/date/amount: no new journal proposal.
+        $this->assertSame('no_proposal',$s->proposeBankJournal($company,$actor,$bank,'SYN-BTX-1',$asOf,$year,$period,'preview')['status']);
+        $this->assertSame('no_proposal',$s->proposeBankJournal($company,$actor,$bank,'SYN-BTX-2',$asOf,$year,$period,'preview')['status']);
         $this->assertDatabaseCount('qa_bank_item_reviews',2);
         $this->assertDatabaseCount('qa_bank_payment_links',0);
         $this->assertDatabaseCount('qa_open_item_allocations',0);
@@ -261,6 +265,55 @@ final class SyntheticOpenItemSettlementTest extends TestCase
         $s->importBankStatement($company,$actor,$bank,'SYN-BST-2',$ambiguous,'apply',$amb['snapshot']);
         $this->assertSame('no_proposal',$s->reviewUnbookedBankItem($company,$actor,$bank,'SYN-BTX-4',$asOf,'preview')['status']);
         $this->assertDatabaseCount('qa_bank_item_reviews',2);
+
+        // A separate statement without existing bank-side journal entries.
+        $newCsv=$header."SYN-BTX-5,2026-12-02,SYN-PART-1,SYN-OI-11,3500,EUR\n".
+            "SYN-BTX-6,2026-12-03,SYN-PART-1,SYN-OI-12,-2000,EUR\n";
+        $new=$s->importBankStatement($company,$actor,$bank,'SYN-BST-3',$newCsv,'preview');
+        $s->importBankStatement($company,$actor,$bank,'SYN-BST-3',$newCsv,'apply',$new['snapshot']);
+        $args=[$company,$actor,$bank,'SYN-BTX-5',$asOf,$year,$dec];
+        $this->assertSame('no_proposal',$s->proposeBankJournal(...[...$args,'preview'])['status']);
+        foreach (['SYN-BTX-5','SYN-BTX-6'] as $ref) {
+            $review=$s->reviewUnbookedBankItem($company,$actor,$bank,$ref,$asOf,'preview');
+            $s->reviewUnbookedBankItem($company,$actor,$bank,$ref,$asOf,'confirm',$review['proposal']['snapshot']);
+        }
+        $plan=$s->proposeBankJournal(...[...$args,'preview']);
+        $this->assertSame('proposal_available',$plan['status']);
+        $p=$plan['proposal'];
+        $this->assertSame(3500,$p['totalDebitCents']);$this->assertSame(3500,$p['totalCreditCents']);
+        $this->assertSame($bank,$p['lines'][0]['accountId']);$this->assertSame(3500,$p['lines'][0]['debitCents']);
+        $this->assertSame($ar,$p['lines'][1]['accountId']);$this->assertSame(3500,$p['lines'][1]['creditCents']);
+        $this->assertSame(6500,$p['projectedRemainingCents']);$this->assertFalse($p['postingAllowed']);
+        $this->assertFalse($p['reserved']);
+        $this->assertDatabaseCount('qa_bank_journal_proposals',0);
+        $bad=$args;$bad[1]=$limited;$this->denied(fn()=>$s->proposeBankJournal(...[...$bad,'preview']));
+        $bad=$args;$bad[0]=$other;$bad[1]=$outsider;$this->denied(fn()=>$s->proposeBankJournal(...[...$bad,'preview']));
+        $bad=$args;$bad[6]=$period;$this->denied(fn()=>$s->proposeBankJournal(...[...$bad,'preview']));
+        $this->denied(fn()=>$s->proposeBankJournal(...[...$args,'confirm',str_repeat('0',64)]));
+        DB::table('open_items')->where('id',$item)->update(['due_date'=>'2026-11-16']);
+        $this->denied(fn()=>$s->proposeBankJournal(...[...$args,'confirm',$p['snapshot']]));
+        DB::table('open_items')->where('id',$item)->update(['due_date'=>'2026-11-15']);
+        $this->assertFalse($s->proposeBankJournal(...[...$args,'confirm',$p['snapshot']])['replayed']);
+        $this->assertTrue($s->proposeBankJournal(...[...$args,'confirm',$p['snapshot']])['replayed']);
+        $this->assertSame('confirmed_review',$s->proposeBankJournal(...[...$args,'preview'])['status']);
+        $outArgs=$args;$outArgs[3]='SYN-BTX-6';
+        $out=$s->proposeBankJournal(...[...$outArgs,'preview'])['proposal'];
+        $this->assertSame(2000,$out['lines'][0]['creditCents']);
+        $this->assertSame($ap,$out['lines'][1]['accountId']);$this->assertSame(2000,$out['lines'][1]['debitCents']);
+        $s->proposeBankJournal(...[...$outArgs,'confirm',$out['snapshot']]);
+        $this->assertDatabaseCount('qa_bank_journal_proposals',2);
+        $this->assertDatabaseCount('journals',7);
+        $this->assertDatabaseCount('qa_open_item_allocations',1);
+        $this->assertSame(10000,$s->ageing($company,$actor,[$item],$asOf)['rows'][0]['remainingCents']);
+        $summary=$s->bankStatementOverview($company,$actor,'SYN-BST-3',$asOf);
+        $this->assertSame(3500,$summary['assignmentTotals']['unassignedInflowCents']);
+        $this->assertSame(2000,$summary['assignmentTotals']['unassignedOutflowCents']);
+        DB::table('accounting_periods')->where('id',$dec)->update(['status'=>'closed']);
+        $this->assertSame('historical_confirmation',$s->proposeBankJournal(...[...$args,'preview'])['status']);
+        DB::table('accounting_periods')->where('id',$dec)->update(['status'=>'open']);
+        $this->journal($company,$actor,$year,$dec,$ar,$bank,'SYN-PAY-22','2026-12-02',35,false,null);
+        $this->assertSame('historical_confirmation',$s->proposeBankJournal(...[...$args,'preview'])['status']);
+        $this->assertDatabaseCount('qa_bank_journal_proposals',2);
         config(['finai.synthetic_bank_statement_enabled'=>false]);
         $this->denied(fn()=>$s->bankStatementOverview($company,$actor,'SYN-BST-1'));
     }
