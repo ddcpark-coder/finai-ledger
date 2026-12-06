@@ -416,36 +416,95 @@ final class SyntheticOpenItemSettlement
         return $p;
     }
 
-    private function bankLinkStored(int $company,array $tx): ?array
+    private function bankLinkEvidence(int $company,object $row): array
     {
-        $r=DB::table('qa_bank_payment_links')->where('transaction_id',$tx['id'])->first();
+        $p=json_decode($row->plan,true,32,JSON_THROW_ON_ERROR);
+        $this->require(is_array($p) && (int)$row->company_id===$company && ($p['companyId']??null)===$company &&
+            ($p['transactionId']??null)===(int)$row->transaction_id &&
+            ($p['payment']['id']??null)===(int)$row->payment_entry_id && $this->hash($p)===$row->snapshot);
+        return $p;
+    }
+
+    private function bankLinkRevocation(int $company,object $row): ?array
+    {
+        $r=DB::table('qa_bank_link_revocations')->where('link_id',$row->id)->first();
         if (!$r) return null;
         $p=json_decode($r->plan,true,32,JSON_THROW_ON_ERROR);
+        $this->require(is_array($p) && (int)$r->company_id===$company && ($p['companyId']??null)===$company &&
+            ($p['linkId']??null)===(int)$row->id && ($p['linkSnapshot']??null)===$row->snapshot &&
+            ($p['reference']??null)===$r->reference && ($p['effectiveDate']??null)===$r->effective_date &&
+            ($p['actorId']??null)===(int)$r->actor_id && $this->hash($p)===$r->snapshot);
+        $this->date($p['effectiveDate']);
+        return $p+['snapshot'=>$r->snapshot];
+    }
+
+    private function bankLinkHistory(int $company,string $field,int $id): array
+    {
+        $rows=DB::table('qa_bank_payment_links')->where($field,$id)->orderBy('id')->limit(21)->lockForUpdate()->get();
+        $this->require($rows->count()<=20);
+        $active=null;$snapshots=[];$latestDate=null;
+        foreach ($rows as $r) {
+            $p=$this->bankLinkEvidence($company,$r);$rev=$this->bankLinkRevocation($company,$r);
+            $snapshots[]=$r->snapshot;
+            $date=$this->date($p['effectiveDate']??$p['payment']['postingDate']);
+            if ($rev!==null) {
+                $this->require($rev['effectiveDate']>=$date);
+                $snapshots[]=$rev['snapshot'];$date=$rev['effectiveDate'];
+            } else {
+                $this->require($active===null);$active=$r;
+            }
+            if ($latestDate===null || $date>$latestDate) $latestDate=$date;
+        }
+        return ['active'=>$active,'snapshots'=>$snapshots,'latestDate'=>$latestDate,'count'=>$rows->count()];
+    }
+
+    private function bankLinkStored(int $company,array $tx): ?array
+    {
+        $h=$this->bankLinkHistory($company,'transaction_id',$tx['id']);
+        $r=$h['active'];
+        if (!$r) return null;
+        $p=$this->bankLinkEvidence($company,$r);
         $payment=$this->bankPayment($company,$tx,(int)$r->payment_entry_id);
-        $this->require((int)$r->company_id===$company && ($p['companyId']??null)===$company &&
-            ($p['transactionId']??null)===$tx['id'] && ($p['transactionSnapshot']??null)===$tx['snapshot'] &&
-            ($p['payment']??null)===$payment && $this->hash($p)===$r->snapshot);
+        $ph=$this->bankLinkHistory($company,'payment_entry_id',$payment['id']);
+        $this->require($ph['active']!==null && (int)$ph['active']->id===(int)$r->id &&
+            ($p['transactionSnapshot']??null)===$tx['snapshot'] && ($p['payment']??null)===$payment);
         return $p+['snapshot'=>$r->snapshot];
     }
 
     /** Explicit human confirmation; no ledger or open-item mutation. */
     public function linkBankPayment(int $company,int $actor,int $account,string $reference,int $paymentId,
-        string $action,?string $expected=null): array
+        string $action,?string $expected=null,?string $effectiveDate=null,?int $yearId=null,?int $periodId=null): array
     {
+        $this->require(($effectiveDate===null && $yearId===null && $periodId===null) ||
+            ($effectiveDate!==null && $yearId!==null && $periodId!==null));
+        if ($effectiveDate!==null) $this->date($effectiveDate);
         $this->require(in_array($action,['preview','apply'],true) &&
             ($action==='preview'?$expected===null:($expected!==null && (bool)preg_match('/^[a-f0-9]{64}$/D',$expected))));
-        return $this->bankTransaction($company,$actor,true,function() use($company,$actor,$account,$reference,$paymentId,$action,$expected) {
+        return $this->bankTransaction($company,$actor,true,function() use($company,$actor,$account,$reference,$paymentId,$action,$expected,$effectiveDate,$yearId,$periodId) {
             $tx=$this->bankTx($company,$account,$reference);$payment=$this->bankPayment($company,$tx,$paymentId);
-            $body=['companyId'=>$company,'transactionId'=>$tx['id'],'transactionSnapshot'=>$tx['snapshot'],
-                'payment'=>$payment,'syntheticOnly'=>true,'posted'=>false];
-            $snapshot=$this->hash($body);$old=$this->bankLinkStored($company,$tx);
-            if ($old) {
-                $r=DB::table('qa_bank_payment_links')->where('transaction_id',$tx['id'])->first();
+            $th=$this->bankLinkHistory($company,'transaction_id',$tx['id']);
+            $ph=$this->bankLinkHistory($company,'payment_entry_id',$paymentId);
+            $old=$this->bankLinkStored($company,$tx);
+            if ($old!==null) {
+                $r=$th['active'];
                 $this->require($action==='apply' && (int)$r->actor_id===$actor &&
-                    hash_equals($snapshot,$expected) && $old===$body+['snapshot'=>$snapshot]);
+                    hash_equals($old['snapshot'],$expected) && $old['payment']===$payment &&
+                    ($old['effectiveDate']??null)===$effectiveDate && ($old['yearId']??null)===$yearId &&
+                    ($old['periodId']??null)===$periodId);
                 return $old+['replayed'=>true];
             }
-            $this->require(!DB::table('qa_bank_payment_links')->where('payment_entry_id',$paymentId)->exists());
+            $this->require($ph['active']===null && $th['count']<20 && $ph['count']<20);
+            $body=['companyId'=>$company,'transactionId'=>$tx['id'],'transactionSnapshot'=>$tx['snapshot'],
+                'payment'=>$payment,'syntheticOnly'=>true,'posted'=>false];
+            if ($th['count']>0 || $ph['count']>0 || $effectiveDate!==null) {
+                $this->require($effectiveDate!==null && $effectiveDate>=$payment['postingDate'] &&
+                    $effectiveDate>=($th['latestDate']??$effectiveDate) && $effectiveDate>=($ph['latestDate']??$effectiveDate));
+                $period=LedgerPostingGuard::openPeriod($company,$yearId,$periodId);
+                $this->require($effectiveDate>=$period->starts_on && $effectiveDate<=$period->ends_on);
+                $body+=['effectiveDate'=>$effectiveDate,'yearId'=>$yearId,'periodId'=>$periodId,
+                    'transactionHistory'=>$th['snapshots'],'paymentHistory'=>$ph['snapshots']];
+            }
+            $snapshot=$this->hash($body);
             if ($action==='preview') return $body+['snapshot'=>$snapshot];
             $this->require(hash_equals($snapshot,$expected));
             DB::table('qa_bank_payment_links')->insert(['company_id'=>$company,'transaction_id'=>$tx['id'],
@@ -453,6 +512,72 @@ final class SyntheticOpenItemSettlement
                 'actor_id'=>$actor,'created_at'=>now(),'updated_at'=>now()]);
             $this->bankAudit($company,$actor,$reference,'linked',$snapshot);
             return $body+['snapshot'=>$snapshot,'replayed'=>false];
+        });
+    }
+
+    /** Correct the evidence link only. Active settlements must be reversed first. */
+    public function revokeBankPaymentLink(int $company,int $actor,int $account,string $transaction,string $reference,
+        string $date,int $year,int $period,string $action,?string $expected=null): array
+    {
+        $this->date($date);
+        $this->require((bool)preg_match('/^SYN-BREV-[0-9]{1,12}$/D',$reference) &&
+            in_array($action,['preview','apply'],true) &&
+            ($action==='preview'?$expected===null:($expected!==null && (bool)preg_match('/^[a-f0-9]{64}$/D',$expected))));
+        return $this->bankTransaction($company,$actor,true,function() use($company,$actor,$account,$transaction,$reference,$date,$year,$period,$action,$expected) {
+            $tx=$this->bankTx($company,$account,$transaction);
+            $prior=DB::table('qa_bank_link_revocations')->where('company_id',$company)->where('reference',$reference)->first();
+            if ($prior) {
+                $r=DB::table('qa_bank_payment_links')->where('id',$prior->link_id)->first();
+                $this->require($r!==null && (int)$r->transaction_id===$tx['id']);
+                $this->bankLinkEvidence($company,$r);
+                $old=$this->bankLinkRevocation($company,$r);
+                $this->require($old!==null && $action==='apply' && $old['actorId']===$actor &&
+                    $old['effectiveDate']===$date && $old['yearId']===$year && $old['periodId']===$period &&
+                    hash_equals($old['snapshot'],$expected));
+                return $old+['replayed'=>true];
+            }
+            $link=$this->bankLinkStored($company,$tx);$this->require($link!==null);
+            $th=$this->bankLinkHistory($company,'transaction_id',$tx['id']);
+            $payment=$link['payment'];$ph=$this->bankLinkHistory($company,'payment_entry_id',$payment['id']);
+            $alloc=$this->history($company,'payment_entry_id',$payment['id'],$payment,'payment');
+            $p=LedgerPostingGuard::openPeriod($company,$year,$period);
+            $this->require($alloc['active']===0 && $date>=$p->starts_on && $date<=$p->ends_on &&
+                $date>=$th['latestDate'] && $date>=$ph['latestDate'] && $date>=($alloc['latestDate']??$date));
+            $body=['companyId'=>$company,'actorId'=>$actor,'reference'=>$reference,
+                'linkId'=>(int)$th['active']->id,'linkSnapshot'=>$link['snapshot'],'transactionSnapshot'=>$tx['snapshot'],
+                'paymentSnapshot'=>$payment['snapshot'],'effectiveDate'=>$date,'yearId'=>$year,'periodId'=>$period,
+                'transactionHistory'=>$th['snapshots'],'paymentHistory'=>$ph['snapshots'],'allocationHistory'=>$alloc['snapshots'],
+                'syntheticOnly'=>true,'posted'=>false];
+            $snapshot=$this->hash($body);
+            if ($action==='preview') return $body+['snapshot'=>$snapshot];
+            $this->require(hash_equals($snapshot,$expected));
+            DB::table('qa_bank_link_revocations')->insert(['company_id'=>$company,'link_id'=>$body['linkId'],
+                'reference'=>$reference,'effective_date'=>$date,'snapshot'=>$snapshot,'plan'=>json_encode($body,JSON_THROW_ON_ERROR),
+                'actor_id'=>$actor,'created_at'=>now(),'updated_at'=>now()]);
+            $this->bankAudit($company,$actor,$reference,'link_revoked',$snapshot);
+            return $body+['snapshot'=>$snapshot,'replayed'=>false];
+        });
+    }
+
+    /** Read immutable link and revocation evidence; never reconstruct past financial balances. */
+    public function bankPaymentLinkHistory(int $company,int $actor,int $account,string $reference): array
+    {
+        return $this->bankTransaction($company,$actor,false,function() use($company,$account,$reference) {
+            $tx=$this->bankTx($company,$account,$reference);
+            $h=$this->bankLinkHistory($company,'transaction_id',$tx['id']);
+            $rows=DB::table('qa_bank_payment_links')->where('transaction_id',$tx['id'])->orderBy('id')->limit(21)->get();
+            $this->require($rows->count()===$h['count']);
+            $events=[];
+            foreach ($rows as $r) {
+                $p=$this->bankLinkEvidence($company,$r);
+                $this->require($p['transactionSnapshot']===$tx['snapshot']);
+                $rev=$this->bankLinkRevocation($company,$r);
+                $events[]=['link'=>$p+['snapshot'=>$r->snapshot],'revocation'=>$rev,
+                    'status'=>$rev!==null?'revoked':'active'];
+            }
+            $active=$this->bankLinkStored($company,$tx);
+            return ['companyId'=>$company,'reference'=>$reference,'events'=>$events,
+                'activeSnapshot'=>$active['snapshot']??null,'syntheticOnly'=>true,'posted'=>false];
         });
     }
 
@@ -534,7 +659,8 @@ final class SyntheticOpenItemSettlement
                     return ['status'=>'review_confirmed','evidence'=>$old,'replayed'=>true,'posted'=>false];
                 }
                 $fresh=$this->bankReviewProposal($company,$old['actorId'],$tx,$asOf);
-                $matches=$asOf>=$old['asOf'] && $fresh!==null && $fresh['itemId']===$old['itemId'] &&
+                $lh=$this->bankLinkHistory($company,'transaction_id',$tx['id']);
+                $matches=$lh['count']===0 && $asOf>=$old['asOf'] && $fresh!==null && $fresh['itemId']===$old['itemId'] &&
                     $fresh['itemSnapshot']===$old['itemSnapshot'] && $fresh['itemHistory']===$old['itemHistory'];
                 return ['status'=>$matches?'review_confirmed':'historical_review','evidence'=>$old,'posted'=>false];
             }
@@ -577,6 +703,8 @@ final class SyntheticOpenItemSettlement
                 $row=$d+['status'=>$link?'linked':'unlinked','paymentId'=>$link['payment']['id']??null];
                 if ($asOf!==null) {
                     $this->require($d['date']<=$asOf);
+                    $lh=$this->bankLinkHistory($company,'transaction_id',$tx['id']);
+                    $this->require($lh['latestDate']===null || $lh['latestDate']<=$asOf);
                     $allocated=0;$review=$this->bankReviewStored($company,$tx);
                     if ($link!==null) {
                         $payment=$link['payment'];
@@ -586,7 +714,7 @@ final class SyntheticOpenItemSettlement
                     } else {
                         $proposal=$this->bankReviewProposal($company,$review['actorId']??$actor,$tx,$asOf);
                         $state=$proposal?'proposal_available':'no_proposal';
-                        if ($review!==null) $state=$asOf>=$review['asOf'] && $proposal!==null &&
+                        if ($review!==null) $state=$lh['count']===0 && $asOf>=$review['asOf'] && $proposal!==null &&
                             $proposal['itemId']===$review['itemId'] && $proposal['itemSnapshot']===$review['itemSnapshot'] &&
                             $proposal['itemHistory']===$review['itemHistory']?'review_confirmed':'historical_review';
                     }

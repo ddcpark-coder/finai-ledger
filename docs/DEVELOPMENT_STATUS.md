@@ -265,3 +265,9 @@ PR #282 foundation 47514090419 and artifact 47514090442 PASS; merged da636c9fb62
 
 ## R3.4E candidate — synthetic CAMT.053 XML adapter
 Strict synthetic subset of camt.053.001.08, bounded XML, UTF-8, no DTD/external entity substitution/network, explicit synthetic account/statement identities, booked simple EUR entries and exact cent conversion. Uses existing authorized canonical CSV preview/apply and duplicate/replay evidence, no second bank schema. Extend changed bank integration fixture: XML apply, cross-format replay, invalid fields/structure/permission rejection. Not full XSD or actual bank compatibility, no hosted migration, real data, production posting or public UI/API. CI pending. Next: bank-link correction and reviewed accounting proposal, then tax/e-invoice and core ledger reporting. No manual action.
+
+## R3.4E — published 2026-12-05
+PR #283 foundation 47515818449 and artifact 47515818452 PASS; merged 7785ffe2d9052138bd4c42be7e5675c915868774. Main run 47516180850 promotion job 145662229420 actual FINAI_API_STAGE=PASS and FINAI_API_PROMOTE=PASS. No operator action.
+
+## R3.4F candidate — immutable bank link correction
+Revocation evidence on canonical bank QA schema, original link retained, both-side active uniqueness and chronological history, active allocations must first be reversed, open correction period and expected snapshot, later-period replacement with new history-bound snapshot and read-only history. Statement overview distinguishes historical reviews and rejects asOf before corrections. Dedicated fixture only in SQLite :memory:, no hosted migration, journal mutation or real data. Changed integration scenario tests active allocation guard, closed period, stale snapshot, reversal and replacement, and replay. CI pending. Next: reviewed accounting proposals and VAT/e-invoice; retain synthetic gates. No parallel Dot PR observed except #280 draft, left unmerged. No manual action.
