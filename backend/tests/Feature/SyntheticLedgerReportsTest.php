@@ -100,7 +100,15 @@ final class SyntheticLedgerReportsTest extends TestCase
         $this->denied(fn()=>$s->preview($c,$foreign,$y,'2026-02-01','2026-02-28'));
         $this->denied(fn()=>$s->preview($other,$foreign,$y,'2026-02-01','2026-02-28'));
         $this->denied(fn()=>$s->preview($c,$reader,$y,'2025-12-01','2026-02-28'));
+        $party=DB::table('partners')->insertGetId(['company_id'=>$c,'name'=>'Synthetic VAT partner 1']);
+        $foreignParty=DB::table('partners')->insertGetId(['company_id'=>$other,'name'=>'Synthetic VAT partner 2']);
+        $this->denied(fn()=>app(ReverseJournal::class)->execute($sale,$writer,'SYN-GL-REV-1','2026-02-14'));
+        DB::table('journal_entries')->where('journal_id',$sale)->where('line_no',1)->update(['partner_id'=>$foreignParty]);
+        $this->denied(fn()=>app(ReverseJournal::class)->execute($sale,$writer,'SYN-GL-REV-1','2026-03-01'));
+        DB::table('journal_entries')->where('journal_id',$sale)->where('line_no',1)->update(['partner_id'=>$party]);
+        $r=$s->preview(...$args);
         $rev=app(ReverseJournal::class)->execute($sale,$writer,'SYN-GL-REV-1','2026-03-01');
+        $this->assertSame($party,(int)DB::table('journal_entries')->where('journal_id',$rev)->where('line_no',1)->value('partner_id'));
         $historical=$s->preview(...$args);
         $this->assertSame($r['totals'],$historical['totals']);
         $this->assertSame($r['incomeControl'],$historical['incomeControl']);
