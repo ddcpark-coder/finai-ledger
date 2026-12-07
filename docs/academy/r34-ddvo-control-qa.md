@@ -1,0 +1,15 @@
+# R3.4N – kontrolni DDV-O (QA)
+
+## Kontrolni obračun
+SyntheticVatReturnControl::preview(company, actor, start, end) vedno ponovno prebere avtorizirano, avtomatsko odkrito in usklajeno sintetično obdobje iz SyntheticVatRegister. Ohrani njegov SQLite :memory: gate in davčne pravice. Ne sprejema poljubnega zunanjega posnetka registra. Neodvisno sešteje vrstice domačih izdanih in prejetih računov ter dobropisov, prejetih samoobdavčitev in izdanih EU dobav. Semantična polja FINAI-QA-VAT-CONTROL-1 ločijo vrste poslov, stopnje, osnove, obračunani, odbitni in neodbitni DDV. Podprta polja so inicializirana na nič, tudi v praznem obdobju. Vsak prispevek ima smer, ID dokumenta, temeljnice in vrstice. Kontrolne vsote se uskladijo s seštevki registra in RP-O. Celotna davčna obveznost je obračunani minus odbitni DDV, ločeno pozitivna obveznost ali presežek. Dobropisi ohranijo negativne zneske. Zneski so celoštevilski centi, brez pretvorbe v uradno zaokrožitev ali avtomatske davčne klasifikacije.
+
+## Primerjava in notranji izvoz
+compare ponovno izračuna kontrolni obračun, zahteva enak SHA256 in popoln nabor notranjih polj z omejenimi celoštevilskimi centi. Pokaže natančno razliko osnutek minus register za vsako neusklajeno polje. Ujemanje ni odobritev ali zakonska popolnost. exportControlCsv zahteva svež isti SHA256; CSV ima glavo FINAI-QA-ONLY in vsako vrstico NOT_FOR_SUBMISSION. Izvoz vsebuje samo kontrolne ključe, cente in hashe; ne uporablja uradne sheme, ni za uvoz v eDavke in ne vključuje pravih davčnih številk. Nobenega zapisa v podatkovno bazo, nobene oddaje.
+
+## Uradni formati – preverjanje 7. 12. 2026
+FURS poudarja primerjavo polj DDV-O z evidencami: https://www.fu.gov.si/novica/pregled_oddaje_semafor_za_evidenci_obracunanega_ddv_in_odbitka_ddv-16120 .
+Uradni seznam shem: https://edavki.durs.si/EdavkiPortal/OpenPortal/Pages/Technicals/FormsXml.aspx .
+Dostopna JSON shema: https://edavki.durs.si/Documents/Schemas/DDV_KIR_KPR_1.json (Glava, Lista_KIR, Lista_KPR; zahteve za davčno številko in obdobje, polja evidenc). Polni pomen P-polja zahteva ločeno tehnično specifikacijo; struktura JSON sama ne zadošča. DDV-O XSD različice 11 je navedena v katalogu, vendar neposredni dostop do sheme v tem ciklu ni uspel. Zato ni ugibanja o uradni numeraciji, preslikavi ali izdelavi domnevno veljavnega uvoznega dokumenta. Pred naslednjo izdajo preveriti veljavne sheme, uradno preslikavo, datume in poslovna pravila, validacijo na testnih podatkih in neodvisno računovodsko presojo.
+
+## Ciljni testi
+Mešani domači/EU/reverse-charge scenarij: obračunani 44 EUR, odbitni 11 EUR, neto 33 EUR, ločeni EU osnovi blaga 150 EUR in storitev 230 EUR. Sled do dveh izvornih dobav blaga, enocentna razlika, nepopolna ali napačno tipizirana polja, zastarel SHA, notranji CSV in omejene pravice. Negativni decembrski dobropisni scenarij: neto -11 EUR. CI pred združitvijo. completeReturn=false, officialFormat=false, submissionAllowed=false. Brez novih migracij, realnih podatkov, javnega API/UI, dejanskega knjiženja ali oddaje. Ročni poseg ni potreben.
