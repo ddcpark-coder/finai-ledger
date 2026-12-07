@@ -325,3 +325,9 @@ PR #294 foundation 47818681404 and artifact 47818681431 PASS; merged 78479d1decb
 
 ## R3.4O candidate — KIR/KPR monetary subset mapping
 Map fresh authorized control traces to per-source monetary fields, split reverse charge across both books, reconcile cents and signed credits, exact decimal strings and official amount bounds, snapshot-bound NOT_FOR_SUBMISSION QA JSON. Official JSON schema and field examples reviewed; full official DOC/ZIP examples inaccessible, secondary mapping cross-check documented. No complete official schema validation, legal classification, header or importable payload. Focused integration tests extended; CI pending. No new migrations, actual posting, real data or submission. Next full official data requirements and validation; continue e-SLOG or core ledger reports if source access remains blocked. Dot draft #280 stays unmerged. No manual action for QA.
+
+## R3.4O — published 2026-12-07
+PR #295 foundation 47821169664 and artifact 47821169818 PASS; merged d0141eeba2b13bdab094d6abb3a1df2ec64c718f. Push 47821884137 promotion job 146638474432 actual FINAI_API_STAGE=PASS and FINAI_API_PROMOTE=PASS. No operator action.
+
+## R3.4P candidate — bounded synthetic e-SLOG XML parser
+Existing #73 frontend metadata readiness retained. Strict synthetic e-SLOG 2.0 invoice subset, validated XML structure and identities, calendar dates, EUR, exact net cents, per-category VAT rounding, summary and payable reconciliation, bounded XML and external-entity guards. Pure parser, no database writes or route. Targeted integration tests, CI pending. Official full XSD/EN16931 validation, real input, source-bound intake, actual issue/delivery and signatures not implemented. Next source-bound QA invoice intake and verified schemas; continue core accounting reports. No migrations, actual posting, real data or submission. Dot draft #280 stays unmerged. No manual action.
