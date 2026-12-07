@@ -313,3 +313,9 @@ PR #292 foundation 47814164974 and artifact 47814165075 PASS; merged 0ada3c40705
 
 ## R3.4M candidate — EU outbound supplies and monthly RP-O control
 Source-bound declared synthetic goods/services issued invoices, non-real VAT references, exact zero supplier-charged VAT and ledger code/partner/amount reconciliation. Independent period coverage, separate EU bases, monthly partner and goods/services grouping even within quarterly VAT review. Focused integration test includes ordinary domestic VAT and reverse-charge sources; CI pending. Not legal classification or official RP-O; no EU credit corrections, triangular trade, VIES or special territories. No hosted migrations, real data, actual posting, public UI/API or submission. Next DDV-O control and official format verification, EU correction coverage and e-SLOG. Dot draft #280 stays unmerged. No manual action.
+
+## R3.4M — published 2026-12-07
+PR #293 foundation 47816273032 and artifact 47816273217 PASS; merged 3a0c173f11e1f9e28142b6820ea0cb1f16adf82d. Push 47818194860 promotion job 146625964455 actual FINAI_API_STAGE=PASS and FINAI_API_PROMOTE=PASS. No operator action.
+
+## R3.4N candidate — internal VAT return controls and QA export
+Fresh authorized period register, source-line semantic field aggregation, per-document/journal trace, reconcile to domestic/reverse-charge totals and RP-O, signed credit adjustments, snapshot-bound comparison with cent differences and deliberately non-importable control CSV. Reviewed official KIR/KPR JSON schema and FURS reconciliation guidance; full DDV-O XSD retrieval unsuccessful, no official field mapping or payload emitted. Targeted integration tests extended; CI pending. No new migrations, actual posting, real data, UI/API or FURS submission. Next verified statutory field mapping and schema-validation fixtures, then EU correction coverage and e-SLOG/core ledger reports. Dot draft #280 stays unmerged. No manual action.
