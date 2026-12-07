@@ -277,3 +277,9 @@ PR #284 foundation 47516464463 and artifact 47516464492 PASS; merged 17e7454d5cd
 
 ## R3.4G candidate — reviewed bank journal proposals
 Current confirmed open-item review and unlinked canonical bank transaction, source-bound synthetic account mapping, open posting period and conservative existing-journal collision guard. Balanced two-line receipt/outflow proposal with exact cents, snapshot-bound immutable review evidence and audit, replay/history, no journal draft insertion or financial assignment. Focused bank integration scenario extended; CI pending. No hosted migration, public route or UI, actual bank data or posting. Collision guard is bounded and may block legitimate same-amount entries; not proof against all double posting. Next: VAT/accounting document evidence and core ledger reporting; verify current Slovenian requirements before implementing actual formats. No parallel Dot PR observed except #280 draft, preserved. No manual action.
+
+## R3.4G — published 2026-12-07
+PR #285 foundation 47693274494 and artifact 47693274468 PASS; merged 94b6ccfba20a939a21cc56c10f0d2613deceff6a. Main run 47771540547 promotion job 146469089041 actual FINAI_API_STAGE=PASS and FINAI_API_PROMOTE=PASS. No operator action.
+
+## R3.4H candidate — source-bound domestic VAT register
+Read-only explicit-scope synthetic register on existing invoice, partner, tax-code and posted journal tables; monthly EUR domestic positive invoices, 22/9.5/5 percent, explicit full input deduction only, exact cents and per-rate ledger reconciliation. Tenant/MFA/tax permissions, in-memory SQLite default-off gate, deterministic snapshot; no new migration, posting, real-data UI/API or FURS submission. Focused integration test added; CI pending. Not complete statutory evidence or DDV-O. Next: scope completeness, tax treatment/date variants, current official export specification and control report; then e-SLOG and core ledger reporting. No manual action.
