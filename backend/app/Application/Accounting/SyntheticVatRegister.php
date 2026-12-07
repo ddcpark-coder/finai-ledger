@@ -177,6 +177,112 @@ final class SyntheticVatRegister
             'byRate'=>$buckets,'sourceLines'=>$sourceLines,'journalLines'=>$journalLines];
     }
 
+    /** Declared EU outbound fixture: no legal exemption or VAT-ID validation is inferred. */
+    private function euSupply(int $company,int $id,string $start,string $end,array &$seen): array
+    {
+        $row=DB::table('issued_invoices')->where('company_id',$company)->where('id',$id)->first();
+        $this->require($row!==null && $row->status==='issued' && $row->currency==='EUR' &&
+            $row->journal_id!==null && $row->partner_id!==null &&
+            (bool)preg_match('/^SYN-EU-([1-9][0-9]{0,11})$/D',(string)$row->number));
+        $kind=match($row->external_ref) {
+            'SYN-EU-GOODS'=>'goods',
+            'SYN-EU-SERVICES'=>'services',
+            default=>null,
+        };
+        $this->require($kind!==null);
+        $party=DB::table('partners')->where('company_id',$company)->where('id',$row->partner_id)->first();
+        $this->require($party!==null && $party->status==='active' && $party->currency==='EUR' && $party->vat_registered &&
+            $party->tax_number===null && $party->registration_number===null &&
+            (bool)preg_match('/^Synthetic VAT partner ([1-9][0-9]{0,11})$/D',$party->name,$m));
+        $country=$party->country_code;
+        $this->require(in_array($country,['AT','BE','BG','CY','CZ','DE','DK','EE','ES','FI','FR','GR','HR','HU',
+            'IE','IT','LT','LU','LV','MT','NL','PL','PT','RO','SE','SK'],true));
+        $vatCountry=$country==='GR'?'EL':$country;
+        // Deliberately not a valid VAT number; never query VIES with it.
+        $token=$vatCountry.'-SYN-'.$m[1];
+        $this->require($party->vat_id===$token &&
+            DB::table('partners')->where('company_id',$company)->where('vat_id',$token)->count()===1);
+        $date=$this->date($row->issue_date);
+        $this->require($this->date($row->service_date)===$date && $date>=$start && $date<=$end);
+        $j=DB::table('journals')->where('company_id',$company)->where('id',$row->journal_id)->first();
+        $this->require($j!==null && $j->status==='posted' && $j->posted_by!==null && $j->posted_at!==null &&
+            $j->posting_date===$date && $j->reversal_of_id===null &&
+            !DB::table('journals')->where('reversal_of_id',$j->id)->exists() &&
+            $j->description==='Synthetic isolated VAT journal' && $j->document_ref===$row->number &&
+            (bool)preg_match('/^SYN-VAT-J-[0-9]{1,12}$/D',$j->number) && !isset($seen['journal:'.$j->id]));
+        $year=DB::table('fiscal_years')->where('company_id',$company)->where('id',$j->fiscal_year_id)->first();
+        $period=DB::table('accounting_periods')->where('fiscal_year_id',$j->fiscal_year_id)->where('id',$j->accounting_period_id)->first();
+        $this->require($year!==null && $period!==null && $period->starts_on>=$year->starts_on &&
+            $period->ends_on<=$year->ends_on && $date>=$period->starts_on && $date<=$period->ends_on);
+        $key='eu:'.$row->number;
+        $this->require(!isset($seen[$key]));$seen[$key]=true;$seen['journal:'.$j->id]=true;
+        $code=DB::table('tax_codes')->where('company_id',$company)->where('active',true)
+            ->where('code',$kind==='goods'?'SYN-EU-OUT-GOODS':'SYN-EU-OUT-SERVICES')->first();
+        $this->require($code!==null && $code->direction==='output' && $this->money($code->rate)===0);
+        $lines=DB::table('issued_invoice_lines')->where('issued_invoice_id',$id)->orderBy('line_no')->limit(101)->get();
+        $this->require($lines->count()>0 && $lines->count()<=100);
+        $base=0;$sourceLines=[];$lineNos=[];
+        foreach ($lines as $l) {
+            $n=$this->money($l->net_amount);$no=(int)$l->line_no;
+            $this->require($n>0 && $no>0 && !isset($lineNos[$no]) &&
+                $this->money($l->tax_amount)===0 && (float)$l->tax_rate===0.0 &&
+                $this->money($l->gross_amount)===$n && (int)$l->tax_code_id===(int)$code->id);
+            $lineNos[$no]=true;$base+=$n;$sourceLines[]=['lineNo'=>$no,'baseCents'=>$n,'taxCodeId'=>(int)$code->id];
+        }
+        $this->require($base===$this->money($row->net_amount) && $base===$this->money($row->gross_amount) &&
+            $this->money($row->tax_amount)===0);
+        $raw=DB::table('journal_entries')->where('journal_id',$j->id)->limit(203)->get(['debit','credit']);
+        $this->require($raw->count()>=2 && $raw->count()<=202);
+        foreach ($raw as $l) {$this->money($l->debit);$this->money($l->credit);}
+        $ledger=LedgerPostingGuard::journalEntries($company,(int)$j->id);
+        $this->require(count($ledger)===$raw->count());
+        $receivable=0;$revenue=0;$journalLines=[];
+        foreach ($ledger as $l) {
+            $a=DB::table('accounts')->where('company_id',$company)->where('id',$l->account_id)->first();
+            $this->require($a!==null && (bool)preg_match('/^[0-9]{3,8}$/D',$a->code) && $a->name==='Synthetic account '.$a->code);
+            $d=$this->money($l->debit);$c=$this->money($l->credit);
+            if ($a->type==='synthetic_receivable') {
+                $this->require($c===0 && $l->tax_code_id===null && (int)$l->partner_id===(int)$party->id);$receivable+=$d;
+            } elseif ($a->type==='synthetic_revenue') {
+                $this->require($d===0 && (int)$l->tax_code_id===(int)$code->id &&
+                    ($l->partner_id===null || (int)$l->partner_id===(int)$party->id));$revenue+=$c;
+            } else $this->require(false);
+            $journalLines[]=['lineNo'=>(int)$l->line_no,'accountId'=>(int)$a->id,'role'=>$a->type,
+                'debitCents'=>$d,'creditCents'=>$c,'taxCodeId'=>$l->tax_code_id===null?null:(int)$l->tax_code_id];
+        }
+        $this->require($receivable===$base && $revenue===$base);
+        return ['invoiceId'=>$id,'number'=>$row->number,'partnerId'=>(int)$party->id,'country'=>$country,'vatCountry'=>$vatCountry,
+            'syntheticVatReference'=>$token,'kind'=>$kind,'date'=>$date,'baseCents'=>$base,'vatCents'=>0,
+            'journalId'=>(int)$j->id,'journalNumber'=>$j->number,'fiscalYearId'=>(int)$year->id,
+            'accountingPeriodId'=>(int)$period->id,'taxCodeId'=>(int)$code->id,'taxCode'=>$code->code,
+            'sourceLines'=>$sourceLines,'journalLines'=>$journalLines];
+    }
+
+    /** RP-O control is always split by calendar month, even within a quarterly VAT preview. */
+    private function rpoControl(array $supplies,bool $discover): array
+    {
+        $months=[];$totals=['goodsCents'=>0,'servicesCents'=>0];
+        foreach ($supplies as $r) {
+            $month=substr($r['date'],0,7);$token=$r['syntheticVatReference'];
+            $months[$month]??=[];
+            $months[$month][$token]??=['partnerId'=>$r['partnerId'],'country'=>$r['vatCountry'],
+                'syntheticVatReference'=>$token,'goodsCents'=>0,'servicesCents'=>0,'sourceInvoiceIds'=>[]];
+            $g=&$months[$month][$token];
+            $this->require($g['partnerId']===$r['partnerId']);
+            $field=$r['kind']==='goods'?'goodsCents':'servicesCents';
+            $g[$field]+=$r['baseCents'];$totals[$field]+=$r['baseCents'];$g['sourceInvoiceIds'][]=$r['invoiceId'];
+            unset($g);
+        }
+        ksort($months);$reports=[];
+        foreach ($months as $month=>$groups) {
+            ksort($groups);$subtotal=['goodsCents'=>0,'servicesCents'=>0];
+            foreach ($groups as $g) foreach ($subtotal as $field=>$unused) $subtotal[$field]+=$g[$field];
+            $reports[]=['month'=>$month,'partners'=>array_values($groups),'totals'=>$subtotal];
+        }
+        return ['months'=>$reports,'totals'=>$totals,'baseCents'=>array_sum($totals),
+            'fixtureScopeReconciled'=>$discover,'completeReturn'=>false,'syntheticOnly'=>true,'submissionAllowed'=>false];
+    }
+
     /** Separate canonical reverse-charge input and output tax roles, never infer eligibility. */
     private function reverseChargeCode(int $company,int $id,string $direction): array
     {
@@ -392,11 +498,17 @@ final class SyntheticVatRegister
                     if ($table==='issued_invoices') $issued=$ids; else $received=$ids;
                 }
             }
-            $rows=['output'=>[],'input'=>[]];$totals=[];$seen=[];$creditHistories=[];$reverseRows=[];
+            $rows=['output'=>[],'input'=>[]];$totals=[];$seen=[];$creditHistories=[];$reverseRows=[];$euRows=[];
             foreach (['output'=>$issued,'input'=>$received] as $direction=>$ids) {
                 sort($ids,SORT_NUMERIC);$base=0;$vat=0;$recognized=0;$byRate=[];
                 foreach ([50,95,220] as $r) $byRate[$r]=['baseCents'=>0,'vatCents'=>0,'recognizedVatCents'=>0,'nonDeductibleCents'=>0];
                 foreach ($ids as $id) {
+                    if ($direction==='output' && DB::table('issued_invoices')->where('company_id',$company)
+                        ->where('id',$id)->where(fn($q)=>$q->where('number','like','SYN-EU-%')
+                            ->orWhereIn('external_ref',['SYN-EU-GOODS','SYN-EU-SERVICES']))->exists()) {
+                        $euRows[]=$this->euSupply($company,$id,$start,$end,$seen);
+                        continue;
+                    }
                     if ($direction==='input' && DB::table('incoming_invoices')->where('company_id',$company)
                         ->where('id',$id)->where('source_type','synthetic_rc_qa')->exists()) {
                         $reverseRows[]=$this->reverseChargeInvoice($company,$id,$start,$end,$seen);
@@ -428,7 +540,7 @@ final class SyntheticVatRegister
                             });
                     })->orderBy('j.id')->limit(201)->pluck('j.id')->map(fn($id)=>(int)$id)->all();
                 $this->require(count($journals)<=200);
-                $covered=array_merge(array_column($rows['output'],'journalId'),array_column($rows['input'],'journalId'),array_column($reverseRows,'journalId'));
+                $covered=array_merge(array_column($rows['output'],'journalId'),array_column($rows['input'],'journalId'),array_column($reverseRows,'journalId'),array_column($euRows,'journalId'));
                 sort($covered,SORT_NUMERIC);
                 $this->require($journals===$covered);
                 $ledgerScope=['invoiceCounts'=>['output'=>count($issued),'input'=>count($received)],
@@ -457,6 +569,9 @@ final class SyntheticVatRegister
                 $body['combinedVat']=['outputVatCents'=>$outputVat,'deductibleVatCents'=>$inputVat,
                     'nonDeductibleVatCents'=>$totals['input']['nonDeductibleCents']+$reverseTotals['nonDeductibleVatCents']];
                 // Domestic input/output rows remain separate, reverse-charge source appears exactly once.
+            }
+            if ($euRows!==[]) {
+                $body['euOutbound']=['rows'=>$euRows,'rpoControl'=>$this->rpoControl($euRows,$discover)];
             }
             if ($discover) $body+=['fixturePeriodScope'=>$ledgerScope,'periodType'=>(substr($start,0,7)===substr($end,0,7)?'month':'quarter')];
             return $body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];

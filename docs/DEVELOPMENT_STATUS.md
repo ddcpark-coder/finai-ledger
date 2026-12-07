@@ -307,3 +307,9 @@ PR #290 foundation 47809989794 and artifact 47809989661 PASS; merged 07ac451060f
 
 ## R3.4L candidate — source-bound reverse-charge register
 Reuse canonical invoice and journal tables and pure reverse-charge projection. Dedicated synthetic source tags, zero supplier-charged VAT, declared tax date, exact input tax code and output rate reconciliation, payable/expense and balanced ledger checks. Separate reverse-charge rows and combined VAT, shared duplicate and period journal coverage; no double counting of invoice sources. Mixed domestic/EU/domestic RC integration scenario; CI pending. No new migrations, actual posting, real data or FURS submission. Next EU outbound supplies and RP-O control, then official format verification, DDV-O and e-SLOG. Dot draft #280 stays unmerged. No manual action.
+
+## R3.4L — published 2026-12-07
+PR #292 foundation 47814164974 and artifact 47814165075 PASS; merged 0ada3c4070591ea1c2b6176bcb1cbbb737cdc1c7. Push 47815754846 promotion job 146617640338 actual FINAI_API_STAGE=PASS and FINAI_API_PROMOTE=PASS. No operator action.
+
+## R3.4M candidate — EU outbound supplies and monthly RP-O control
+Source-bound declared synthetic goods/services issued invoices, non-real VAT references, exact zero supplier-charged VAT and ledger code/partner/amount reconciliation. Independent period coverage, separate EU bases, monthly partner and goods/services grouping even within quarterly VAT review. Focused integration test includes ordinary domestic VAT and reverse-charge sources; CI pending. Not legal classification or official RP-O; no EU credit corrections, triangular trade, VIES or special territories. No hosted migrations, real data, actual posting, public UI/API or submission. Next DDV-O control and official format verification, EU correction coverage and e-SLOG. Dot draft #280 stays unmerged. No manual action.

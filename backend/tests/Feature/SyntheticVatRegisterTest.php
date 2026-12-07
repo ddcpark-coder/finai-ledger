@@ -153,6 +153,107 @@ final class SyntheticVatRegisterTest extends TestCase
         return [$id,$j,$in,$out];
     }
 
+    private function euSupplyFixture(int $company,int $actor,int $year,int $period,int $party,int $seq,
+        string $kind,int $base,string $date): array
+    {
+        $ref='SYN-EU-'.$seq;$tag=$kind==='goods'?'SYN-EU-OUT-GOODS':'SYN-EU-OUT-SERVICES';
+        $code=DB::table('tax_codes')->where('company_id',$company)->where('code',$tag)->value('id') ??
+            DB::table('tax_codes')->insertGetId(['company_id'=>$company,'code'=>$tag,'name'=>'Synthetic EU '.$kind,
+                'direction'=>'output','rate'=>0]);
+        $accounts=[];
+        foreach (['synthetic_receivable','synthetic_revenue'] as $i=>$type) {
+            $number=(string)(3000+$seq*10+$i);
+            $accounts[]=DB::table('accounts')->insertGetId(['company_id'=>$company,'code'=>$number,
+                'name'=>'Synthetic account '.$number,'type'=>$type,'requires_open_item'=>$i===0]);
+        }
+        $j=DB::table('journals')->insertGetId(['company_id'=>$company,'fiscal_year_id'=>$year,'accounting_period_id'=>$period,
+            'number'=>'SYN-VAT-J-'.$seq,'document_ref'=>$ref,'posting_date'=>$date,'description'=>'Synthetic isolated VAT journal',
+            'status'=>'draft','created_by'=>$actor]);
+        DB::table('journal_entries')->insert([
+            ['journal_id'=>$j,'line_no'=>1,'account_id'=>$accounts[0],'partner_id'=>$party,'tax_code_id'=>null,
+                'debit'=>$this->money($base),'credit'=>0],
+            ['journal_id'=>$j,'line_no'=>2,'account_id'=>$accounts[1],'partner_id'=>null,'tax_code_id'=>$code,
+                'debit'=>0,'credit'=>$this->money($base)],
+        ]);
+        app(PostJournal::class)->execute($j,$actor);
+        $id=DB::table('issued_invoices')->insertGetId(['company_id'=>$company,'partner_id'=>$party,'journal_id'=>$j,
+            'number'=>$ref,'external_ref'=>$kind==='goods'?'SYN-EU-GOODS':'SYN-EU-SERVICES','created_by'=>$actor,
+            'issue_date'=>$date,'service_date'=>$date,'currency'=>'EUR','net_amount'=>$this->money($base),
+            'tax_amount'=>0,'gross_amount'=>$this->money($base),'status'=>'issued']);
+        DB::table('issued_invoice_lines')->insert(['issued_invoice_id'=>$id,'line_no'=>1,'description'=>'Synthetic EU line',
+            'quantity'=>1,'unit_price'=>$this->money($base),'net_amount'=>$this->money($base),'tax_rate'=>0,
+            'tax_amount'=>0,'gross_amount'=>$this->money($base),'tax_code_id'=>$code]);
+        return [$id,$j,$code];
+    }
+
+    public function test_eu_outbound_rpo_control_is_monthly_and_source_reconciled(): void
+    {
+        $c=Company::create(['name'=>'Synthetic VAT EU','active'=>true])->id;
+        $actor=$this->actor($c,'eu-writer',['ledger.post','tax.read','tax.prepare']);
+        $limited=$this->actor($c,'eu-limited',['ledger.post','tax.read']);
+        $y=DB::table('fiscal_years')->insertGetId(['company_id'=>$c,'year'=>2026,'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31','status'=>'open']);
+        $nov=DB::table('accounting_periods')->insertGetId(['fiscal_year_id'=>$y,'period_no'=>11,'starts_on'=>'2026-11-01','ends_on'=>'2026-11-30','status'=>'open']);
+        $dec=DB::table('accounting_periods')->insertGetId(['fiscal_year_id'=>$y,'period_no'=>12,'starts_on'=>'2026-12-01','ends_on'=>'2026-12-31','status'=>'open']);
+        $domestic=DB::table('partners')->insertGetId(['company_id'=>$c,'name'=>'Synthetic VAT partner 1']);
+        $de=DB::table('partners')->insertGetId(['company_id'=>$c,'name'=>'Synthetic VAT partner 2',
+            'country_code'=>'DE','vat_registered'=>true,'vat_id'=>'DE-SYN-2']);
+        $gr=DB::table('partners')->insertGetId(['company_id'=>$c,'name'=>'Synthetic VAT partner 3',
+            'country_code'=>'GR','vat_registered'=>true,'vat_id'=>'EL-SYN-3']);
+        $supplier=DB::table('partners')->insertGetId(['company_id'=>$c,'name'=>'Synthetic VAT partner 4']);
+        [$out]=$this->invoice($c,$actor,$y,$nov,$domestic,true,1,[220=>10000]);
+        [$rc]=$this->reverseChargeFixture($c,$actor,$y,$nov,$supplier,2,'eu-goods','AT');
+        [$goods,$gj,$gc]=$this->euSupplyFixture($c,$actor,$y,$nov,$de,3,'goods',10000,'2026-11-03');
+        [$goods2]=$this->euSupplyFixture($c,$actor,$y,$nov,$de,4,'goods',5000,'2026-11-04');
+        [$services,$sj,$sc]=$this->euSupplyFixture($c,$actor,$y,$nov,$de,5,'services',3000,'2026-11-05');
+        [$greek]=$this->euSupplyFixture($c,$actor,$y,$dec,$gr,6,'services',20000,'2026-12-02');
+        $s=app(SyntheticVatRegister::class);
+        $r=$s->previewPeriod($c,$actor,'2026-10-01','2026-12-31');
+        $this->assertSame(['output'=>5,'input'=>1],$r['fixturePeriodScope']['invoiceCounts']);
+        $this->assertCount(6,$r['fixturePeriodScope']['journalIds']);
+        $this->assertCount(1,$r['registers']['output']);
+        $this->assertCount(1,$r['reverseCharge']['rows']);
+        $this->assertCount(4,$r['euOutbound']['rows']);
+        $this->assertSame(3300,$r['netVatCents']);
+        $rpo=$r['euOutbound']['rpoControl'];
+        $this->assertSame(['goodsCents'=>15000,'servicesCents'=>23000],$rpo['totals']);
+        $this->assertSame(38000,$rpo['baseCents']);
+        $this->assertCount(2,$rpo['months']);
+        $this->assertSame('2026-11',$rpo['months'][0]['month']);
+        $this->assertSame('DE-SYN-2',$rpo['months'][0]['partners'][0]['syntheticVatReference']);
+        $this->assertSame([$goods,$goods2,$services],$rpo['months'][0]['partners'][0]['sourceInvoiceIds']);
+        $this->assertSame(['goodsCents'=>15000,'servicesCents'=>3000],$rpo['months'][0]['totals']);
+        $this->assertSame('2026-12',$rpo['months'][1]['month']);
+        $this->assertSame('EL',$rpo['months'][1]['partners'][0]['country']);
+        $this->assertSame(20000,$rpo['months'][1]['totals']['servicesCents']);
+        $this->assertFalse($rpo['submissionAllowed']);$this->assertFalse($rpo['completeReturn']);
+        $this->assertTrue($rpo['fixtureScopeReconciled']);
+        $this->assertSame($r,$s->previewPeriod($c,$actor,'2026-10-01','2026-12-31'));
+        $novOnly=$s->previewPeriod($c,$actor,'2026-11-01','2026-11-30');
+        $this->assertSame(18000,$novOnly['euOutbound']['rpoControl']['baseCents']);
+        $explicit=$s->preview($c,$actor,'2026-11-01','2026-11-30',[$goods],[]);
+        $this->assertSame(10000,$explicit['euOutbound']['rpoControl']['baseCents']);
+        $this->assertFalse($explicit['euOutbound']['rpoControl']['fixtureScopeReconciled']);
+        $this->denied(fn()=>$s->previewPeriod($c,$limited,'2026-11-01','2026-11-30'));
+        DB::table('partners')->where('id',$de)->update(['vat_id'=>'DE123456789']);
+        $this->denied(fn()=>$s->previewPeriod($c,$actor,'2026-11-01','2026-11-30'));
+        DB::table('partners')->where('id',$de)->update(['vat_id'=>'DE-SYN-2']);
+        DB::table('journal_entries')->where('journal_id',$gj)->where('line_no',2)->update(['tax_code_id'=>$sc]);
+        $this->denied(fn()=>$s->previewPeriod($c,$actor,'2026-11-01','2026-11-30'));
+        DB::table('journal_entries')->where('journal_id',$gj)->where('line_no',2)->update(['tax_code_id'=>$gc]);
+        DB::table('issued_invoices')->where('id',$goods)->update(['tax_amount'=>22]);
+        $this->denied(fn()=>$s->previewPeriod($c,$actor,'2026-11-01','2026-11-30'));
+        DB::table('issued_invoices')->where('id',$goods)->update(['tax_amount'=>0]);
+        DB::table('issued_invoices')->where('id',$goods)->update(['external_ref'=>'SYN-EU-SERVICES']);
+        $this->denied(fn()=>$s->previewPeriod($c,$actor,'2026-11-01','2026-11-30'));
+        DB::table('issued_invoices')->where('id',$goods)->update(['external_ref'=>'SYN-EU-GOODS']);
+        DB::table('issued_invoices')->where('id',$goods)->update(['journal_id'=>null]);
+        $this->denied(fn()=>$s->previewPeriod($c,$actor,'2026-11-01','2026-11-30'));
+        DB::table('issued_invoices')->where('id',$goods)->update(['journal_id'=>$gj]);
+        $this->assertSame($r,$s->previewPeriod($c,$actor,'2026-10-01','2026-12-31'));
+        $this->assertDatabaseCount('journals',6);
+        $this->assertDatabaseCount('audit_logs',6);
+    }
+
     public function test_reverse_charge_sources_are_reconciled_once_in_tax_period(): void
     {
         $c=Company::create(['name'=>'Synthetic VAT RC','active'=>true])->id;
