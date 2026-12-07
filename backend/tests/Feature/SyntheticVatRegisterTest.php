@@ -40,7 +40,7 @@ final class SyntheticVatRegisterTest extends TestCase
         return intdiv($c,100).'.'.str_pad((string)($c%100),2,'0',STR_PAD_LEFT);
     }
 
-    private function invoice(int $company,int $actor,int $year,int $period,int $party,bool $out,int $seq,array $amounts): array
+    private function invoice(int $company,int $actor,int $year,int $period,int $party,bool $out,int $seq,array $amounts,array $deductions=[]): array
     {
         $dir=$out?'output':'input';$prefix=$out?'SYN-VAT-OUT-':'SYN-VAT-IN-';
         $ref=$prefix.$seq;$date='2026-11-15';
@@ -54,23 +54,28 @@ final class SyntheticVatRegisterTest extends TestCase
         $j=DB::table('journals')->insertGetId(['company_id'=>$company,'fiscal_year_id'=>$year,'accounting_period_id'=>$period,
             'number'=>'SYN-VAT-J-'.$seq,'document_ref'=>$ref,'posting_date'=>$date,'description'=>'Synthetic isolated VAT journal',
             'status'=>'draft','created_by'=>$actor]);
-        $base=0;$vat=0;$lines=[];$taxIds=[];$idx=0;
+        $base=0;$vat=0;$nonDeductible=0;$lines=[];$taxIds=[];$idx=0;
         foreach ($amounts as $rate=>$n) {
             $t=intdiv($n*$rate+500,1000);$base+=$n;$vat+=$t;
-            $code=DB::table('tax_codes')->insertGetId(['company_id'=>$company,'code'=>($out?'SYN-VAT-OUT-':'SYN-VAT-IN-FULL-').$rate,
-                'name'=>'Synthetic VAT '.$rate,'rate'=>$rate/10,'direction'=>$dir]);
+            $bps=$out?10000:($deductions[$rate]??10000);
+            $eligible=intdiv($t*$bps+5000,10000);$nonDeductible+=$t-$eligible;
+            $tag=$out?'SYN-VAT-OUT-'.$rate:($bps===10000?'SYN-VAT-IN-FULL-'.$rate:
+                ($bps===0?'SYN-VAT-IN-NONE-'.$rate:'SYN-VAT-IN-PART-'.$rate.'-'.$bps));
+            $code=DB::table('tax_codes')->where('company_id',$company)->where('code',$tag)->value('id') ??
+                DB::table('tax_codes')->insertGetId(['company_id'=>$company,'code'=>$tag,
+                    'name'=>'Synthetic VAT '.$rate,'rate'=>$rate/10,'direction'=>$dir]);
             $lines[]=['line_no'=>++$idx,'description'=>'Synthetic VAT line','quantity'=>1,'unit_price'=>$this->money($n),
                 'net_amount'=>$this->money($n),'tax_rate'=>$rate/10,'tax_amount'=>$this->money($t),
                 'gross_amount'=>$this->money($n+$t),'tax_code_id'=>$code];
             $taxIds[$rate]=$code;
-            if ($t>0) DB::table('journal_entries')->insert(['journal_id'=>$j,'line_no'=>$idx+2,'account_id'=>$accounts[2],
-                'tax_code_id'=>$code,'debit'=>$out?0:$this->money($t),'credit'=>$out?$this->money($t):0]);
+            if ($eligible>0) DB::table('journal_entries')->insert(['journal_id'=>$j,'line_no'=>$idx+2,'account_id'=>$accounts[2],
+                'tax_code_id'=>$code,'debit'=>$out?0:$this->money($eligible),'credit'=>$out?$this->money($eligible):0]);
         }
         DB::table('journal_entries')->insert([
             ['journal_id'=>$j,'line_no'=>1,'account_id'=>$accounts[0],'partner_id'=>$party,
                 'debit'=>$out?$this->money($base+$vat):0,'credit'=>$out?0:$this->money($base+$vat)],
             ['journal_id'=>$j,'line_no'=>2,'account_id'=>$accounts[1],'partner_id'=>null,
-                'debit'=>$out?0:$this->money($base),'credit'=>$out?$this->money($base):0],
+                'debit'=>$out?0:$this->money($base+$nonDeductible),'credit'=>$out?$this->money($base):0],
         ]);
         app(PostJournal::class)->execute($j,$actor);
         $data=['company_id'=>$company,'partner_id'=>$party,'journal_id'=>$j,'issue_date'=>$date,'service_date'=>$date,
@@ -80,7 +85,7 @@ final class SyntheticVatRegisterTest extends TestCase
             $id=DB::table('issued_invoices')->insertGetId($data+['number'=>$ref,'created_by'=>$actor]);
         } else {
             $doc=DB::table('documents')->insertGetId(['company_id'=>$company,'uploaded_by'=>$actor,
-                'original_name'=>'synthetic.pdf','mime_type'=>'application/pdf','size_bytes'=>1,'sha256'=>str_repeat('a',64),
+                'original_name'=>'synthetic.pdf','mime_type'=>'application/pdf','size_bytes'=>1,'sha256'=>hash('sha256','synthetic-vat-'.$seq),
                 'storage_disk'=>'synthetic_vat_qa','storage_path'=>'synthetic-only']);
             $id=DB::table('incoming_invoices')->insertGetId($data+['invoice_number'=>$ref,'document_id'=>$doc,'source_type'=>'synthetic_vat_qa']);
         }
@@ -145,6 +150,49 @@ final class SyntheticVatRegisterTest extends TestCase
         $this->assertSame($r,$s->preview(...$args));
         $this->assertDatabaseCount('journals',2);
         $this->assertDatabaseCount('audit_logs',2);
+        // Full period discovery is independent of the caller's explicit selection.
+        $scope=$s->previewPeriod($c,$actor,'2026-11-01','2026-11-30');
+        $this->assertSame(2360,$scope['netVatCents']);
+        $this->assertSame(['output'=>1,'input'=>1],$scope['fixturePeriodScope']['invoiceCounts']);
+        $this->assertSame([$oj,$ij],$scope['fixturePeriodScope']['journalIds']);
+        $this->assertFalse($scope['completeReturn']);
+        $quarter=$s->previewPeriod($c,$actor,'2026-10-01','2026-12-31');
+        $this->assertSame('quarter',$quarter['periodType']);
+        $this->assertSame(2360,$quarter['netVatCents']);
+        $this->denied(fn()=>$s->previewPeriod($c,$actor,'2026-11-01','2027-01-31'));
+
+        DB::table('accounting_periods')->where('id',$p)->update(['status'=>'open']);
+        [$part,$pj,$partCodes]=$this->invoice($c,$actor,$y,$p,$party,false,3,[220=>10000],[220=>5000]);
+        [$none,$nj]=$this->invoice($c,$actor,$y,$p,$party,false,4,[220=>5000],[220=>0]);
+        $scope=$s->previewPeriod($c,$actor,'2026-11-01','2026-11-30');
+        $this->assertSame(['output'=>1,'input'=>3],$scope['fixturePeriodScope']['invoiceCounts']);
+        $this->assertSame(4590,$scope['totals']['input']['vatCents']);
+        $this->assertSame(2390,$scope['totals']['input']['recognizedVatCents']);
+        $this->assertSame(2200,$scope['totals']['input']['nonDeductibleCents']);
+        $this->assertSame(1260,$scope['payableCents']);
+        $this->assertSame(1100,$scope['registers']['input'][1]['recognizedVatCents']);
+        $this->assertSame(0,$scope['registers']['input'][2]['recognizedVatCents']);
+        $this->assertSame(1100,$scope['registers']['input'][2]['nonDeductibleCents']);
+        // Wrong deduction code on a balanced journal must fail, even at the same rate.
+        $fullCode=DB::table('tax_codes')->where('company_id',$c)->where('code','SYN-VAT-IN-FULL-220')->value('id');
+        DB::table('journal_entries')->where('journal_id',$pj)->where('line_no',3)->update(['tax_code_id'=>$fullCode]);
+        $this->denied(fn()=>$s->previewPeriod($c,$actor,'2026-11-01','2026-11-30'));
+        DB::table('journal_entries')->where('journal_id',$pj)->where('line_no',3)->update(['tax_code_id'=>$partCodes[220]]);
+        // Unlinked VAT journal and inconsistent invoice dates block period discovery.
+        DB::table('incoming_invoices')->where('id',$part)->update(['journal_id'=>null]);
+        $this->denied(fn()=>$s->previewPeriod($c,$actor,'2026-11-01','2026-11-30'));
+        DB::table('incoming_invoices')->where('id',$part)->update(['journal_id'=>$pj]);
+        DB::table('incoming_invoices')->where('id',$part)->update(['service_date'=>'2026-10-15']);
+        $this->denied(fn()=>$s->previewPeriod($c,$actor,'2026-11-01','2026-11-30'));
+        DB::table('incoming_invoices')->where('id',$part)->update(['service_date'=>'2026-11-15']);
+        $orphan=DB::table('journals')->insertGetId(['company_id'=>$c,'fiscal_year_id'=>$y,'accounting_period_id'=>$p,
+            'number'=>'SYN-VAT-J-99','posting_date'=>'2026-11-15','description'=>'Synthetic isolated VAT journal',
+            'status'=>'draft','created_by'=>$actor]);
+        $this->denied(fn()=>$s->previewPeriod($c,$actor,'2026-11-01','2026-11-30'));
+        DB::table('journals')->where('id',$orphan)->delete();
+        $this->assertSame($scope,$s->previewPeriod($c,$actor,'2026-11-01','2026-11-30'));
+        $this->assertDatabaseCount('journals',4);
+        $this->assertDatabaseCount('audit_logs',4);
         config(['finai.synthetic_vat_register_enabled'=>false]);
         $this->denied(fn()=>$s->preview(...$args));
     }

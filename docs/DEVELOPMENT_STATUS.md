@@ -283,3 +283,9 @@ PR #285 foundation 47693274494 and artifact 47693274468 PASS; merged 94b6ccfba20
 
 ## R3.4H candidate — source-bound domestic VAT register
 Read-only explicit-scope synthetic register on existing invoice, partner, tax-code and posted journal tables; monthly EUR domestic positive invoices, 22/9.5/5 percent, explicit full input deduction only, exact cents and per-rate ledger reconciliation. Tenant/MFA/tax permissions, in-memory SQLite default-off gate, deterministic snapshot; no new migration, posting, real-data UI/API or FURS submission. Focused integration test added; CI pending. Not complete statutory evidence or DDV-O. Next: scope completeness, tax treatment/date variants, current official export specification and control report; then e-SLOG and core ledger reporting. No manual action.
+
+## R3.4H — published 2026-12-07
+PR #286 all five workflows PASS (47772204120, 47772204112, 47772204147, 47772204032, 47772204131); merged 81f65ba22e758e330f619c576e2790a7e96fdada. Main run 47776056458 promotion job 146483648871 actual FINAI_API_STAGE=PASS and FINAI_API_PROMOTE=PASS. No operator action.
+
+## R3.4I candidate — period discovery and partial VAT deduction
+Explicit synthetic full/partial/zero deduction codes, exact cent calculation, expense absorption for the narrow expense fixture, per-code ledger reconciliation, distinct gross/recognized/non-deductible VAT totals. Bounded automatic monthly/quarterly invoice discovery and independent VAT journal coverage checks; unsupported or mismatched evidence fails closed. Not complete statutory return or real deduction eligibility. Existing SQLite memory gate, no migrations, public UI/API, real data or posting/submission. Focused integration test extended, CI pending. Next: VAT correction/credit-note and reverse charge/EU event treatment; verify official fields/format before FURS export, e-SLOG and core ledger reporting. Dot draft #280 stays unmerged. No manual action.
