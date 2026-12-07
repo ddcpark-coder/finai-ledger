@@ -152,19 +152,29 @@ final class SyntheticVatRegister
             'byRate'=>$buckets,'sourceLines'=>$sourceLines,'journalLines'=>$journalLines];
     }
 
-    public function preview(int $company,int $actor,string $start,string $end,array $issued,array $received): array
+    /** Discover all dated invoice sources in the isolated fixture; fail closed on unsupported records. */
+    public function previewPeriod(int $company,int $actor,string $start,string $end): array
+    {
+        return $this->preview($company,$actor,$start,$end,[],[],true);
+    }
+
+    public function preview(int $company,int $actor,string $start,string $end,array $issued,array $received,bool $discover=false): array
     {
         $this->require(app()->environment('local','testing') && config('finai.synthetic_vat_register_enabled',false) &&
             config('database.default')==='sqlite' && DB::connection()->getDriverName()==='sqlite' &&
             DB::connection()->getDatabaseName()===':memory:');
         $this->date($start);$this->date($end);
-        $this->require($start>='2025-07-01' && substr($start,8)==='01' &&
-            (new \DateTimeImmutable($start))->modify('last day of this month')->format('Y-m-d')===$end);
+        $first=new \DateTimeImmutable($start);
+        $monthly=$first->modify('last day of this month')->format('Y-m-d')===$end;
+        $quarterly=$discover && in_array((int)$first->format('n'),[1,4,7,10],true) &&
+            $first->modify('+2 months')->modify('last day of this month')->format('Y-m-d')===$end;
+        $this->require($start>='2025-07-01' && substr($start,8)==='01' && ($monthly || $quarterly) &&
+            (!$discover || ($issued===[] && $received===[])));
         foreach ([$issued,$received] as $ids) {
             $this->require(array_is_list($ids) && count($ids)<=100 && count(array_unique($ids,SORT_REGULAR))===count($ids));
             foreach ($ids as $id) $this->require(is_int($id) && $id>0);
         }
-        return DB::transaction(function() use($company,$actor,$start,$end,$issued,$received) {
+        return DB::transaction(function() use($company,$actor,$start,$end,$issued,$received,$discover) {
             LedgerPostingGuard::requireWriter($company,$actor);
             foreach (['tax.read','tax.prepare'] as $permission) {
                 $this->require(DB::table('company_user as m')->join('roles as r','r.id','=','m.role_id')
@@ -172,6 +182,23 @@ final class SyntheticVatRegister
                     ->join('permissions as p','p.id','=','pr.permission_id')->where('m.company_id',$company)
                     ->where('m.user_id',$actor)->where('m.status','active')->where('p.key',$permission)
                     ->where(fn($q)=>$q->whereNotIn('r.key',['owner','admin'])->orWhereNotNull('u.two_factor_confirmed_at'))->exists());
+            }
+            if ($discover) {
+                // All dated invoices, including unsupported statuses, must be accounted for or block.
+                // Undated finalized records are also blockers, rather than silently omitted.
+                foreach (['issued_invoices','incoming_invoices'] as $table) {
+                    $ids=DB::table($table)->where('company_id',$company)->where(function($q) use($company,$start,$end) {
+                        $q->whereBetween('issue_date',[$start,$end])->orWhereBetween('service_date',[$start,$end])
+                            ->orWhereIn('journal_id',DB::table('journals')->where('company_id',$company)
+                                ->whereBetween('posting_date',[$start,$end])->select('id'))
+                            ->orWhere(function($q) {
+                                $q->whereIn('status',['issued','posted','sent','paid','reversed','cancelled'])
+                                    ->where(fn($q)=>$q->whereNull('issue_date')->orWhereNull('service_date'));
+                            });
+                    })->orderBy('id')->limit(101)->pluck('id')->map(fn($id)=>(int)$id)->all();
+                    $this->require(count($ids)<=100);
+                    if ($table==='issued_invoices') $issued=$ids; else $received=$ids;
+                }
             }
             $rows=['output'=>[],'input'=>[]];$totals=[];$seen=[];
             foreach (['output'=>$issued,'input'=>$received] as $direction=>$ids) {
@@ -187,10 +214,31 @@ final class SyntheticVatRegister
                 $totals[$direction]=['baseCents'=>$base,'vatCents'=>$vat,'recognizedVatCents'=>$recognized,
                     'nonDeductibleCents'=>$vat-$recognized,'byRate'=>$byRate];
             }
+            $ledgerScope=[];
+            if ($discover) {
+                // Independently find journals with VAT markers, tax codes or synthetic VAT accounts.
+                // Do not filter by posted state: draft, reversed or unknown evidence must block.
+                $journals=DB::table('journals as j')->where('j.company_id',$company)->whereBetween('j.posting_date',[$start,$end])
+                    ->where(function($q) {
+                        $q->where('j.number','like','SYN-VAT-J-%')->orWhere('j.description','Synthetic isolated VAT journal')
+                            ->orWhereExists(function($q) {
+                                $q->selectRaw('1')->from('journal_entries as e')->leftJoin('accounts as a','a.id','=','e.account_id')
+                                    ->whereColumn('e.journal_id','j.id')->where(fn($q)=>$q->whereNotNull('e.tax_code_id')
+                                        ->orWhereIn('a.type',['synthetic_vat_output','synthetic_vat_input']));
+                            });
+                    })->orderBy('j.id')->limit(201)->pluck('j.id')->map(fn($id)=>(int)$id)->all();
+                $this->require(count($journals)<=200);
+                $covered=array_merge(array_column($rows['output'],'journalId'),array_column($rows['input'],'journalId'));
+                sort($covered,SORT_NUMERIC);
+                $this->require($journals===$covered);
+                $ledgerScope=['invoiceCounts'=>['output'=>count($issued),'input'=>count($received)],
+                    'journalIds'=>$journals,'fixtureScopeReconciled'=>true];
+            }
             $net=$totals['output']['recognizedVatCents']-$totals['input']['recognizedVatCents'];
             $body=['companyId'=>$company,'start'=>$start,'end'=>$end,'currency'=>'EUR','registers'=>$rows,'totals'=>$totals,
                 'netVatCents'=>$net,'payableCents'=>max(0,$net),'excessDeductionCents'=>max(0,-$net),
-                'explicitScopeOnly'=>true,'completeReturn'=>false,'syntheticOnly'=>true,'submissionAllowed'=>false];
+                'explicitScopeOnly'=>!$discover,'completeReturn'=>false,'syntheticOnly'=>true,'submissionAllowed'=>false];
+            if ($discover) $body+=['fixturePeriodScope'=>$ledgerScope,'periodType'=>(substr($start,0,7)===substr($end,0,7)?'month':'quarter')];
             return $body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
         });
     }
