@@ -1,0 +1,135 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Application\Accounting\PostJournal;
+use App\Application\Accounting\ReverseJournal;
+use App\Application\Accounting\SyntheticLedgerReports;
+use App\Models\Company;
+use App\Models\User;
+use DomainException;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+final class SyntheticLedgerReportsTest extends TestCase
+{
+    protected function setUp(): void
+    {
+        parent::setUp();
+        foreach (['2026_11_01_000002_create_accounting_core_tables.php',
+            '2026_11_02_000003_create_partners_tables.php'] as $m)
+            $this->artisan('migrate',['--path'=>'database/migrations/'.$m,'--force'=>true])->assertExitCode(0);
+        config(['finai.synthetic_ledger_reports_enabled'=>true]);
+    }
+
+    private function actor(int $company,string $name,array $permissions): int
+    {
+        $u=User::create(['name'=>$name,'email'=>$name.'@example.test','password'=>'synthetic-not-for-login','active'=>true]);
+        $u->forceFill(['email_verified_at'=>now()])->save();
+        $role=DB::table('roles')->insertGetId(['key'=>'qa-gl-'.$name,'name'=>'Synthetic ledger']);
+        foreach ($permissions as $key) {
+            $p=DB::table('permissions')->where('key',$key)->value('id') ??
+                DB::table('permissions')->insertGetId(['key'=>$key,'name'=>$key]);
+            DB::table('permission_role')->insert(['role_id'=>$role,'permission_id'=>$p]);
+        }
+        $u->companies()->attach($company,['role_id'=>$role,'status'=>'active']);
+        return $u->id;
+    }
+
+    private function denied(callable $fn): void
+    {
+        try {$fn();$this->fail('Invalid report evidence accepted.');}
+        catch (DomainException) {$this->assertTrue(true);}
+    }
+
+    private function journal(int $c,int $u,int $y,int $p,int $seq,string $date,array $lines,bool $post=true): int
+    {
+        $id=DB::table('journals')->insertGetId(['company_id'=>$c,'fiscal_year_id'=>$y,'accounting_period_id'=>$p,
+            'number'=>'SYN-GL-J-'.$seq,'posting_date'=>$date,'description'=>'Synthetic isolated ledger journal',
+            'status'=>'draft','created_by'=>$u]);
+        foreach ($lines as $i=>[$account,$d,$cr]) DB::table('journal_entries')->insert([
+            'journal_id'=>$id,'line_no'=>$i+1,'account_id'=>$account,'debit'=>$d,'credit'=>$cr]);
+        if ($post) app(PostJournal::class)->execute($id,$u);
+        return $id;
+    }
+
+    public function test_period_report_and_reversal_preserve_historical_turnover(): void
+    {
+        $c=Company::create(['name'=>'Synthetic ledger report 1','country_code'=>'SI','active'=>true])->id;
+        $other=Company::create(['name'=>'Synthetic ledger report 2','country_code'=>'SI','active'=>true])->id;
+        $writer=$this->actor($c,'writer',['ledger.read','ledger.post']);
+        $reader=$this->actor($c,'reader',['ledger.read']);
+        $limited=$this->actor($c,'limited',['ledger.post']);
+        $foreign=$this->actor($other,'foreign',['ledger.read']);
+        $y=DB::table('fiscal_years')->insertGetId(['company_id'=>$c,'year'=>2026,'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31','status'=>'open']);
+        $ps=[];
+        foreach ([['2026-01-01','2026-01-31'],['2026-02-01','2026-03-31'],['2026-04-01','2026-12-31']] as $i=>[$start,$end])
+            $ps[]=DB::table('accounting_periods')->insertGetId(['fiscal_year_id'=>$y,'period_no'=>$i+1,
+                'starts_on'=>$start,'ends_on'=>$end,'status'=>'open']);
+        $a=[];
+        foreach (['bank','equity','revenue','vat_output','expense','vat_input','payable'] as $i=>$type) {
+            $code=(string)(1000+$i);
+            $a[$type]=DB::table('accounts')->insertGetId(['company_id'=>$c,'code'=>$code,
+                'name'=>'Synthetic account '.$code,'type'=>'synthetic_'.$type]);
+        }
+        $this->journal($c,$writer,$y,$ps[0],1,'2026-01-05',[[$a['bank'],1000,0],[$a['equity'],0,1000]]);
+        $sale=$this->journal($c,$writer,$y,$ps[1],2,'2026-02-15',[
+            [$a['bank'],122,0],[$a['revenue'],0,100],[$a['vat_output'],0,22]]);
+        $expense=$this->journal($c,$writer,$y,$ps[1],3,'2026-02-20',[
+            [$a['expense'],50,0],[$a['vat_input'],11,0],[$a['payable'],0,61]]);
+        $this->journal($c,$writer,$y,$ps[1],4,'2026-02-25',[[$a['expense'],3,0],[$a['bank'],0,3]],false);
+        $s=app(SyntheticLedgerReports::class);
+        $args=[$c,$reader,$y,'2026-02-01','2026-02-28'];
+        $r=$s->preview(...$args);
+        $this->assertSame(['openingDebitCents'=>100000,'openingCreditCents'=>100000,'periodDebitCents'=>18300,
+            'periodCreditCents'=>18300,'closingDebitCents'=>118300,'closingCreditCents'=>118300],$r['totals']);
+        $this->assertSame(5000,$r['incomeControl']['periodProfitCents']);
+        $this->assertSame(113300,$r['balanceSheetControl']['assetsCents']);
+        $this->assertSame(8300,$r['balanceSheetControl']['liabilitiesCents']);
+        $this->assertSame(105000,$r['balanceSheetControl']['equityIncludingProfitCents']);
+        $this->assertSame(0,$r['balanceSheetControl']['differenceCents']);
+        $this->assertSame([$sale,$expense],array_column($r['journalHistory'],'journalId'));
+        $this->assertSame(1,$r['excludedDrafts']);
+        $card=$s->accountCard(...[...$args,$a['bank'],$r['snapshot']]);
+        $this->assertSame(100000,$card['account']['openingDebitCents']);
+        $this->assertSame(112200,$card['account']['closingDebitCents']);
+        $this->assertSame(112200,$card['lines'][0]['runningNetCents']);
+        $this->assertSame($r,$s->preview(...$args));
+        $this->assertFalse($r['officialStatements']);$this->assertFalse($r['priorYearCarryForwardVerified']);
+        $this->denied(fn()=>$s->preview($c,$limited,$y,'2026-02-01','2026-02-28'));
+        $this->denied(fn()=>$s->preview($c,$foreign,$y,'2026-02-01','2026-02-28'));
+        $this->denied(fn()=>$s->preview($other,$foreign,$y,'2026-02-01','2026-02-28'));
+        $this->denied(fn()=>$s->preview($c,$reader,$y,'2025-12-01','2026-02-28'));
+        $rev=app(ReverseJournal::class)->execute($sale,$writer,'SYN-GL-REV-1','2026-03-01');
+        $historical=$s->preview(...$args);
+        $this->assertSame($r['totals'],$historical['totals']);
+        $this->assertSame($r['incomeControl'],$historical['incomeControl']);
+        $this->assertSame('reversed',$historical['journalHistory'][0]['sourceStatus']);
+        $this->assertNotSame($r['snapshot'],$historical['snapshot']);
+        $this->denied(fn()=>$s->accountCard(...[...$args,$a['bank'],$r['snapshot']]));
+        $march=$s->preview($c,$reader,$y,'2026-03-01','2026-03-31');
+        $this->assertSame(12200,$march['totals']['periodDebitCents']);
+        $this->assertSame(-10000,$march['incomeControl']['periodProfitCents']);
+        $this->assertSame(-5000,$march['incomeControl']['yearToDateProfitCents']);
+        $this->assertSame(101100,$march['balanceSheetControl']['assetsCents']);
+        $this->assertSame(6100,$march['balanceSheetControl']['liabilitiesCents']);
+        $this->assertSame(95000,$march['balanceSheetControl']['equityIncludingProfitCents']);
+        $this->assertSame($sale,$march['journalHistory'][0]['reversalOfId']);
+        $this->assertSame($rev,$march['journalHistory'][0]['journalId']);
+        // Balanced but altered reversal must not pass historical report validation.
+        DB::table('journal_entries')->where('journal_id',$rev)->where('line_no',2)->update(['debit'=>99]);
+        DB::table('journal_entries')->where('journal_id',$rev)->where('line_no',3)->update(['debit'=>23]);
+        $this->denied(fn()=>$s->preview(...$args));
+        DB::table('journal_entries')->where('journal_id',$rev)->where('line_no',2)->update(['debit'=>100]);
+        DB::table('journal_entries')->where('journal_id',$rev)->where('line_no',3)->update(['debit'=>22]);
+        $this->assertSame($historical,$s->preview(...$args));
+        DB::table('accounting_periods')->where('id',$ps[1])->update(['starts_on'=>'2026-02-02']);
+        $this->denied(fn()=>$s->preview(...$args));
+        DB::table('accounting_periods')->where('id',$ps[1])->update(['starts_on'=>'2026-02-01','status'=>'closed']);
+        $this->assertSame($historical,$s->preview(...$args));
+        $this->assertDatabaseCount('journals',5);
+        $this->assertDatabaseCount('audit_logs',4);
+        config(['finai.synthetic_ledger_reports_enabled'=>false]);
+        $this->denied(fn()=>$s->preview(...$args));
+    }
+}

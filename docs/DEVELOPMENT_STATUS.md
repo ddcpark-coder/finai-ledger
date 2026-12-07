@@ -343,3 +343,9 @@ PR #297 all five workflows PASS (47824253217, 47824253114, 47824253211, 47824253
 
 ## R3.4R candidate — source-bound issued e-SLOG generation
 Read-only generation from issued canonical synthetic invoice rows, strict identity, dates, amount and category VAT allocation guards. Parser round-trip and scoped buyer intake test. Fresh snapshot required for export, no storage/delivery/posting, default-off existing in-memory gate, no migrations or real data. CI pending. Full XSD/EN16931 and VAT integration still open. Remaining release plan: docs/FINAI_RELEASE_1_0_REMAINING_PHASES_2026-12-07.md, 20 grouped packages plus up to four contingency packages, not PR or NN count. Next prioritize connected accounting reports and closing outstanding e-invoice/tax dependencies, then durable integrated workflows and platform acceptance. Dot draft #280 stays unmerged. No manual action for QA.
+
+## R3.4R — published 2026-12-07
+PR #298 foundation 47825561240 and artifact 47825561244 PASS; merged 6a152be958ac216623973077e75106899ed1b29d. Push 47826824776 promotion job 146655554656 actual FINAI_API_STAGE=PASS and FINAI_API_PROMOTE=PASS. No operator action.
+
+## Release 1.0 package 02/20 — ledger report candidate
+Read-only bounded synthetic fiscal-year report over canonical ledger, opening and closing net balances, period turnover, journal history, account cards and internal balance-sheet/income controls. Date-effective original/reversal pairs verified throughout year, exact cents and tenant ledger.read permission, default-off SQLite :memory:. Focused reversal and cross-module VAT reconciliation tests; CI pending. No new migrations, actual posting, real data or official financial statements. Package 01 remains partially open for official formats and e-SLOG validation. Next connected UI, shared WEB/Windows contract and opening/year-end controls; preserve remaining roadmap. Dot draft #280 stays unmerged. No manual action.

@@ -44,6 +44,8 @@ return [
     'synthetic_vat_register_enabled' => (bool) env('FINAI_SYNTHETIC_VAT_REGISTER_ENABLED', false),
     // R3.4Q: isolated in-memory e-SLOG intake; no actual file storage or posting.
     'synthetic_eslog_intake_enabled' => (bool) env('FINAI_SYNTHETIC_ESLOG_INTAKE_ENABLED', false),
+    // Release 1.0 package 02: bounded read-only synthetic ledger reports.
+    'synthetic_ledger_reports_enabled' => (bool) env('FINAI_SYNTHETIC_LEDGER_REPORTS_ENABLED', false),
     // R3: policy-aware outgoing invoice pilot, no public route.
     'synthetic_issued_invoice_policy_enabled' => (bool) env('FINAI_SYNTHETIC_ISSUED_INVOICE_POLICY_ENABLED', false),
 ];

@@ -188,6 +188,41 @@ final class SyntheticVatRegisterTest extends TestCase
         return [$id,$j,$code];
     }
 
+    public function test_ledger_report_reconciles_source_bound_vat_register(): void
+    {
+        $c=Company::create(['name'=>'Synthetic VAT ledger integration','country_code'=>'SI','active'=>true])->id;
+        $actor=$this->actor($c,'vat-ledger-writer',['ledger.post','ledger.read','tax.read','tax.prepare']);
+        $y=DB::table('fiscal_years')->insertGetId(['company_id'=>$c,'year'=>2026,'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31','status'=>'open']);
+        $p=DB::table('accounting_periods')->insertGetId(['fiscal_year_id'=>$y,'period_no'=>1,'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31','status'=>'open']);
+        $domestic=DB::table('partners')->insertGetId(['company_id'=>$c,'name'=>'Synthetic VAT partner 1']);
+        $eu=DB::table('partners')->insertGetId(['company_id'=>$c,'name'=>'Synthetic VAT partner 2']);
+        [$out,$oj]=$this->invoice($c,$actor,$y,$p,$domestic,true,1,[220=>10000]);
+        [$in,$ij]=$this->invoice($c,$actor,$y,$p,$domestic,false,2,[220=>5000],[220=>5000]);
+        [$rc,$rj]=$this->reverseChargeFixture($c,$actor,$y,$p,$eu,3,'eu-goods','DE');
+        $vat=app(SyntheticVatRegister::class)->previewPeriod($c,$actor,'2026-11-01','2026-11-30');
+        config(['finai.synthetic_ledger_reports_enabled'=>true]);
+        $r=app(\App\Application\Accounting\SyntheticLedgerReports::class)->preview($c,$actor,$y,'2026-11-01','2026-11-30');
+        $this->assertSame(30500,$r['totals']['periodDebitCents']);
+        $this->assertSame(30500,$r['totals']['periodCreditCents']);
+        $this->assertSame(13850,$r['balanceSheetControl']['assetsCents']);
+        $this->assertSame(20500,$r['balanceSheetControl']['liabilitiesCents']);
+        $this->assertSame(-6650,$r['incomeControl']['periodProfitCents']);
+        $output=0;$input=0;
+        foreach ($r['trialBalance'] as $a) {
+            if ($a['type']==='synthetic_vat_output') $output+=$a['periodCreditCents']-$a['periodDebitCents'];
+            if ($a['type']==='synthetic_vat_input') $input+=$a['periodDebitCents']-$a['periodCreditCents'];
+        }
+        $this->assertSame(4400,$output);
+        $this->assertSame(1650,$input);
+        $this->assertSame(2750,$output-$input);
+        $this->assertSame($vat['netVatCents'],$output-$input);
+        $this->assertSame([$oj,$ij,$rj],$vat['fixturePeriodScope']['journalIds']);
+        $ids=array_column($r['journalHistory'],'journalId');sort($ids,SORT_NUMERIC);
+        $this->assertSame($vat['fixturePeriodScope']['journalIds'],$ids);
+        $this->assertDatabaseCount('journals',3);
+        $this->assertDatabaseCount('audit_logs',3);
+    }
+
     public function test_eu_outbound_rpo_control_is_monthly_and_source_reconciled(): void
     {
         $c=Company::create(['name'=>'Synthetic VAT EU','active'=>true])->id;
