@@ -39,10 +39,21 @@ final class SyntheticVatRegister
     private function code(int $company,int $id,string $direction,int $rate): array
     {
         $c=DB::table('tax_codes')->where('company_id',$company)->where('id',$id)->where('active',true)->first();
-        $prefix=$direction==='output'?'SYN-VAT-OUT-':'SYN-VAT-IN-FULL-';
-        $this->require($c!==null && $c->code===$prefix.$rate && $c->direction===$direction &&
-            $this->rate($c->rate)===$rate);
-        return ['id'=>$id,'code'=>$c->code,'ratePermille'=>$rate];
+        $this->require($c!==null && $c->direction===$direction && $this->rate($c->rate)===$rate);
+        $bps=10000;
+        if ($direction==='output') {
+            $this->require($c->code==='SYN-VAT-OUT-'.$rate);
+        } elseif ($c->code==='SYN-VAT-IN-FULL-'.$rate) {
+            // Existing explicit full-deduction fixture.
+        } elseif ($c->code==='SYN-VAT-IN-NONE-'.$rate) {
+            $bps=0;
+        } else {
+            $this->require((bool)preg_match('/^SYN-VAT-IN-PART-'. $rate .'-([1-9][0-9]{0,3})$/D',$c->code,$m));
+            $bps=(int)$m[1];
+            $this->require($bps<10000);
+        }
+        // This is a declared fixture policy, never a legal eligibility determination.
+        return ['id'=>$id,'code'=>$c->code,'ratePermille'=>$rate,'deductionBps'=>$bps];
     }
 
     private function invoice(int $company,string $direction,int $id,string $start,string $end,array &$seen): array
@@ -83,22 +94,30 @@ final class SyntheticVatRegister
         $lines=DB::table($out?'issued_invoice_lines':'incoming_invoice_lines')
             ->where($out?'issued_invoice_id':'incoming_invoice_id',$id)->orderBy('line_no')->limit(101)->get();
         $this->require($lines->count()>0 && $lines->count()<=100);
-        $base=0;$vat=0;$buckets=[];$sourceLines=[];
+        $base=0;$vat=0;$deductible=0;$buckets=[];$sourceLines=[];$expectedTax=[];
         foreach ($lines as $l) {
             $n=$this->money($l->net_amount);$t=$this->money($l->tax_amount);$g=$this->money($l->gross_amount);
             $rate=$this->rate($l->tax_rate);
             $this->require($n>0 && $g===$n+$t && $t===intdiv($n*$rate+500,1000) && $l->tax_code_id!==null);
             $code=$this->code($company,(int)$l->tax_code_id,$direction,$rate);
-            $buckets[$rate]??=['baseCents'=>0,'vatCents'=>0];
+            $eligible=$out?$t:intdiv($t*$code['deductionBps']+5000,10000);
+            $buckets[$rate]??=['baseCents'=>0,'vatCents'=>0,'recognizedVatCents'=>0,'nonDeductibleCents'=>0];
             $buckets[$rate]['baseCents']+=$n;$buckets[$rate]['vatCents']+=$t;
-            $base+=$n;$vat+=$t;
-            $sourceLines[]=['lineNo'=>(int)$l->line_no,'baseCents'=>$n,'vatCents'=>$t,'grossCents'=>$g,'taxCode'=>$code];
+            $buckets[$rate]['recognizedVatCents']+=$eligible;$buckets[$rate]['nonDeductibleCents']+=$t-$eligible;
+            $expectedTax[$code['id']]=($expectedTax[$code['id']]??0)+$eligible;
+            $base+=$n;$vat+=$t;$deductible+=$eligible;
+            $sourceLines[]=['lineNo'=>(int)$l->line_no,'baseCents'=>$n,'vatCents'=>$t,'grossCents'=>$g,'taxCode'=>$code,
+                'recognizedVatCents'=>$eligible,'nonDeductibleCents'=>$t-$eligible];
         }
         $gross=$base+$vat;
         $this->require($base===$this->money($row->net_amount) && $vat===$this->money($row->tax_amount) &&
             $gross===$this->money($row->gross_amount));
+        // Bound and validate the money inputs before the generic balance calculator.
+        $raw=DB::table('journal_entries')->where('journal_id',$journal->id)->limit(203)->get(['debit','credit']);
+        $this->require($raw->count()>=2 && $raw->count()<=202);
+        foreach ($raw as $l) {$this->money($l->debit);$this->money($l->credit);}
         $ledger=LedgerPostingGuard::journalEntries($company,(int)$journal->id);
-        $this->require(count($ledger)<=202);
+        $this->require(count($ledger)===$raw->count());
         $netLedger=0;$grossLedger=0;$taxLedger=[];$journalLines=[];
         foreach ($ledger as $l) {
             $account=DB::table('accounts')->where('company_id',$company)->where('id',$l->account_id)->first();
@@ -117,19 +136,20 @@ final class SyntheticVatRegister
                 $tc=DB::table('tax_codes')->where('company_id',$company)->where('id',$l->tax_code_id)->first();
                 $this->require($tc!==null);
                 $rate=$this->rate($tc->rate);$taxCode=$this->code($company,(int)$tc->id,$direction,$rate);
-                $taxLedger[$rate]=($taxLedger[$rate]??0)+$d+$c;
+                $taxLedger[$taxCode['id']]=($taxLedger[$taxCode['id']]??0)+$d+$c;
             } else $this->require(false);
             $journalLines[]=['lineNo'=>(int)$l->line_no,'accountId'=>(int)$account->id,'accountCode'=>$account->code,
                 'role'=>$type,'debitCents'=>$d,'creditCents'=>$c,'taxCode'=>$taxCode];
         }
-        $this->require($grossLedger===$gross && $netLedger===$base);
-        foreach ($buckets as $rate=>$b) $this->require(($taxLedger[$rate]??0)===$b['vatCents']);
-        foreach ($taxLedger as $rate=>$sum) $this->require(isset($buckets[$rate]) && $buckets[$rate]['vatCents']===$sum);
+        $this->require($grossLedger===$gross && $netLedger===$base+($out?0:$vat-$deductible));
+        foreach ($expectedTax as $codeId=>$sum) $this->require(($taxLedger[$codeId]??0)===$sum);
+        foreach ($taxLedger as $codeId=>$sum) $this->require(isset($expectedTax[$codeId]) && $expectedTax[$codeId]===$sum);
         ksort($buckets);
         return ['invoiceId'=>$id,'direction'=>$direction,'number'=>$number,'date'=>$date,'partnerId'=>(int)$party->id,
             'journalId'=>(int)$journal->id,'journalNumber'=>$journal->number,'fiscalYearId'=>(int)$year->id,
             'accountingPeriodId'=>(int)$period->id,'baseCents'=>$base,'vatCents'=>$vat,
-            'grossCents'=>$gross,'byRate'=>$buckets,'sourceLines'=>$sourceLines,'journalLines'=>$journalLines];
+            'grossCents'=>$gross,'recognizedVatCents'=>$deductible,'nonDeductibleCents'=>$vat-$deductible,
+            'byRate'=>$buckets,'sourceLines'=>$sourceLines,'journalLines'=>$journalLines];
     }
 
     public function preview(int $company,int $actor,string $start,string $end,array $issued,array $received): array
@@ -155,18 +175,19 @@ final class SyntheticVatRegister
             }
             $rows=['output'=>[],'input'=>[]];$totals=[];$seen=[];
             foreach (['output'=>$issued,'input'=>$received] as $direction=>$ids) {
-                sort($ids,SORT_NUMERIC);$base=0;$vat=0;$byRate=[];
-                foreach ([50,95,220] as $r) $byRate[$r]=['baseCents'=>0,'vatCents'=>0];
+                sort($ids,SORT_NUMERIC);$base=0;$vat=0;$recognized=0;$byRate=[];
+                foreach ([50,95,220] as $r) $byRate[$r]=['baseCents'=>0,'vatCents'=>0,'recognizedVatCents'=>0,'nonDeductibleCents'=>0];
                 foreach ($ids as $id) {
                     $r=$this->invoice($company,$direction,$id,$start,$end,$seen);$rows[$direction][]=$r;
-                    $base+=$r['baseCents'];$vat+=$r['vatCents'];
+                    $base+=$r['baseCents'];$vat+=$r['vatCents'];$recognized+=$r['recognizedVatCents'];
                     foreach ($r['byRate'] as $rate=>$b) {
-                        $byRate[$rate]['baseCents']+=$b['baseCents'];$byRate[$rate]['vatCents']+=$b['vatCents'];
+                        foreach ($b as $key=>$value) $byRate[$rate][$key]+=$value;
                     }
                 }
-                $totals[$direction]=['baseCents'=>$base,'vatCents'=>$vat,'byRate'=>$byRate];
+                $totals[$direction]=['baseCents'=>$base,'vatCents'=>$vat,'recognizedVatCents'=>$recognized,
+                    'nonDeductibleCents'=>$vat-$recognized,'byRate'=>$byRate];
             }
-            $net=$totals['output']['vatCents']-$totals['input']['vatCents'];
+            $net=$totals['output']['recognizedVatCents']-$totals['input']['recognizedVatCents'];
             $body=['companyId'=>$company,'start'=>$start,'end'=>$end,'currency'=>'EUR','registers'=>$rows,'totals'=>$totals,
                 'netVatCents'=>$net,'payableCents'=>max(0,$net),'excessDeductionCents'=>max(0,-$net),
                 'explicitScopeOnly'=>true,'completeReturn'=>false,'syntheticOnly'=>true,'submissionAllowed'=>false];
