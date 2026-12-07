@@ -20,6 +20,16 @@ final class SyntheticVatRegister
         return BalanceCalculator::toCents($s);
     }
 
+    /** Credit notes carry negative document amounts; journal amounts remain positive. */
+    private function documentMoney(mixed $v,bool $credit): int
+    {
+        if (!$credit) return $this->money($v);
+        $s=(string)$v;
+        if ($s==='0' || (bool)preg_match('/^0(?:\.0{1,2})?$/D',$s)) return 0;
+        $this->require(str_starts_with($s,'-'));
+        return $this->money(substr($s,1));
+    }
+
     private function rate(mixed $v): int
     {
         $s=(string)$v;
@@ -63,7 +73,12 @@ final class SyntheticVatRegister
         $this->require($row!==null && $row->currency==='EUR' && $row->status===($out?'issued':'posted') &&
             $row->journal_id!==null && $row->partner_id!==null);
         $number=$out?$row->number:$row->invoice_number;
-        $this->require(is_string($number) && (bool)preg_match($out?'/^SYN-VAT-OUT-[0-9]{1,12}$/D':'/^SYN-VAT-IN-[0-9]{1,12}$/D',$number));
+        $prefix=$out?'SYN-VAT-OUT-':'SYN-VAT-IN-';
+        $this->require(is_string($number));
+        $credit=(bool)preg_match('/^'.$prefix.'CN-([1-9][0-9]{0,11})-([1-9][0-9]{0,11})$/D',$number,$match);
+        $this->require($credit || (bool)preg_match('/^'.$prefix.'[0-9]{1,12}$/D',$number));
+        $originalId=$credit?(int)$match[1]:null;
+        $debitGross=$out!==$credit;
         if (!$out) {
             $this->require($row->source_type==='synthetic_vat_qa');
             $doc=DB::table('documents')->where('id',$row->document_id)->where('company_id',$company)->first();
@@ -96,7 +111,7 @@ final class SyntheticVatRegister
         $this->require($lines->count()>0 && $lines->count()<=100);
         $base=0;$vat=0;$deductible=0;$buckets=[];$sourceLines=[];$expectedTax=[];
         foreach ($lines as $l) {
-            $n=$this->money($l->net_amount);$t=$this->money($l->tax_amount);$g=$this->money($l->gross_amount);
+            $n=$this->documentMoney($l->net_amount,$credit);$t=$this->documentMoney($l->tax_amount,$credit);$g=$this->documentMoney($l->gross_amount,$credit);
             $rate=$this->rate($l->tax_rate);
             $this->require($n>0 && $g===$n+$t && $t===intdiv($n*$rate+500,1000) && $l->tax_code_id!==null);
             $code=$this->code($company,(int)$l->tax_code_id,$direction,$rate);
@@ -110,8 +125,8 @@ final class SyntheticVatRegister
                 'recognizedVatCents'=>$eligible,'nonDeductibleCents'=>$t-$eligible];
         }
         $gross=$base+$vat;
-        $this->require($base===$this->money($row->net_amount) && $vat===$this->money($row->tax_amount) &&
-            $gross===$this->money($row->gross_amount));
+        $this->require($base===$this->documentMoney($row->net_amount,$credit) && $vat===$this->documentMoney($row->tax_amount,$credit) &&
+            $gross===$this->documentMoney($row->gross_amount,$credit));
         // Bound and validate the money inputs before the generic balance calculator.
         $raw=DB::table('journal_entries')->where('journal_id',$journal->id)->limit(203)->get(['debit','credit']);
         $this->require($raw->count()>=2 && $raw->count()<=202);
@@ -126,13 +141,13 @@ final class SyntheticVatRegister
             $d=$this->money($l->debit);$c=$this->money($l->credit);
             $type=$account->type;$taxCode=null;
             if ($type===($out?'synthetic_receivable':'synthetic_payable')) {
-                $this->require(($out?$c:$d)===0 && $l->tax_code_id===null && (int)$l->partner_id===(int)$party->id);
+                $this->require(($debitGross?$c:$d)===0 && $l->tax_code_id===null && (int)$l->partner_id===(int)$party->id);
                 $grossLedger+=$d+$c;
             } elseif ($type===($out?'synthetic_revenue':'synthetic_expense')) {
-                $this->require(($out?$d:$c)===0 && $l->tax_code_id===null);
+                $this->require(($debitGross?$d:$c)===0 && $l->tax_code_id===null);
                 $netLedger+=$d+$c;
             } elseif ($type===($out?'synthetic_vat_output':'synthetic_vat_input')) {
-                $this->require(($out?$d:$c)===0 && $l->tax_code_id!==null);
+                $this->require(($debitGross?$d:$c)===0 && $l->tax_code_id!==null);
                 $tc=DB::table('tax_codes')->where('company_id',$company)->where('id',$l->tax_code_id)->first();
                 $this->require($tc!==null);
                 $rate=$this->rate($tc->rate);$taxCode=$this->code($company,(int)$tc->id,$direction,$rate);
@@ -145,11 +160,73 @@ final class SyntheticVatRegister
         foreach ($expectedTax as $codeId=>$sum) $this->require(($taxLedger[$codeId]??0)===$sum);
         foreach ($taxLedger as $codeId=>$sum) $this->require(isset($expectedTax[$codeId]) && $expectedTax[$codeId]===$sum);
         ksort($buckets);
+        if ($credit) {
+            foreach ($buckets as &$bucket) foreach ($bucket as &$amount) $amount=-$amount;
+            unset($bucket,$amount);
+            foreach ($sourceLines as &$line) foreach (['baseCents','vatCents','grossCents','recognizedVatCents','nonDeductibleCents'] as $field)
+                $line[$field]=-$line[$field];
+            unset($line);
+            $base=-$base;$vat=-$vat;$gross=-$gross;$deductible=-$deductible;
+        }
         return ['invoiceId'=>$id,'direction'=>$direction,'number'=>$number,'date'=>$date,'partnerId'=>(int)$party->id,
+            'documentKind'=>$credit?'credit_note':'invoice','originalInvoiceId'=>$originalId,
             'journalId'=>(int)$journal->id,'journalNumber'=>$journal->number,'fiscalYearId'=>(int)$year->id,
             'accountingPeriodId'=>(int)$period->id,'baseCents'=>$base,'vatCents'=>$vat,
             'grossCents'=>$gross,'recognizedVatCents'=>$deductible,'nonDeductibleCents'=>$vat-$deductible,
             'byRate'=>$buckets,'sourceLines'=>$sourceLines,'journalLines'=>$journalLines];
+    }
+
+    /** Aggregate absolute source magnitudes by exact tax code and ledger account. */
+    private function creditCapacity(array $row): array
+    {
+        $cap=[];
+        foreach ($row['sourceLines'] as $line) {
+            $key='tax:'.$line['taxCode']['id'];
+            foreach (['baseCents','vatCents','recognizedVatCents','nonDeductibleCents'] as $field)
+                $cap[$key][$field]=($cap[$key][$field]??0)+abs($line[$field]);
+        }
+        foreach ($row['journalLines'] as $line) {
+            $key='account:'.$line['accountId'].':'.($line['taxCode']['id']??0);
+            $cap[$key]['amountCents']=($cap[$key]['amountCents']??0)+$line['debitCents']+$line['creditCents'];
+        }
+        ksort($cap);
+        return $cap;
+    }
+
+    /** Validate all corrections of one source, not just the caller's selected documents. */
+    private function creditHistory(int $company,string $direction,int $originalId): array
+    {
+        $out=$direction==='output';$table=$out?'issued_invoices':'incoming_invoices';
+        $column=$out?'number':'invoice_number';$prefix=$out?'SYN-VAT-OUT-':'SYN-VAT-IN-';
+        $source=DB::table($table)->where('company_id',$company)->where('id',$originalId)->first();
+        $this->require($source!==null && (bool)preg_match('/^'.$prefix.'[0-9]{1,12}$/D',(string)$source->$column));
+        $date=$this->date($source->issue_date);$seen=[];
+        $original=$this->invoice($company,$direction,$originalId,$date,$date,$seen);
+        $remaining=$this->creditCapacity($original);
+        $credits=DB::table($table)->where('company_id',$company)->where($column,'like',$prefix.'CN-'.$originalId.'-%')
+            ->orderBy('issue_date')->orderBy('id')->limit(101)->get(['id','issue_date']);
+        $this->require($credits->count()<=100);
+        $events=[];
+        foreach ($credits as $row) {
+            $d=$this->date($row->issue_date);
+            $this->require($d>=$date);
+            $credit=$this->invoice($company,$direction,(int)$row->id,$d,$d,$seen);
+            $this->require($credit['documentKind']==='credit_note' && $credit['originalInvoiceId']===$originalId &&
+                $credit['partnerId']===$original['partnerId']);
+            foreach ($this->creditCapacity($credit) as $key=>$fields) foreach ($fields as $field=>$amount) {
+                $this->require(isset($remaining[$key][$field]) && $amount<=$remaining[$key][$field]);
+                $remaining[$key][$field]-=$amount;
+            }
+            foreach ($remaining as $key=>$fields) {
+                if (str_starts_with($key,'tax:') && $fields['baseCents']===0)
+                    $this->require($fields['vatCents']===0 && $fields['recognizedVatCents']===0 && $fields['nonDeductibleCents']===0);
+            }
+            $events[]=['invoiceId'=>$credit['invoiceId'],'date'=>$d,
+                'snapshot'=>hash('sha256',json_encode($credit,JSON_THROW_ON_ERROR))];
+        }
+        return ['originalInvoiceId'=>$originalId,'direction'=>$direction,
+            'originalSnapshot'=>hash('sha256',json_encode($original,JSON_THROW_ON_ERROR)),
+            'credits'=>$events,'remainingCapacity'=>$remaining];
     }
 
     /** Discover all dated invoice sources in the isolated fixture; fail closed on unsupported records. */
@@ -200,12 +277,15 @@ final class SyntheticVatRegister
                     if ($table==='issued_invoices') $issued=$ids; else $received=$ids;
                 }
             }
-            $rows=['output'=>[],'input'=>[]];$totals=[];$seen=[];
+            $rows=['output'=>[],'input'=>[]];$totals=[];$seen=[];$creditHistories=[];
             foreach (['output'=>$issued,'input'=>$received] as $direction=>$ids) {
                 sort($ids,SORT_NUMERIC);$base=0;$vat=0;$recognized=0;$byRate=[];
                 foreach ([50,95,220] as $r) $byRate[$r]=['baseCents'=>0,'vatCents'=>0,'recognizedVatCents'=>0,'nonDeductibleCents'=>0];
                 foreach ($ids as $id) {
                     $r=$this->invoice($company,$direction,$id,$start,$end,$seen);$rows[$direction][]=$r;
+                    $originalId=$r['originalInvoiceId']??$id;
+                    $historyKey=$direction.':'.$originalId;
+                    if (!isset($creditHistories[$historyKey])) $creditHistories[$historyKey]=$this->creditHistory($company,$direction,$originalId);
                     $base+=$r['baseCents'];$vat+=$r['vatCents'];$recognized+=$r['recognizedVatCents'];
                     foreach ($r['byRate'] as $rate=>$b) {
                         foreach ($b as $key=>$value) $byRate[$rate][$key]+=$value;
@@ -238,6 +318,8 @@ final class SyntheticVatRegister
             $body=['companyId'=>$company,'start'=>$start,'end'=>$end,'currency'=>'EUR','registers'=>$rows,'totals'=>$totals,
                 'netVatCents'=>$net,'payableCents'=>max(0,$net),'excessDeductionCents'=>max(0,-$net),
                 'explicitScopeOnly'=>!$discover,'completeReturn'=>false,'syntheticOnly'=>true,'submissionAllowed'=>false];
+            ksort($creditHistories);
+            $body['creditHistories']=array_values($creditHistories);
             if ($discover) $body+=['fixturePeriodScope'=>$ledgerScope,'periodType'=>(substr($start,0,7)===substr($end,0,7)?'month':'quarter')];
             return $body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
         });
