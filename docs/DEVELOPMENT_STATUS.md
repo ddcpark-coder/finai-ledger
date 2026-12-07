@@ -337,3 +337,9 @@ PR #296 foundation 47822590817 and artifact 47822590776 PASS; merged 7e83884cb9c
 
 ## R3.4Q candidate — isolated e-SLOG intake
 Canonical incoming invoice/document/extraction tables, default-off SQLite :memory: gate, explicit actor/company/buyer/seller checks, preview/apply snapshot, exact category VAT allocation to lines, atomic QA-only receipt and audit, scoped raw-byte/business-identity duplicate guards and persisted-evidence replay checks. Shared existing XML fixture, targeted intake test; CI pending. No file storage, actual approval/posting, production tax register integration, real data, UI/API, hosted migration or external transmission. Next issued synthetic XML generation/round-trip and VAT category reconciliation, then core ledger reports. Dot draft #280 stays unmerged. No manual action.
+
+## R3.4Q — published 2026-12-07
+PR #297 all five workflows PASS (47824253217, 47824253114, 47824253211, 47824253086, 47824253092); merged bba66ba5bb8cd296aa94b6ad730b5c0b413012f8. Push 47824889968 promotion job 146648811133 actual FINAI_API_STAGE=PASS and FINAI_API_PROMOTE=PASS. No operator action.
+
+## R3.4R candidate — source-bound issued e-SLOG generation
+Read-only generation from issued canonical synthetic invoice rows, strict identity, dates, amount and category VAT allocation guards. Parser round-trip and scoped buyer intake test. Fresh snapshot required for export, no storage/delivery/posting, default-off existing in-memory gate, no migrations or real data. CI pending. Full XSD/EN16931 and VAT integration still open. Remaining release plan: docs/FINAI_RELEASE_1_0_REMAINING_PHASES_2026-12-07.md, 20 grouped packages plus up to four contingency packages, not PR or NN count. Next prioritize connected accounting reports and closing outstanding e-invoice/tax dependencies, then durable integrated workflows and platform acceptance. Dot draft #280 stays unmerged. No manual action for QA.
