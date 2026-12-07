@@ -319,3 +319,9 @@ PR #293 foundation 47816273032 and artifact 47816273217 PASS; merged 3a0c173f11e
 
 ## R3.4N candidate — internal VAT return controls and QA export
 Fresh authorized period register, source-line semantic field aggregation, per-document/journal trace, reconcile to domestic/reverse-charge totals and RP-O, signed credit adjustments, snapshot-bound comparison with cent differences and deliberately non-importable control CSV. Reviewed official KIR/KPR JSON schema and FURS reconciliation guidance; full DDV-O XSD retrieval unsuccessful, no official field mapping or payload emitted. Targeted integration tests extended; CI pending. No new migrations, actual posting, real data, UI/API or FURS submission. Next verified statutory field mapping and schema-validation fixtures, then EU correction coverage and e-SLOG/core ledger reports. Dot draft #280 stays unmerged. No manual action.
+
+## R3.4N — published 2026-12-07
+PR #294 foundation 47818681404 and artifact 47818681431 PASS; merged 78479d1decbab88c20d3ed9bda8c01362b8fd754. Push 47820582686 promotion job 146634009114 actual FINAI_API_STAGE=PASS and FINAI_API_PROMOTE=PASS. No operator action.
+
+## R3.4O candidate — KIR/KPR monetary subset mapping
+Map fresh authorized control traces to per-source monetary fields, split reverse charge across both books, reconcile cents and signed credits, exact decimal strings and official amount bounds, snapshot-bound NOT_FOR_SUBMISSION QA JSON. Official JSON schema and field examples reviewed; full official DOC/ZIP examples inaccessible, secondary mapping cross-check documented. No complete official schema validation, legal classification, header or importable payload. Focused integration tests extended; CI pending. No new migrations, actual posting, real data or submission. Next full official data requirements and validation; continue e-SLOG or core ledger reports if source access remains blocked. Dot draft #280 stays unmerged. No manual action for QA.
