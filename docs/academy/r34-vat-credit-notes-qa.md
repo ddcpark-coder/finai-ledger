@@ -1,0 +1,15 @@
+# R3.4J – dobropisi in davčni popravki (QA)
+
+## Obseg
+SyntheticVatRegister podpira poleg pozitivnih domačih EUR računov tudi negativne izdane in prejete sintetične dobropise. Obstoječe tabele, brez migracije. Namenska referenca SYN-VAT-OUT-CN-{originalId}-{seq} oziroma SYN-VAT-IN-CN-{originalId}-{seq} izrecno določa izvorni račun iste smeri in podjetja. To je testni identifikator, ne produkcijski podatkovni model povezave dokumentov. Izvor mora biti pozitiven, veljaven in knjižen, nestorniran ter pripadati istemu partnerju. Dobropis ima lastno knjiženo temeljnico, negativne zneske na dokumentu, obrnjeni debet/kredit na nenegativnih knjižnih zneskih in lasten datum izdaje/storitve/knjižbe, ki ne sme biti pred datumom izvornega računa. Dopušča branje že zaključenega izvornega obdobja; ne odpira ga. Testni datum popravka ne predstavlja odločitve o zakonsko pravilnem davčnem obdobju.
+
+## Kontrole
+Izračun in zaokroževanje DDV ter deklarirani odbitek iz prejšnjih izdaj se preverita na absolutnih vrednostih. V evidencah se dobropis odšteje: osnova, DDV, priznani in neodbitni DDV ter bruto. Konti in točni ID davčnih oznak morajo ustrezati prvotnemu računu. Neodvisno se prebere do 100 dobropisov istega izvora, tudi zunaj izbranega obdobja; kumulativne osnove, DDV, odbitni/neodbitni zneski in knjižni zneski po kontu in oznaki ne smejo preseči izvornih vrednosti. Popolno zmanjšanje osnove po oznaki zahteva tudi popolno zmanjšanje pripadajočega DDV. Dvojna uporaba temeljnic in neveljavne ali manjkajoče povezave se zavrnejo. Delni dobropisi z razlikami v zaokroževanju lahko zahtevajo ločeno ročno korekcijo; pilot jih ne ugiba.
+
+Poročilo vključuje izvorni SHA256, seznam kontroliranih popravkov in preostalo kapaciteto. V davčne vsote izbranega obdobja vstopijo samo dokumenti tega obdobja. Zgodovina kapacitete odraža trenutno stanje vseh popravkov, ne zamrznjenega zgodovinskega stanja; kasnejši dobropis lahko spremeni hash starega pregleda, ne pa njegovega davčnega seštevka. Predogled ne spreminja nobenega dokumenta, temeljnice ali davčnega zapisa.
+
+## Ciljni scenarij
+November: izhodni DDV 31,50 EUR, prvi izdani dobropis -6,60 EUR, priznani vhodni DDV 11,00 EUR. Neto 13,90 EUR. December: dodatni izdani dobropis -15,40 EUR in prejeti dobropis -8,80 EUR DDV, od tega -4,40 EUR odbitnega. Neto december -11,00 EUR, presežek 11,00 EUR; četrtletje 2,90 EUR. Preveri izvorno zaprto obdobje, napačnega partnerja/konto, napačen predznak, ponovljivost in presežek kumulativnega popravka tudi pri eksplicitnem izboru. CI pred združitvijo.
+
+## Omejitve
+Samo local/testing SQLite :memory:, obstoječi privzeto izključen gate, tenant/MFA in davčne pravice. Ni samodejnega izdajanja ali knjiženja dobropisov, javnega API/UI, resničnih podatkov, gostovanih migracij ali oddaje FURS. completeReturn=false, submissionAllowed=false. Pred produkcijo: pravna validacija popravkov, datumi obveščanja/prejema, različne davčne obravnave in zaokrožitveni popravki, eksplicitna trajna povezava dokumentov. Naslednji sklop: samoobdavčitev in EU transakcije, nato uradna struktura evidenc DDV-O/RP-O in izvoz. Ročni poseg ni potreben.
