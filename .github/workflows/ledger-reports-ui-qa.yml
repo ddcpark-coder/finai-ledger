@@ -1,0 +1,26 @@
+name: FinAI ledger report UI QA
+on:
+  pull_request:
+    paths:
+      - "app/accounting/**"
+      - "app/page.jsx"
+      - "tests/demoLedgerReports.test.mjs"
+      - "package*.json"
+      - ".github/workflows/ledger-reports-ui-qa.yml"
+permissions:
+  contents: read
+jobs:
+  ledger-ui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: node --test tests/demoLedgerReports.test.mjs
+      - run: npm run build
