@@ -1,0 +1,15 @@
+# R3.4Q – izolirani sprejem elektronskega računa (QA)
+
+## Postopek
+SyntheticEslogIntake::intake(company, actor, xml, action='preview', expected=null) uporablja SyntheticEslogInvoice iz #296. Samo local/testing, dejanska SQLite :memory: in privzeto izključena zastavica synthetic_eslog_intake_enabled. Aktivno podjetje, preverjen aktivni uporabnik in članstvo, invoices.read in invoices.write, dodatni MFA za owner/admin. Naziv podjetja brez davčne številke mora ustrezati sintetičnemu kupcu. Natanko en aktiven domači EUR partner z namenskim sintetičnim nazivom dobavitelja, brez pravih identifikatorjev. Ne sprejema dokumentov drugih podjetij. 
+
+Predogled brez pisanja sestavi determinističen plan z ID podjetja, uporabnika in partnerja, SHA256 izvornih bajtov in normalizirano vsebino. Apply zahteva ujemanje svežega hasha. Obstoječe tabele documents, incoming_invoices, incoming_invoice_lines in document_extractions; namenski source_type synthetic_eslog_qa, status qa_received, dokument qa_only, storage_disk synthetic_eslog_qa in oznaka no-file. Izvorni XML se ne shranjuje na disk; to ni produkcijski arhiv. Ekstrakcija hrani sintetični plan. Audit event synthetic_eslog.imported. Vse v eni transakciji. Ne ustvarja davčnih oznak, računovodskih predlogov, odobritev ali temeljnic. Prihodnja odobritev in knjiženje morata imeti lastno preverjeno pogodbo.
+
+## Zaokroževanje
+DDV na ravni kategorije iz XML se razporedi na postavke: spodnje celoštevilske vrednosti, nato ostanek po največjem decimalnem ostanku in pri izenačenju po številki vrstice. Ohrani kategorijske in skupne zneske. Ne pretvarja tega v pravno presojo pravice do odbitka. Primer štirih vrstic: neto 150,06 EUR, DDV 26,76 EUR, bruto 176,82 EUR. Razporejeni DDV 22,00 + 4,75 + 0,01 + 0,00 EUR. Obstoječi domači VAT register zahteva drugačen način zaokroževanja; avtomatska vključitev tega vira v register še ni dovoljena.
+
+## Dvojniki in ponovitve
+Kontrola SHA256 dokumenta in kombinacije podjetje/dobavitelj/številka računa. Popolnoma enak dokument in isti uporabnik vrneta already_imported z istima ID, po ponovni kontroli dokumenta, vseh shranjenih postavk in ekstrakcijskega plana. Spremenjeni bajti iste poslovne identitete (tudi drugačni presledki) so konflikt, ne samodejna zamenjava. Spremenjene shranjene postavke, neustrezna stanja ali dokumentni zapis blokirajo ponovitev. Omejitev na izolirano SQLite; ni dokaz sočasnosti v produkcijski MariaDB ali trajne evidence po restartu. QA ni dejansko potrjevanje poslovnega računa.
+
+## Ciljni testi
+Ponovljiv predogled, napačen hash, nedovoljene pravice, napačen kupec in tenant, dvoumni partner, natančna razporeditev DDV, atomaren sprejem, enaka ponovitev, spremenjeni bajti in shranjeni podatki, izključena zastavica. Ni novih migracij ali javnih poti. CI pred združitvijo. Ne uporablja resničnih podatkov. XSD/EN16931 validacija ostaja nepotrjena. Naslednji sklop: izhodni sintetični račun in round-trip kontrola, pregled/odobritev, uskladitev davčnih kategorij z registrom; nato glavni računovodski izkazi. Ročni poseg ni potreben.

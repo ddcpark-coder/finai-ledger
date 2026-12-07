@@ -331,3 +331,9 @@ PR #295 foundation 47821169664 and artifact 47821169818 PASS; merged d0141eeba2b
 
 ## R3.4P candidate — bounded synthetic e-SLOG XML parser
 Existing #73 frontend metadata readiness retained. Strict synthetic e-SLOG 2.0 invoice subset, validated XML structure and identities, calendar dates, EUR, exact net cents, per-category VAT rounding, summary and payable reconciliation, bounded XML and external-entity guards. Pure parser, no database writes or route. Targeted integration tests, CI pending. Official full XSD/EN16931 validation, real input, source-bound intake, actual issue/delivery and signatures not implemented. Next source-bound QA invoice intake and verified schemas; continue core accounting reports. No migrations, actual posting, real data or submission. Dot draft #280 stays unmerged. No manual action.
+
+## R3.4P — published 2026-12-07
+PR #296 foundation 47822590817 and artifact 47822590776 PASS; merged 7e83884cb9c73c51bae1b32f7db80969af1511f4. Push 47823714171 promotion job 146644711853 actual FINAI_API_STAGE=PASS and FINAI_API_PROMOTE=PASS. No operator action.
+
+## R3.4Q candidate — isolated e-SLOG intake
+Canonical incoming invoice/document/extraction tables, default-off SQLite :memory: gate, explicit actor/company/buyer/seller checks, preview/apply snapshot, exact category VAT allocation to lines, atomic QA-only receipt and audit, scoped raw-byte/business-identity duplicate guards and persisted-evidence replay checks. Shared existing XML fixture, targeted intake test; CI pending. No file storage, actual approval/posting, production tax register integration, real data, UI/API, hosted migration or external transmission. Next issued synthetic XML generation/round-trip and VAT category reconciliation, then core ledger reports. Dot draft #280 stays unmerged. No manual action.
