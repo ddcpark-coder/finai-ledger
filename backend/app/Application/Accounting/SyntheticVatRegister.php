@@ -23,8 +23,7 @@ final class SyntheticVatRegister
     private function rate(mixed $v): int
     {
         $s=(string)$v;
-        $this->require((bool)preg_match('/^(22|9\.5(?:0*)|5)$/D',$s) ||
-            in_array($s,['22.0','22.00','22.000','22.0000','5.0','5.00','5.000','5.0000'],true));
+        $this->require((bool)preg_match('/^(?:22(?:\.0{1,4})?|9\.5(?:0{0,3})|5(?:\.0{1,4})?)$/D',$s));
         $rate=match(rtrim(rtrim(str_contains($s,'.')?$s:$s.'.0','0'),'.')) {'22'=>220,'9.5'=>95,'5'=>50,default=>0};
         $this->require($rate>0);
         return $rate;
