@@ -301,3 +301,9 @@ Signed domestic issued/received synthetic credit notes with explicit fixture ori
 
 ## Security update / credit-note CI recovery — 2026-12-07
 PR #289 foundation 47803262249 and artifact 47803261530 PASS; merged cb7452fc7833ea3c4e9941957daf119d33930943. Push 47809243425 promotion job 146595378208 actual FINAI_API_STAGE=PASS and FINAI_API_PROMOTE=PASS. PR #288 was blocked by Composer audit (14 advisories); updated lock commit 8366f385d7eae49ccc03cc4b28e87dd14c9ea078 has no recorded PR CI. Carry the original credit-note implementation and tests onto a clean branch based on the verified security-patched main, preserving Composer lock and security checks. Require fresh exact-head CI before merging. No operator action.
+
+## R3.4J/K — published 2026-12-07
+PR #290 foundation 47809989794 and artifact 47809989661 PASS; merged 07ac451060f0381ffda8a3caddee6bd9a11adc9f. Push 47810374899 promotion job 146599123045 actual FINAI_API_STAGE=PASS and FINAI_API_PROMOTE=PASS. PR #291 foundation 47810347074 and artifact 47810346887 PASS; merged 13759ac70ba5c45b2c0a164c26988a583164b070. Push 47813729449 promotion job 146610651910 actual FINAI_API_STAGE=PASS and FINAI_API_PROMOTE=PASS. No operator action.
+
+## R3.4L candidate — source-bound reverse-charge register
+Reuse canonical invoice and journal tables and pure reverse-charge projection. Dedicated synthetic source tags, zero supplier-charged VAT, declared tax date, exact input tax code and output rate reconciliation, payable/expense and balanced ledger checks. Separate reverse-charge rows and combined VAT, shared duplicate and period journal coverage; no double counting of invoice sources. Mixed domestic/EU/domestic RC integration scenario; CI pending. No new migrations, actual posting, real data or FURS submission. Next EU outbound supplies and RP-O control, then official format verification, DDV-O and e-SLOG. Dot draft #280 stays unmerged. No manual action.
