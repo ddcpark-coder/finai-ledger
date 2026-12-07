@@ -349,3 +349,9 @@ PR #298 foundation 47825561240 and artifact 47825561244 PASS; merged 6a152be958a
 
 ## Release 1.0 package 02/20 — ledger report candidate
 Read-only bounded synthetic fiscal-year report over canonical ledger, opening and closing net balances, period turnover, journal history, account cards and internal balance-sheet/income controls. Date-effective original/reversal pairs verified throughout year, exact cents and tenant ledger.read permission, default-off SQLite :memory:. Focused reversal and cross-module VAT reconciliation tests; CI pending. No new migrations, actual posting, real data or official financial statements. Package 01 remains partially open for official formats and e-SLOG validation. Next connected UI, shared WEB/Windows contract and opening/year-end controls; preserve remaining roadmap. Dot draft #280 stays unmerged. No manual action.
+
+## Package 02 — ledger reports deployed 2026-12-07
+PR #299 all five workflows passed (47827725741, 47827725754, 47827725777, 47827725883, 47827726198); merged 4f819fe05ef00ced5e975f065ffe3c6711a871a5. Main push 47828357342 and promotion job 146660689932 completed successfully. No operator action.
+
+## Package 02 candidate — ledger report workspace and reversal identity
+Interactive local synthetic report model aligned with Laravel scenario, period switching, account drilldown, five report views and labelled CSV. ReverseJournal preserves partner identity and rejects foreign partner and earlier posting dates; targeted PHP/JS tests and UI build CI pending. No API connection or actual financial records, visual acceptance pending. Open-item reversal reconciliation and cross-year carry-forward remain open. No migrations, real data or hosting changes outside isolated FinAI deployment. Next package 03 opening/year-end controls while tracking UI integration and official format requirements. Dot #280 stays unmerged. No manual action.
