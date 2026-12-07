@@ -111,7 +111,7 @@ final class SyntheticEslogInvoice
             !str_contains($xml,"\0") && preg_match('//u',$xml)===1);
         // Only a UTF-8 XML 1.0 declaration is accepted; no DTD, comments, CDATA or processing instructions.
         $body=preg_replace('/\A<\?xml\s+version=(["\x27])1\.0\1(?:\s+encoding=(["\x27])UTF-8\2)?\s*\?>/i','',$xml,1);
-        self::require(is_string($body) && !str_contains($body,'<!') && !str_contains($body,'<?'));
+        self::require(is_string($body) && trim($body)!=='' && !str_contains($body,'<!') && !str_contains($body,'<?'));
         $old=libxml_use_internal_errors(true);
         try {
             $doc=new DOMDocument();
