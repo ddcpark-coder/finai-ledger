@@ -110,6 +110,102 @@ final class SyntheticVatRegisterTest extends TestCase
         catch (\DomainException) {$this->assertTrue(true);}
     }
 
+    private function reverseChargeFixture(int $company,int $actor,int $year,int $period,int $party,int $seq,
+        string $kind,string $country,int $bps=5000): array
+    {
+        $ref='SYN-RC-'.$seq;$date='2026-11-02';$base=10000;$vat=2200;$eligible=intdiv($vat*$bps+5000,10000);
+        DB::table('partners')->where('id',$party)->update(['country_code'=>$country]);
+        $accounts=[];
+        foreach (['synthetic_expense','synthetic_payable','synthetic_vat_input','synthetic_vat_output'] as $i=>$type) {
+            $code=(string)(2000+$seq*10+$i);
+            $accounts[]=DB::table('accounts')->insertGetId(['company_id'=>$company,'code'=>$code,
+                'name'=>'Synthetic account '.$code,'type'=>$type,'requires_open_item'=>$i===1]);
+        }
+        $inputTag='SYN-RC-IN-220-'.$bps;
+        $in=DB::table('tax_codes')->where('company_id',$company)->where('code',$inputTag)->value('id') ??
+            DB::table('tax_codes')->insertGetId(['company_id'=>$company,'code'=>$inputTag,
+                'name'=>'Synthetic RC input','direction'=>'input','rate'=>22]);
+        $out=DB::table('tax_codes')->where('company_id',$company)->where('code','SYN-RC-OUT-220')->value('id') ??
+            DB::table('tax_codes')->insertGetId(['company_id'=>$company,'code'=>'SYN-RC-OUT-220',
+                'name'=>'Synthetic RC output','direction'=>'output','rate'=>22]);
+        $j=DB::table('journals')->insertGetId(['company_id'=>$company,'fiscal_year_id'=>$year,'accounting_period_id'=>$period,
+            'number'=>'SYN-VAT-J-'.$seq,'document_ref'=>$ref,'posting_date'=>$date,'description'=>'Synthetic isolated VAT journal',
+            'status'=>'draft','created_by'=>$actor]);
+        DB::table('journal_entries')->insert([
+            ['journal_id'=>$j,'line_no'=>1,'account_id'=>$accounts[0],'partner_id'=>null,'tax_code_id'=>null,
+                'debit'=>$this->money($base+$vat-$eligible),'credit'=>0],
+            ['journal_id'=>$j,'line_no'=>2,'account_id'=>$accounts[1],'partner_id'=>$party,'tax_code_id'=>null,
+                'debit'=>0,'credit'=>$this->money($base)],
+            ['journal_id'=>$j,'line_no'=>3,'account_id'=>$accounts[3],'partner_id'=>null,'tax_code_id'=>$out,
+                'debit'=>0,'credit'=>$this->money($vat)],
+        ]);
+        if ($eligible>0) DB::table('journal_entries')->insert(['journal_id'=>$j,'line_no'=>4,'account_id'=>$accounts[2],
+            'tax_code_id'=>$in,'debit'=>$this->money($eligible),'credit'=>0]);
+        app(PostJournal::class)->execute($j,$actor);
+        $doc=DB::table('documents')->insertGetId(['company_id'=>$company,'uploaded_by'=>$actor,
+            'original_name'=>'synthetic.pdf','mime_type'=>'application/pdf','size_bytes'=>1,'sha256'=>hash('sha256',$ref),
+            'storage_disk'=>'synthetic_rc_qa','storage_path'=>'synthetic-only/'.$kind]);
+        $id=DB::table('incoming_invoices')->insertGetId(['company_id'=>$company,'partner_id'=>$party,'journal_id'=>$j,
+            'invoice_number'=>$ref,'document_id'=>$doc,'source_type'=>'synthetic_rc_qa','issue_date'=>'2026-10-28',
+            'service_date'=>$date,'currency'=>'EUR','net_amount'=>100,'tax_amount'=>0,'gross_amount'=>100,'status'=>'posted']);
+        DB::table('incoming_invoice_lines')->insert(['incoming_invoice_id'=>$id,'line_no'=>1,'description'=>'Synthetic RC line',
+            'quantity'=>1,'unit_price'=>100,'net_amount'=>100,'tax_rate'=>0,'tax_amount'=>0,'gross_amount'=>100,'tax_code_id'=>$in]);
+        return [$id,$j,$in,$out];
+    }
+
+    public function test_reverse_charge_sources_are_reconciled_once_in_tax_period(): void
+    {
+        $c=Company::create(['name'=>'Synthetic VAT RC','active'=>true])->id;
+        $actor=$this->actor($c,'rc-writer',['ledger.post','tax.read','tax.prepare']);
+        $y=DB::table('fiscal_years')->insertGetId(['company_id'=>$c,'year'=>2026,'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31','status'=>'open']);
+        $p=DB::table('accounting_periods')->insertGetId(['fiscal_year_id'=>$y,'period_no'=>11,'starts_on'=>'2026-11-01','ends_on'=>'2026-11-30','status'=>'open']);
+        $domestic=DB::table('partners')->insertGetId(['company_id'=>$c,'name'=>'Synthetic VAT partner 1']);
+        $eu=DB::table('partners')->insertGetId(['company_id'=>$c,'name'=>'Synthetic VAT partner 2']);
+        $eu2=DB::table('partners')->insertGetId(['company_id'=>$c,'name'=>'Synthetic VAT partner 3']);
+        [$out,$oj]=$this->invoice($c,$actor,$y,$p,$domestic,true,1,[220=>10000]);
+        [$in,$ij]=$this->invoice($c,$actor,$y,$p,$domestic,false,2,[220=>5000]);
+        [$rc,$rj,$ic,$oc]=$this->reverseChargeFixture($c,$actor,$y,$p,$eu,3,'eu-goods','DE');
+        [$service]=$this->reverseChargeFixture($c,$actor,$y,$p,$eu2,4,'eu-services','AT',10000);
+        [$local]=$this->reverseChargeFixture($c,$actor,$y,$p,$domestic,5,'domestic','SI',0);
+        $s=app(SyntheticVatRegister::class);
+        $r=$s->previewPeriod($c,$actor,'2026-11-01','2026-11-30');
+        $this->assertSame(['output'=>1,'input'=>4],$r['fixturePeriodScope']['invoiceCounts']);
+        $this->assertCount(5,$r['fixturePeriodScope']['journalIds']);
+        $this->assertCount(1,$r['registers']['input']);
+        $this->assertCount(3,$r['reverseCharge']['rows']);
+        $this->assertSame(30000,$r['reverseCharge']['totals']['baseCents']);
+        $this->assertSame(6600,$r['reverseCharge']['totals']['outputVatCents']);
+        $this->assertSame(3300,$r['reverseCharge']['totals']['deductibleVatCents']);
+        $this->assertSame(3300,$r['reverseCharge']['totals']['nonDeductibleVatCents']);
+        $this->assertSame(8800,$r['combinedVat']['outputVatCents']);
+        $this->assertSame(4400,$r['combinedVat']['deductibleVatCents']);
+        $this->assertSame(4400,$r['netVatCents']);
+        $this->assertSame(1100,$r['reverseCharge']['byKindAndCountry']['eu_goods_acquisition:DE']['deductibleVatCents']);
+        $this->assertSame(10000,$r['reverseCharge']['rows'][0]['projection']['supplierPayableCents']);
+        $this->assertFalse($r['submissionAllowed']);
+        $this->assertSame($r,$s->previewPeriod($c,$actor,'2026-11-01','2026-11-30'));
+        $this->assertSame(0,$s->previewPeriod($c,$actor,'2026-10-01','2026-10-31')['netVatCents']);
+        $this->assertSame(4400,$s->previewPeriod($c,$actor,'2026-10-01','2026-12-31')['netVatCents']);
+        // Wrong tax code and balanced but incorrect output tax must both block.
+        DB::table('journal_entries')->where('journal_id',$rj)->where('line_no',4)->update(['tax_code_id'=>$oc]);
+        $this->denied(fn()=>$s->previewPeriod($c,$actor,'2026-11-01','2026-11-30'));
+        DB::table('journal_entries')->where('journal_id',$rj)->where('line_no',4)->update(['tax_code_id'=>$ic]);
+        DB::table('journal_entries')->where('journal_id',$rj)->where('line_no',3)->update(['credit'=>'21.99']);
+        DB::table('journal_entries')->where('journal_id',$rj)->where('line_no',1)->update(['debit'=>'110.99']);
+        $this->denied(fn()=>$s->previewPeriod($c,$actor,'2026-11-01','2026-11-30'));
+        DB::table('journal_entries')->where('journal_id',$rj)->where('line_no',3)->update(['credit'=>'22.00']);
+        DB::table('journal_entries')->where('journal_id',$rj)->where('line_no',1)->update(['debit'=>'111.00']);
+        DB::table('incoming_invoices')->where('id',$rc)->update(['tax_amount'=>22]);
+        $this->denied(fn()=>$s->previewPeriod($c,$actor,'2026-11-01','2026-11-30'));
+        DB::table('incoming_invoices')->where('id',$rc)->update(['tax_amount'=>0]);
+        DB::table('partners')->where('id',$eu)->update(['country_code'=>'US']);
+        $this->denied(fn()=>$s->previewPeriod($c,$actor,'2026-11-01','2026-11-30'));
+        DB::table('partners')->where('id',$eu)->update(['country_code'=>'DE']);
+        $this->assertSame($r,$s->previewPeriod($c,$actor,'2026-11-01','2026-11-30'));
+        $this->assertDatabaseCount('journals',5);
+        $this->assertDatabaseCount('audit_logs',5);
+    }
+
     public function test_credit_notes_use_original_capacity_across_periods_and_deduction_codes(): void
     {
         $c=Company::create(['name'=>'Synthetic VAT credit','active'=>true])->id;
