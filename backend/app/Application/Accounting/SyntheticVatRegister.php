@@ -71,6 +71,12 @@ final class SyntheticVatRegister
             (bool)preg_match('/^SYN-VAT-J-[0-9]{1,12}$/D',$journal->number) &&
             !DB::table('journals')->where('reversal_of_id',$journal->id)->exists() &&
             !isset($seen['journal:'.$journal->id]));
+        // Historical posted sources may belong to a closed period, but never a foreign or inconsistent one.
+        $year=DB::table('fiscal_years')->where('id',$journal->fiscal_year_id)->where('company_id',$company)->first();
+        $period=DB::table('accounting_periods')->where('id',$journal->accounting_period_id)
+            ->where('fiscal_year_id',$journal->fiscal_year_id)->first();
+        $this->require($year!==null && $period!==null && $period->starts_on>=$year->starts_on &&
+            $period->ends_on<=$year->ends_on && $date>=$period->starts_on && $date<=$period->ends_on);
         $key=$direction.':'.$party->id.':'.$number;
         $this->require(!isset($seen[$key]));
         $seen[$key]=true;$seen['journal:'.$journal->id]=true;
@@ -121,7 +127,8 @@ final class SyntheticVatRegister
         foreach ($taxLedger as $rate=>$sum) $this->require(isset($buckets[$rate]) && $buckets[$rate]['vatCents']===$sum);
         ksort($buckets);
         return ['invoiceId'=>$id,'direction'=>$direction,'number'=>$number,'date'=>$date,'partnerId'=>(int)$party->id,
-            'journalId'=>(int)$journal->id,'journalNumber'=>$journal->number,'baseCents'=>$base,'vatCents'=>$vat,
+            'journalId'=>(int)$journal->id,'journalNumber'=>$journal->number,'fiscalYearId'=>(int)$year->id,
+            'accountingPeriodId'=>(int)$period->id,'baseCents'=>$base,'vatCents'=>$vat,
             'grossCents'=>$gross,'byRate'=>$buckets,'sourceLines'=>$sourceLines,'journalLines'=>$journalLines];
     }
 
