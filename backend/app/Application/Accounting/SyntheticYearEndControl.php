@@ -66,7 +66,9 @@ final class SyntheticYearEndControl
             $raw=DB::table('accounts')->where('company_id',$company)->get()->keyBy('id');
             foreach ($r['journalHistory'] as $journal) {
                 $this->require(!str_starts_with($journal['number'],'SYN-GL-REV-') || $journal['reversalOfId']!==null);
-                // Closing journals from another workflow must not be interpreted as ordinary operating profit.
+                // Reject the explicit QA closing marker; this contract expects pre-closing nominal balances.
+                $this->require(!DB::table('journals')->where('id',$journal['journalId'])
+                    ->where('document_ref','like','SYN-GL-CLOSE-%')->exists());
                 foreach ($journal['lines'] as $l) {
                     $this->require($l['partnerId']===null && $l['counterpartyRef']===null && $l['openItemRef']===null &&
                         $l['costCenterId']===null && $l['taxCodeId']===null);
@@ -95,7 +97,10 @@ final class SyntheticYearEndControl
             $this->require(count($closing)<=100 && count($opening)<=100);
             $body=['companyId'=>$company,'actorId'=>$actor,'sourceYearId'=>$sourceId,'targetYearId'=>$targetId,
                 'sourceStatus'=>$source->status,'closingDate'=>$source->ends_on,'openingDate'=>$next,
-                'targetPeriodId'=>(int)$first->id,'retainedAccountId'=>$retainedId,'sourceReportSnapshot'=>$r['snapshot'],
+                'targetPeriodId'=>(int)$first->id,'targetYearEnd'=>$target->ends_on,
+                'targetCalendarSnapshot'=>hash('sha256',json_encode(DB::table('accounting_periods')
+                    ->where('fiscal_year_id',$targetId)->orderBy('starts_on')->get(['id','starts_on','ends_on','status']),JSON_THROW_ON_ERROR)),
+                'retainedAccountId'=>$retainedId,'sourceReportSnapshot'=>$r['snapshot'],
                 'profitCents'=>$profit,'closingLines'=>$closing,'closingTotals'=>$closeTotals,
                 'openingLines'=>$opening,'openingTotals'=>$openTotals,
                 'syntheticOnly'=>true,'reviewOnly'=>true,'postingAllowed'=>false,'yearCloseAllowed'=>false,
