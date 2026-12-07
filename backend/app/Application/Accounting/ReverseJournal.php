@@ -29,7 +29,7 @@ final class ReverseJournal
                 (int) $original->company_id, (int) $original->fiscal_year_id,
                 (int) $original->accounting_period_id
             );
-            if ($postingDate < $period->starts_on || $postingDate > $period->ends_on) {
+            if ($postingDate < $original->posting_date || $postingDate < $period->starts_on || $postingDate > $period->ends_on) {
                 throw new \DomainException('Reversal posting date is outside the open accounting period.');
             }
             if (DB::table('journals')->where('company_id', $original->company_id)
@@ -40,6 +40,12 @@ final class ReverseJournal
             $lines = LedgerPostingGuard::journalEntries(
                 (int) $original->company_id, $journalId
             );
+            foreach ($lines as $line) {
+                if (($line->partner_id ?? null) !== null && ! DB::table('partners')
+                    ->where('id', $line->partner_id)->where('company_id', $original->company_id)->exists()) {
+                    throw new \DomainException('Foreign partner on journal reversal.');
+                }
+            }
             // The reversal must balance before any write, even if its source was edited.
             BalanceCalculator::assertBalanced(array_map(static fn ($line) => [
                 'debit' => $line->credit, 'credit' => $line->debit,
@@ -64,7 +70,7 @@ final class ReverseJournal
             ]);
 
             foreach ($lines as $line) {
-                DB::table('journal_entries')->insert([
+                $entry = [
                     'journal_id' => $reversalId,
                     'line_no' => $line->line_no,
                     'account_id' => $line->account_id,
@@ -77,7 +83,10 @@ final class ReverseJournal
                     'credit' => $line->debit,
                     'created_at' => now(),
                     'updated_at' => now(),
-                ]);
+                ];
+                // The original accounting-core-only schema predates partner_id.
+                if (property_exists($line, 'partner_id')) $entry['partner_id'] = $line->partner_id;
+                DB::table('journal_entries')->insert($entry);
             }
 
             $changed = DB::table('journals')->where('id', $journalId)
