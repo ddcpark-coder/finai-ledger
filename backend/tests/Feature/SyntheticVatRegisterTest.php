@@ -141,7 +141,10 @@ final class SyntheticVatRegisterTest extends TestCase
         $this->denied(fn()=>$s->preview(...$args));
         DB::table('journals')->where('id',$ij)->update(['status'=>'posted']);
         $this->assertSame($r,$s->preview(...$args));
+        DB::table('accounting_periods')->where('id',$p)->update(['status'=>'closed']);
+        $this->assertSame($r,$s->preview(...$args));
         $this->assertDatabaseCount('journals',2);
+        $this->assertDatabaseCount('audit_logs',2);
         config(['finai.synthetic_vat_register_enabled'=>false]);
         $this->denied(fn()=>$s->preview(...$args));
     }
