@@ -1401,6 +1401,27 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->denied(fn()=>$chain->createDraft($c->id,$actor->id,'quote',$partner,'980000000001','2026-11-10','2026-11-30',
             [['quantity'=>1,'unitCents'=>55000,'taxPermille'=>220]]));
         $this->openCrmQaFile();
+        $cases=app(\App\Application\CRM\SyntheticCrmCase::class);
+        $this->denied(fn()=>$cases->register($c->id,$actor->id,$deal,$foreign));
+        $this->denied(fn()=>$cases->register($c->id,$outsider->id,$deal,$partner));
+        $case=$cases->register($c->id,$actor->id,$deal,$partner);
+        $this->assertSame(1,$case['revision']);
+        $this->assertNull($case['contact']['email']);
+        $this->denied(fn()=>$cases->register($c->id,$actor->id,$deal,$partner));
+        $activity=$cases->change($c->id,$actor->id,$deal,$case['snapshot'],'activity.add','synthetic_task','2026-11-15');
+        $aid=(int)$activity['activities'][0]['id'];
+        $this->denied(fn()=>$cases->change($c->id,$actor->id,$deal,$case['snapshot'],'activity.add','synthetic_call','2026-11-16'));
+        $this->denied(fn()=>$cases->change($c->id,$actor->id,$deal,$activity['snapshot'],'activity.reschedule','','2026-02-30',$aid));
+        $rescheduled=$cases->change($c->id,$actor->id,$deal,$activity['snapshot'],'activity.reschedule','','2026-11-16',$aid);
+        $completed=$cases->change($c->id,$actor->id,$deal,$rescheduled['snapshot'],'activity.complete','','2026-11-16',$aid);
+        $this->assertSame('completed',$completed['activities'][0]['status']);
+        $this->denied(fn()=>$cases->change($c->id,$actor->id,$deal,$completed['snapshot'],'activity.complete','','2026-11-17',$aid));
+        $case=$cases->change($c->id,$actor->id,$deal,$completed['snapshot'],'communication.add','synthetic_email','2026-11-17');
+        $this->assertSame(5,$case['revision']);
+        $this->assertFalse($case['sent']);
+        $this->reopenCrmQaFile();
+        $this->assertSame($case,$cases->read($c->id,$actor->id,$deal));
+        $this->denied(fn()=>$cases->read($c->id,$outsider->id,$deal));
         config(['sanctum.stateful'=>['localhost']]);
         $this->withHeader('Origin','http://localhost');
         $url="/api/companies/{$c->id}/demo/crm/quote-from-opportunity";
@@ -1487,6 +1508,17 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $beforeReopen=$settlement->crmInvoiceSettlement($c->id,$actor->id,$iid,'2026-11-30');
         $this->reopenCrmQaFile();
         $this->assertSame($beforeReopen,$settlement->crmInvoiceSettlement($c->id,$actor->id,$iid,'2026-11-30'));
+        $history=$cases->invoiceHistory($c->id,$actor->id,$deal,$iid,'2026-11-30');
+        $this->assertSame($case['snapshot'],$history['caseSnapshot']);
+        $this->assertSame(1,$history['activityCount']);
+        $this->assertSame(1,$history['communicationCount']);
+        $this->assertSame('settled',$history['settlement']['status']);
+        $this->assertSame(0,$history['settlement']['remainingCents']);
+        $this->assertFalse($history['paymentAllowed']);
+        DB::table('crm_activities')->where('id',$aid)->update(['due_at'=>'2026-11-18 00:00:00']);
+        $this->denied(fn()=>$cases->invoiceHistory($c->id,$actor->id,$deal,$iid,'2026-11-30'));
+        DB::table('crm_activities')->where('id',$aid)->update(['due_at'=>'2026-11-16 00:00:00']);
+        $this->assertSame($history,$cases->invoiceHistory($c->id,$actor->id,$deal,$iid,'2026-11-30'));
         $settlementUrl="/api/companies/{$c->id}/demo/crm/invoices/{$iid}/settlement?asOf=2026-11-30";
         $this->getJson($settlementUrl)->assertOk()->assertJsonPath('data.status','settled')
             ->assertJsonPath('data.remainingCents',0)->assertJsonPath('data.bankConfirmed',false);
