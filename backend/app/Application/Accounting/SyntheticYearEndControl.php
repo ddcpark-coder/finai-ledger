@@ -2,8 +2,10 @@
 
 namespace App\Application\Accounting;
 
+use App\Domain\Accounting\BalanceCalculator;
 use DomainException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /** Read-only, simple synthetic GL control. Does not close, post or migrate balances. */
 final class SyntheticYearEndControl
@@ -28,12 +30,70 @@ final class SyntheticYearEndControl
         return ['debitCents'=>$d,'creditCents'=>$c];
     }
 
-    private function control(int $company,int $actor,int $sourceId,int $targetId,int $retainedId,?int $openingId): array
+    /** Unsettled, original full-value items only. No allocations or new subledger writes. */
+    private function subledger(int $company,array $r,array $accounts,object $raw): array
+    {
+        foreach (['qa_open_item_allocations','qa_open_item_reversals'] as $table)
+            if (Schema::hasTable($table))
+                $this->require(!DB::table($table)->where('company_id',$company)->exists());
+        $entries=[];
+        foreach ($r['journalHistory'] as $j) foreach ($j['lines'] as $l) {
+            $id=$l['accountId'];
+            if (!$raw[$id]->requires_open_item) continue;
+            $this->require(in_array($accounts[$id]['type'],['synthetic_receivable','synthetic_payable'],true) &&
+                $j['sourceStatus']==='posted' && $j['reversalOfId']===null && $l['partnerId']!==null &&
+                is_string($l['counterpartyRef']) && (bool)preg_match('/^SYN-PART-[1-9][0-9]{0,11}$/D',$l['counterpartyRef']) &&
+                is_string($l['openItemRef']) && (bool)preg_match('/^SYN-OI-[1-9][0-9]{0,11}$/D',$l['openItemRef']));
+            $entries[$l['entryId']]=$l+['postingDate'=>$j['postingDate'],'journalId'=>$j['journalId']];
+        }
+        $items=DB::table('open_items')->where('company_id',$company)->orderBy('id')->limit(101)->get();
+        $this->require($items->count()<=100 && $items->count()===count($entries));
+        $rows=[];$totals=[];$seen=[];
+        foreach ($items as $item) {
+            $entry=(int)$item->source_journal_entry_id;$l=$entries[$entry]??null;
+            $this->require($l!==null && !isset($seen[$entry]) &&
+                DB::table('open_items')->where('source_journal_entry_id',$entry)->count()===1 &&
+                $item->status==='open' && $item->currency==='EUR' && $item->partner_id!==null &&
+                (int)$item->partner_id===$l['partnerId'] && (int)$item->account_id===$l['accountId'] &&
+                $item->counterparty_ref===$l['counterpartyRef'] && $item->reference===$l['openItemRef']);
+            $partner=DB::table('partners')->where('id',$item->partner_id)->where('company_id',$company)->first();
+            $this->require($partner!==null && $partner->status==='active' && $partner->currency==='EUR' &&
+                $partner->country_code==='SI' && $partner->vat_id===null && $partner->tax_number===null &&
+                $partner->registration_number===null &&
+                $partner->name==='Synthetic VAT partner '.substr($item->counterparty_ref,9));
+            $due=$item->due_date;
+            $this->require(is_string($due) && (bool)preg_match('/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/D',$due) &&
+                checkdate((int)substr($due,5,2),(int)substr($due,8,2),(int)substr($due,0,4)) && $due>=$l['postingDate']);
+            foreach ([$item->original_amount,$item->open_amount] as $v)
+                $this->require((bool)preg_match('/^[0-9]{1,10}(?:\.[0-9]{1,2})?$/D',(string)$v));
+            $amount=BalanceCalculator::toCents($item->original_amount);
+            $receivable=$accounts[$l['accountId']]['type']==='synthetic_receivable';
+            $net=$l['debitCents']-$l['creditCents'];
+            $this->require($amount>0 && $amount===BalanceCalculator::toCents($item->open_amount) &&
+                $net===($receivable?$amount:-$amount));
+            $seen[$entry]=true;$id=$l['accountId'];
+            $totals[$id]=($totals[$id]??0)+$net;
+            $rows[]=['openItemId'=>(int)$item->id,'sourceEntryId'=>$entry,'sourceJournalId'=>$l['journalId'],
+                'accountId'=>$id,'accountCode'=>$accounts[$id]['code'],'partnerId'=>$l['partnerId'],
+                'counterpartyRef'=>$item->counterparty_ref,'reference'=>$item->reference,
+                'sourcePostingDate'=>$l['postingDate'],'dueDate'=>$due,'direction'=>$receivable?'receivable':'payable',
+                'openCents'=>$amount,'netCents'=>$net];
+        }
+        foreach ($accounts as $id=>$a) if ($raw[$id]->requires_open_item)
+            $this->require(($totals[$id]??0)===$a['closingDebitCents']-$a['closingCreditCents']);
+        ksort($totals,SORT_NUMERIC);
+        return ['items'=>$rows,'netByAccount'=>$totals,'receivableCents'=>array_sum(array_column(array_filter($rows,
+            fn($x)=>$x['direction']==='receivable'),'openCents')),
+            'payableCents'=>array_sum(array_column(array_filter($rows,fn($x)=>$x['direction']==='payable'),'openCents')),
+            'existingItemIdsRetained'=>true,'createsNewItems'=>false,'unsettledOnly'=>true];
+    }
+
+    private function control(int $company,int $actor,int $sourceId,int $targetId,int $retainedId,?int $openingId,bool $withItems=false): array
     {
         $this->require(app()->environment('local','testing') && config('finai.synthetic_ledger_reports_enabled',false) &&
             config('database.default')==='sqlite' && DB::connection()->getDriverName()==='sqlite' &&
             DB::connection()->getDatabaseName()===':memory:' && $sourceId!==$targetId);
-        return DB::transaction(function() use($company,$actor,$sourceId,$targetId,$retainedId,$openingId) {
+        return DB::transaction(function() use($company,$actor,$sourceId,$targetId,$retainedId,$openingId,$withItems) {
             $source=DB::table('fiscal_years')->where('company_id',$company)->where('id',$sourceId)->first();
             $target=DB::table('fiscal_years')->where('company_id',$company)->where('id',$targetId)->first();
             $this->require($source!==null && $target!==null && in_array($source->status,['open','closed'],true) &&
@@ -57,20 +117,21 @@ final class SyntheticYearEndControl
             $first=DB::table('accounting_periods')->where('fiscal_year_id',$targetId)->orderBy('starts_on')->first();
             $this->require($first!==null && $first->starts_on===$next && $first->status==='open');
             $this->require(!DB::table('accounting_periods')->where('fiscal_year_id',$targetId)->where('status','!=','open')->exists());
-            // Do not silently drop subledger balances or analytical dimensions. This slice is GL-only.
-            $this->require(!DB::table('open_items')->where('company_id',$company)->exists());
+            if (!$withItems) $this->require(!DB::table('open_items')->where('company_id',$company)->exists());
             $accounts=[];
             foreach ($r['trialBalance'] as $a) $accounts[$a['accountId']]=$a;
             $retained=$accounts[$retainedId]??null;
             $this->require($retained!==null && $retained['group']==='equity' && $retained['type']==='synthetic_equity');
             $raw=DB::table('accounts')->where('company_id',$company)->get()->keyBy('id');
+            $subledger=$withItems?$this->subledger($company,$r,$accounts,$raw):null;
             foreach ($r['journalHistory'] as $journal) {
                 $this->require(!str_starts_with($journal['number'],'SYN-GL-REV-') || $journal['reversalOfId']!==null);
                 // Reject the explicit QA closing marker; this contract expects pre-closing nominal balances.
                 $this->require(!DB::table('journals')->where('id',$journal['journalId'])
                     ->where('document_ref','like','SYN-GL-CLOSE-%')->exists());
                 foreach ($journal['lines'] as $l) {
-                    $this->require($l['partnerId']===null && $l['counterpartyRef']===null && $l['openItemRef']===null &&
+                    $itemLine=$withItems && $raw[$l['accountId']]->requires_open_item;
+                    $this->require(($itemLine || ($l['partnerId']===null && $l['counterpartyRef']===null && $l['openItemRef']===null)) &&
                         $l['costCenterId']===null && $l['taxCodeId']===null);
                 }
             }
@@ -78,7 +139,9 @@ final class SyntheticYearEndControl
             foreach ($accounts as $id=>$a) {
                 $net=$a['closingDebitCents']-$a['closingCreditCents'];
                 if ($net===0 && $id!==$retainedId) continue;
-                $this->require($raw[$id]->active && $raw[$id]->postable && !$raw[$id]->requires_open_item);
+                $this->require($raw[$id]->active && $raw[$id]->postable &&
+                    (!$raw[$id]->requires_open_item || ($withItems && isset($subledger['netByAccount'][$id]) &&
+                        $subledger['netByAccount'][$id]===$net)));
                 if (in_array($a['group'],['revenue','expense'],true)) {
                     $closing[]=$this->line($a,-$net);$profit-=$net;
                 } else {
@@ -105,6 +168,10 @@ final class SyntheticYearEndControl
                 'openingLines'=>$opening,'openingTotals'=>$openTotals,
                 'syntheticOnly'=>true,'reviewOnly'=>true,'postingAllowed'=>false,'yearCloseAllowed'=>false,
                 'subledgerCarryForwardSupported'=>false,'officialStatements'=>false];
+            if ($withItems) {
+                $body['subledgerCarryForwardSupported']=true;
+                $body['subledger']=$subledger;
+            }
             $plan=$body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
             if ($openingId===null) {
                 $this->require($targetReport['journalHistory']===[]);
@@ -136,6 +203,18 @@ final class SyntheticYearEndControl
     public function preview(int $company,int $actor,int $sourceId,int $targetId,int $retainedId): array
     {
         return $this->control($company,$actor,$sourceId,$targetId,$retainedId,null);
+    }
+
+    public function previewWithOpenItems(int $company,int $actor,int $sourceId,int $targetId,int $retainedId): array
+    {
+        return $this->control($company,$actor,$sourceId,$targetId,$retainedId,null,true);
+    }
+
+    public function verifyOpeningWithOpenItems(int $company,int $actor,int $sourceId,int $targetId,int $retainedId,int $openingId,string $expected): array
+    {
+        $r=$this->control($company,$actor,$sourceId,$targetId,$retainedId,$openingId,true);
+        $this->require(hash_equals($r['plan']['snapshot'],$expected));
+        return $r+['fixtureSubledgerMatched'=>true];
     }
 
     public function verifyOpening(int $company,int $actor,int $sourceId,int $targetId,int $retainedId,int $openingId,string $expected): array

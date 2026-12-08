@@ -52,6 +52,83 @@ final class SyntheticYearEndControlTest extends TestCase
         return $id;
     }
 
+    public function test_unsettled_subledger_carry_forward_reconciles_without_duplicate_items(): void
+    {
+        $c=Company::create(['name'=>'Synthetic ledger report 3','country_code'=>'SI','active'=>true])->id;
+        $u=$this->actor($c,'subledger-writer',['ledger.read','ledger.post','ledger.close_period']);
+        $years=[];$periods=[];
+        foreach ([2026,2027] as $year) {
+            $years[]=DB::table('fiscal_years')->insertGetId(['company_id'=>$c,'year'=>$year,
+                'starts_on'=>$year.'-01-01','ends_on'=>$year.'-12-31','status'=>'open']);
+            $periods[]=DB::table('accounting_periods')->insertGetId(['fiscal_year_id'=>end($years),
+                'period_no'=>1,'starts_on'=>$year.'-01-01','ends_on'=>$year.'-12-31','status'=>'open']);
+        }
+        [$y,$next]=$years;[$p,$np]=$periods;$a=[];
+        foreach (['receivable','payable','equity','revenue','expense'] as $i=>$type) {
+            $code=(string)(2000+$i);
+            $a[$type]=DB::table('accounts')->insertGetId(['company_id'=>$c,'code'=>$code,
+                'name'=>'Synthetic account '.$code,'type'=>'synthetic_'.$type,
+                'requires_open_item'=>in_array($type,['receivable','payable'],true)]);
+        }
+        $items=[];$entries=[];
+        foreach ([[1,100,'receivable'],[2,80,'receivable'],[3,70,'payable']] as [$seq,$amount,$type]) {
+            $party=DB::table('partners')->insertGetId(['company_id'=>$c,'name'=>'Synthetic VAT partner '.$seq]);
+            $receivable=$type==='receivable';
+            $j=$this->journal($c,$u,$y,$p,$seq,'2026-12-01',
+                $receivable?[[$a[$type],$amount,0],[$a['revenue'],0,$amount]]:
+                    [[$a[$type],0,$amount],[$a['expense'],$amount,0]],null,false);
+            $entry=DB::table('journal_entries')->where('journal_id',$j)->where('line_no',1)->value('id');
+            $entries[]=$entry;
+            DB::table('journal_entries')->where('id',$entry)->update(['partner_id'=>$party,
+                'counterparty_ref'=>'SYN-PART-'.$seq,'open_item_ref'=>'SYN-OI-'.$seq]);
+            app(PostJournal::class)->execute($j,$u);
+            $items[]=DB::table('open_items')->insertGetId(['company_id'=>$c,'account_id'=>$a[$type],'partner_id'=>$party,
+                'source_journal_entry_id'=>$entry,'counterparty_ref'=>'SYN-PART-'.$seq,'reference'=>'SYN-OI-'.$seq,
+                'due_date'=>'2027-01-15','original_amount'=>$amount,'open_amount'=>$amount,'currency'=>'EUR','status'=>'open']);
+        }
+        DB::table('accounting_periods')->where('id',$p)->update(['status'=>'closed']);
+        DB::table('fiscal_years')->where('id',$y)->update(['status'=>'closed']);
+        $s=app(SyntheticYearEndControl::class);$args=[$c,$u,$y,$next,$a['equity']];
+        $this->denied(fn()=>$s->preview(...$args));
+        $r=$s->previewWithOpenItems(...$args);
+        $this->assertSame(11000,$r['profitCents']);
+        $this->assertSame(18000,$r['subledger']['receivableCents']);
+        $this->assertSame(7000,$r['subledger']['payableCents']);
+        $this->assertSame($items,array_column($r['subledger']['items'],'openItemId'));
+        $this->assertSame($entries,array_column($r['subledger']['items'],'sourceEntryId'));
+        $this->assertSame(['debitCents'=>18000,'creditCents'=>18000],$r['openingTotals']);
+        $this->assertCount(3,$r['openingLines']);
+        $this->assertTrue($r['subledger']['existingItemIdsRetained']);
+        $this->assertFalse($r['subledger']['createsNewItems']);
+        $this->assertSame($r,$s->previewWithOpenItems(...$args));
+        DB::table('open_items')->where('id',$items[0])->update(['open_amount'=>99]);
+        $this->denied(fn()=>$s->previewWithOpenItems(...$args));
+        DB::table('open_items')->where('id',$items[0])->update(['open_amount'=>100]);
+        DB::table('open_items')->where('id',$items[1])->update(['source_journal_entry_id'=>$entries[0]]);
+        $this->denied(fn()=>$s->previewWithOpenItems(...$args));
+        DB::table('open_items')->where('id',$items[1])->update(['source_journal_entry_id'=>$entries[1]]);
+        $this->assertSame($r,$s->previewWithOpenItems(...$args));
+        // A single aggregate opening journal represents the same existing subledger, not new invoices.
+        $opening=$this->journal($c,$u,$next,$np,4,'2027-01-01',
+            [[$a['receivable'],180,0],[$a['payable'],0,70],[$a['equity'],0,110]],'SYN-GL-OPEN-'.$y);
+        $v=$s->verifyOpeningWithOpenItems(...[...$args,$opening,$r['snapshot']]);
+        $this->assertTrue($v['fixtureSubledgerMatched']);
+        $this->assertSame($r,$v['plan']);
+        DB::table('open_items')->where('id',$items[0])->update(['due_date'=>'2027-01-16']);
+        $this->denied(fn()=>$s->verifyOpeningWithOpenItems(...[...$args,$opening,$r['snapshot']]));
+        DB::table('open_items')->where('id',$items[0])->update(['due_date'=>'2027-01-15']);
+        // Wrong account distribution still balances, but must fail reconciliation.
+        DB::table('journal_entries')->where('journal_id',$opening)->where('line_no',2)->update(['credit'=>71]);
+        DB::table('journal_entries')->where('journal_id',$opening)->where('line_no',3)->update(['credit'=>109]);
+        $this->denied(fn()=>$s->verifyOpeningWithOpenItems(...[...$args,$opening,$r['snapshot']]));
+        DB::table('journal_entries')->where('journal_id',$opening)->where('line_no',2)->update(['credit'=>70]);
+        DB::table('journal_entries')->where('journal_id',$opening)->where('line_no',3)->update(['credit'=>110]);
+        $this->assertSame($v,$s->verifyOpeningWithOpenItems(...[...$args,$opening,$r['snapshot']]));
+        $this->assertDatabaseCount('open_items',3);
+        $this->assertDatabaseCount('journals',4);
+        $this->assertDatabaseCount('audit_logs',4);
+    }
+
     public function test_profit_transfer_and_exact_opening_verification(): void
     {
         $c=Company::create(['name'=>'Synthetic ledger report 1','country_code'=>'SI','active'=>true])->id;
