@@ -151,6 +151,25 @@ final class SyntheticTravelClaims
             $r=$this->report($company,$claimant,$year,$input['end']);
             $this->member($company,$claimant,'projects.time');
             $p=$this->plan($company,$claimant,$year,$r,$input);$hash=$this->hash($p);$ref=$p['input']['reference'];
+            // A known order cannot be bypassed by calling the standalone claim service.
+            if (Schema::hasTable('qa_travel_orders')) {
+                $order=DB::table('qa_travel_orders')->where('company_id',$company)->where('reference',$ref)->first();
+                if ($order!==null) {
+                    $op=json_decode($order->plan,true,32,JSON_THROW_ON_ERROR);
+                    $this->require(is_array($op) && $this->hash($op)===$order->snapshot && $order->status==='approved' &&
+                        (int)$order->claimant_id===$claimant && $op['claimantId']===$claimant && $op['companyId']===$company &&
+                        $op['yearId']===$year && $order->decider_id!==null && (int)$order->decider_id!==$claimant &&
+                        $order->decision_date!==null && $order->decision_date>=$op['input']['requestedDate'] &&
+                        $order->decision_date<$op['input']['start'] && $input['start']===$op['input']['start'] &&
+                        $input['end']===$op['input']['end'] && $input['distanceMeters']<=$op['input']['maxDistanceMeters'] &&
+                        $p['totalCents']<=$op['input']['budgetCents'] && $p['advancedCents']<=$op['input']['budgetCents'] &&
+                        ($p['advanceEvidence']===null || $p['advanceEvidence']['postingDate']>=$order->decision_date));
+                    $this->require(DB::table('audit_logs')->where('company_id',$company)->where('actor_user_id',$order->decider_id)
+                        ->where('entity_type','synthetic_travel_order')->where('entity_id',$ref)->where('event_type','synthetic_travel_order.decided')
+                        ->where('metadata',json_encode(['snapshot'=>$order->snapshot,'decision'=>'approved',
+                            'decisionDate'=>$order->decision_date],JSON_THROW_ON_ERROR))->count()===1);
+                }
+            }
             $existing=DB::table('qa_travel_claims')->where('company_id',$company)->where('reference',$ref)->first();
             if ($existing!==null) {
                 $this->require($action==='submit' && hash_equals($hash,$expected) && (int)$existing->claimant_id===$claimant &&
@@ -219,6 +238,48 @@ final class SyntheticTravelClaims
                 ->update(['status'=>'approved','approver_id'=>$actor,'updated_at'=>now()]);
             $this->audit($company,$actor,'synthetic_travel.approved',$row->reference,$expected);
             return ['claimId'=>$id,'status'=>'approved','snapshot'=>$expected,'replayed'=>false,'postingAllowed'=>false];
+        });
+    }
+
+    /** Verify full, independently posted bank settlement; no payment execution. */
+    public function settlement(int $company,int $actor,int $year,string $end,int $id,int $bank): array
+    {
+        return DB::transaction(function() use($company,$actor,$year,$end,$id,$bank) {
+            $matched=$this->reconcile($company,$actor,$year,$end,$id);
+            [$row,$p,$r]=$this->load($company,$actor,$year,$end,$id);
+            $this->member($company,$actor,'bank.read');
+            $this->account($company,$bank,'synthetic_bank');
+            $this->require($matched['status']==='journal_matched');
+            $journals=array_column($r['journalHistory'],null,'journalId');
+            $claim=$journals[$matched['journalId']];
+            $due=$p['payableCents'];$refund=$p['refundDueCents'];
+            $ref=$row->reference;
+            $matches=DB::table('journals')->where('company_id',$company)
+                ->whereIn('document_ref',[$ref.'-PAY',$ref.'-REFUND'])->limit(2)->get();
+            $this->require($matches->count()<=1);
+            $settledId=null;$status=$due>0?'awaiting_payment':($refund>0?'awaiting_refund':'balanced');
+            if ($matches->count()===1) {
+                $m=$matches[0];$j=$journals[(int)$m->id]??null;
+                $this->require(($due>0 && $m->document_ref===$ref.'-PAY') ||
+                    ($refund>0 && $m->document_ref===$ref.'-REFUND'));
+                $this->require($j!==null && $j['sourceStatus']==='posted' && $j['reversalOfId']===null &&
+                    $j['postingDate']>=$claim['postingDate'] && count($j['lines'])===2);
+                $expected=$due>0?[$this->line($p['input']['payableAccountId'],$due),$this->line($bank,-$due)]:
+                    [$this->line($bank,$refund),$this->line($p['input']['advanceAccountId'],-$refund)];
+                $actual=[];
+                foreach ($j['lines'] as $l) {
+                    $this->clean($l);$this->require(!isset($actual[$l['accountId']]));
+                    $actual[$l['accountId']]=$this->line($l['accountId'],$l['debitCents']-$l['creditCents']);
+                }
+                foreach ($expected as $l) $this->require(($actual[$l['accountId']]??null)===$l);
+                $settledId=$j['journalId'];$status='settlement_matched';
+            }
+            $body=['companyId'=>$company,'actorId'=>$actor,'claimId'=>$id,'claimJournalId'=>$matched['journalId'],
+                'settlementJournalId'=>$settledId,'status'=>$status,'bankAccountId'=>$bank,
+                'remainingPayableCents'=>$settledId===null?$due:0,'remainingRefundCents'=>$settledId===null?$refund:0,
+                'claimSnapshot'=>$row->snapshot,'ledgerSnapshot'=>$r['snapshot'],'syntheticOnly'=>true,
+                'bankStatementVerified'=>false,'paymentAllowed'=>false,'postingAllowed'=>false];
+            return $body+['snapshot'=>$this->hash($body)];
         });
     }
 

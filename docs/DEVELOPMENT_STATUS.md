@@ -409,3 +409,9 @@ PR #309 all 16 workflows PASS; merged 5b1a88a3ffdc39add06e1932eb8dfa5d8dad902d. 
 
 ## Package 06 candidate — travel expense claim workflow
 Bounded synthetic mileage, daily allowance, receipt references and source-bound advance, persistent in-memory fixture submission and independent approval, snapshot/audit replay, exact independently posted journal reconciliation. Existing QA permissions reused, no statutory rate claims, real attachments, actual payment/refund, prior travel-order approval, production API/UI or hosted migration. Targeted integration test pending CI. Next travel order workflow, settlement and UI; package 07 HR/payroll after bounded QA. Dot #280 stays unmerged. No manual action.
+
+## Package 06 — verified travel claim release 2026-12-08
+PR #310 foundation 48034870750 and artifact 48034870855 PASS; merged be7eb9a47a15064939830b5ffd0a058ff6b40e03. Push 48035185853 promotion job 147370327230 actual FINAI_API_STAGE/PROMOTE=PASS. No operator action.
+
+## Package 06 candidate — pre-trip orders and full settlement control
+Isolated synthetic order request, independent approve/reject, approved distance/budget/date constraints, linked claim via order service and exact bank settlement evidence for full reimbursement or excess advance refund. Legacy standalone claims remain, approved-reference direct submission checks constraints but does not automatically link order; unify before production. Declared dates and rates only, no real attachments, bank action, actual journal posting or hosted migration. Targeted integration tests pending CI. Next travel UI and package 07 HR/payroll. Dot #280 stays unmerged. No manual action.

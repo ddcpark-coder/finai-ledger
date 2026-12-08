@@ -57,10 +57,11 @@ final class SyntheticLedgerReportsTest extends TestCase
     {
         $this->artisan('migrate',['--path'=>'tests/fixtures/travel-migrations/2026_12_08_000001_create_qa_travel_claims.php',
             '--force'=>true])->assertExitCode(0);
+        $this->artisan('migrate',['--path'=>'tests/fixtures/travel-migrations/2026_12_08_000002_create_qa_travel_orders.php','--force'=>true])->assertExitCode(0);
         $c=Company::create(['name'=>'Synthetic ledger report 10','country_code'=>'SI','active'=>true])->id;
         $other=Company::create(['name'=>'Synthetic ledger report 11','country_code'=>'SI','active'=>true])->id;
         $u=$this->actor($c,'travel-claimant',['ledger.read','ledger.post','projects.time','procurement.approve']);
-        $approver=$this->actor($c,'travel-approver',['ledger.read','ledger.post','procurement.approve']);
+        $approver=$this->actor($c,'travel-approver',['ledger.read','ledger.post','procurement.approve','bank.read']);
         $foreign=$this->actor($other,'travel-foreign',['ledger.read','ledger.post','procurement.approve']);
         $y=DB::table('fiscal_years')->insertGetId(['company_id'=>$c,'year'=>2026,'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31','status'=>'open']);
         $p=DB::table('accounting_periods')->insertGetId(['fiscal_year_id'=>$y,'period_no'=>1,'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31','status'=>'open']);
@@ -80,6 +81,27 @@ final class SyntheticLedgerReportsTest extends TestCase
                 ['reference'=>'SYN-REC-2','kind'=>'parking','cents'=>500]],
             'expenseAccountId'=>$expense,'advanceAccountId'=>$advance,'payableAccountId'=>$payable,'advanceJournalId'=>$j];
         $s=app(\App\Application\Accounting\SyntheticTravelClaims::class);
+        $orders=app(\App\Application\Accounting\SyntheticTravelOrders::class);
+        $order=['reference'=>'SYN-TRIP-1','requestedDate'=>'2026-10-30','start'=>'2026-11-02','end'=>'2026-11-03',
+            'destinationToken'=>'SYN-DEST-1','purposeToken'=>'SYN-PURPOSE-1','maxDistanceMeters'=>250000,'budgetCents'=>20500];
+        $o=$orders->request($c,$u,$y,$order);
+        $oid=$orders->request($c,$u,$y,$order,'request',$o['snapshot'])['orderId'];
+        $this->assertTrue($orders->request($c,$u,$y,$order,'request',$o['snapshot'])['replayed']);
+        $this->denied(fn()=>$s->submit($c,$u,$y,$input));
+        $this->denied(fn()=>$orders->claim($c,$u,$y,$oid,$input));
+        $this->denied(fn()=>$orders->decide($c,$u,$y,$oid,'2026-10-31','approved',$o['snapshot']));
+        $this->denied(fn()=>$orders->decide($c,$approver,$y,$oid,'2026-11-02','approved',$o['snapshot']));
+        $this->assertFalse($orders->decide($c,$approver,$y,$oid,'2026-10-31','approved',$o['snapshot'])['replayed']);
+        $this->assertTrue($orders->decide($c,$approver,$y,$oid,'2026-10-31','approved',$o['snapshot'])['replayed']);
+        $this->denied(fn()=>$orders->claim($c,$u,$y,$oid,array_replace($input,['distanceMeters'=>250001])));
+        $this->denied(fn()=>$orders->claim($c,$u,$y,$oid,array_replace($input,['dailyCents'=>2001])));
+        $rejected=array_replace($order,['reference'=>'SYN-TRIP-4']);
+        $rp=$orders->request($c,$u,$y,$rejected);
+        $rid=$orders->request($c,$u,$y,$rejected,'request',$rp['snapshot'])['orderId'];
+        $orders->decide($c,$approver,$y,$rid,'2026-10-31','rejected',$rp['snapshot']);
+        $ri=array_replace($input,['reference'=>'SYN-TRIP-4','advanceJournalId'=>null]);
+        $this->denied(fn()=>$orders->claim($c,$u,$y,$rid,$ri));
+        $this->denied(fn()=>$s->submit($c,$u,$y,$ri));
         $r=$s->submit($c,$u,$y,$input);
         $this->assertSame(10000,$r['mileageCents']);
         $this->assertSame(4000,$r['dailyAllowanceCents']);
@@ -90,7 +112,9 @@ final class SyntheticLedgerReportsTest extends TestCase
         $this->assertDatabaseCount('qa_travel_claims',0);
         $this->denied(fn()=>$s->submit($c,$u,$y,$input,'submit',str_repeat('0',64)));
         $this->denied(fn()=>$s->submit($c,$u,$y,array_replace($input,['advanceJournalId'=>null])));
-        $id=$s->submit($c,$u,$y,$input,'submit',$r['snapshot'])['claimId'];
+        $linked=$orders->claim($c,$u,$y,$oid,$input);
+        $id=$orders->claim($c,$u,$y,$oid,$input,'submit',$linked['snapshot'])['claimId'];
+        $this->assertTrue($orders->claim($c,$u,$y,$oid,$input,'submit',$linked['snapshot'])['replayed']);
         $this->assertTrue($s->submit($c,$u,$y,$input,'submit',$r['snapshot'])['replayed']);
         $this->denied(fn()=>$s->submit($c,$u,$y,array_replace($input,['reference'=>'SYN-TRIP-2','advanceJournalId'=>null])));
         $this->denied(fn()=>$s->approve($c,$u,$y,'2026-11-03',$id,$r['snapshot']));
@@ -112,6 +136,23 @@ final class SyntheticLedgerReportsTest extends TestCase
         DB::table('journal_entries')->where('journal_id',$posted)->where('line_no',2)->update(['credit'=>100]);
         DB::table('journal_entries')->where('journal_id',$posted)->where('line_no',3)->update(['credit'=>105]);
         $this->assertSame($matched,$s->reconcile($c,$approver,$y,'2026-11-04',$id));
+        $waiting=$s->settlement($c,$approver,$y,'2026-11-04',$id,$bank);
+        $this->assertSame('awaiting_payment',$waiting['status']);
+        $this->assertSame(10500,$waiting['remainingPayableCents']);
+        $payment=$this->journal($c,$approver,$y,$p,4,'2026-11-05',[[$payable,105,0],[$bank,0,105]],false);
+        DB::table('journals')->where('id',$payment)->update(['document_ref'=>'SYN-TRIP-1-PAY']);
+        app(PostJournal::class)->execute($payment,$approver);
+        $paid=$s->settlement($c,$approver,$y,'2026-11-05',$id,$bank);
+        $this->assertSame('settlement_matched',$paid['status']);
+        $this->assertSame(0,$paid['remainingPayableCents']);
+        $this->assertSame($payment,$paid['settlementJournalId']);
+        $this->assertFalse($paid['bankStatementVerified']);
+        DB::table('journal_entries')->where('journal_id',$payment)->where('line_no',1)->update(['debit'=>104]);
+        DB::table('journal_entries')->where('journal_id',$payment)->where('line_no',2)->update(['credit'=>104]);
+        $this->denied(fn()=>$s->settlement($c,$approver,$y,'2026-11-05',$id,$bank));
+        DB::table('journal_entries')->where('journal_id',$payment)->where('line_no',1)->update(['debit'=>105]);
+        DB::table('journal_entries')->where('journal_id',$payment)->where('line_no',2)->update(['credit'=>105]);
+        $this->assertSame($paid,$s->settlement($c,$approver,$y,'2026-11-05',$id,$bank));
         $j2=$this->journal($c,$u,$y,$p,3,'2026-11-05',[[$advance,100,0],[$bank,0,100]],false);
         DB::table('journals')->where('id',$j2)->update(['document_ref'=>'SYN-TRIP-3-ADV']);
         app(PostJournal::class)->execute($j2,$u);
@@ -120,10 +161,25 @@ final class SyntheticLedgerReportsTest extends TestCase
         $this->assertSame(2000,$refund['totalCents']);
         $this->assertSame(8000,$refund['refundDueCents']);
         $this->assertSame(0,$refund['payableCents']);
-        $this->assertDatabaseCount('qa_travel_claims',1);
+        $refundInput=array_replace($input,['reference'=>'SYN-TRIP-3','start'=>'2026-11-06',
+            'end'=>'2026-11-06','distanceMeters'=>0,'receipts'=>[],'advanceJournalId'=>$j2]);
+        $refundId=$s->submit($c,$u,$y,$refundInput,'submit',$refund['snapshot'])['claimId'];
+        $s->approve($c,$approver,$y,'2026-11-06',$refundId,$refund['snapshot']);
+        $expenseJ=$this->journal($c,$approver,$y,$p,5,'2026-11-07',[[$expense,20,0],[$advance,0,20]],false);
+        DB::table('journals')->where('id',$expenseJ)->update(['document_ref'=>'SYN-TRIP-3-CLAIM']);
+        app(PostJournal::class)->execute($expenseJ,$approver);
+        $this->assertSame(8000,$s->settlement($c,$approver,$y,'2026-11-07',$refundId,$bank)['remainingRefundCents']);
+        $refundJ=$this->journal($c,$approver,$y,$p,6,'2026-11-08',[[$bank,80,0],[$advance,0,80]],false);
+        DB::table('journals')->where('id',$refundJ)->update(['document_ref'=>'SYN-TRIP-3-REFUND']);
+        app(PostJournal::class)->execute($refundJ,$approver);
+        $returned=$s->settlement($c,$approver,$y,'2026-11-08',$refundId,$bank);
+        $this->assertSame('settlement_matched',$returned['status']);
+        $this->assertSame(0,$returned['remainingRefundCents']);
+        $this->assertDatabaseCount('qa_travel_claims',2);
         $this->assertDatabaseCount('qa_travel_receipts',2);
-        $this->assertDatabaseCount('journals',3);
-        $this->assertDatabaseCount('audit_logs',5);
+        $this->assertDatabaseCount('qa_travel_orders',2);
+        $this->assertDatabaseCount('journals',6);
+        $this->assertDatabaseCount('audit_logs',15);
         config(['finai.synthetic_ledger_reports_enabled'=>false]);
         $this->denied(fn()=>$s->reconcile($c,$approver,$y,'2026-11-04',$id));
     }
