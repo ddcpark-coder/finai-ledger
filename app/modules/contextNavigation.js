@@ -24,7 +24,8 @@ export const contextNavigation = {
     {label:"Glavna knjiga",children:["Promet","Kartice kontov","Saldo"]},
     {label:"Kontni načrt",children:["Konti","Skupine","Mappingi"]},
     {label:"Obdobja",children:["Odprto","Zaklenjeno","Zaključevanje"]},
-    {label:"Stroškovna mesta",children:["Pregled","Analitika","Nastavitve"]}
+    {label:"Stroškovna mesta",children:["Pregled","Analitika","Nastavitve"]},
+    {label:"Osnovna sredstva",children:["Register","Amortizacija","Inventura","Izločitve"]}
   ],
   "Banka":[
     {label:"Pregled",children:["Računi","Stanje","Napoved"]},
