@@ -1,0 +1,12 @@
+# Paket 03/20 – prenos preostankov poravnanih postavk (QA)
+
+## Pogodba
+SyntheticYearEndControl::previewWithSettlements in verifyOpeningWithSettlements razširita prejšnji način neporavnanih postavk. Zahtevata obstoječi izolirani in privzeto izključeni zastavici za poročila in poravnave, SQLite :memory:, ledger.read, ledger.close_period in ledger.post ter obstoječe tenant/MFA kontrole. Obstoječi testni tabeli alokacij in razveljavitev morata obstajati. Brez novih migracij.
+
+SyntheticOpenItemSettlement::yearEndEvidence ponovno uporabi obstoječe kontrole izvornih postavk, plačil in zgodovine. Za največ 100 postavk, 100 plačil in 200 alokacij preveri popoln nabor alokacij podjetja, SHA256, identiteto in datum obeh virov, konto, nasprotno stranko, smer, znesek in veljavno obdobje alokacije. Vsako plačilo mora biti v celoti alocirano do zaključnega datuma. LedgerReports prepozna namenski sintetični oznaki SYN-INV in SYN-PAY samo za nestornirane knjižene temeljnice z obstoječim sintetičnim opisom. Plačilo ima natanko dve knjižni vrstici, saldakontni konto in nasprotni bančni konto, enak znesek in preverjenega partnerja. Vsaka odprta postavka je vezana na izvorno knjižbo in originalni znesek. Preostanek izhaja iz preverjenih alokacij, ne iz poljubno spremenjenega open_amount.
+
+## Otvoritev
+Preostanki posameznih postavk po kontih se morajo natančno ujemati z zaključnim neto saldom glavne knjige. V celoti poravnane postavke ostanejo v kontrolni evidenci z ničelnim preostankom, vendar ničesar ne prispevajo k otvoritvi. Obstoječi ID ostanejo, brez ponovnega ustvarjanja ali spreminjanja open_items. Glavna knjiga prenese samo agregirane bilančne salde. Dokaz SHA256 vključuje izvor, plačila, alokacije in preostanke. Ponovno preverjanje neodvisne otvoritvene temeljnice zavrne neusklajene evidence. Ne izvrši zaključka, knjiženja ali dejanske migracije.
+
+## Ciljni scenarij
+Terjatvi 100 in 80 EUR, obveznost 70 EUR; plačila 60, 80 in 40 EUR. Preostanki 40, 0 in 30 EUR; denarna sredstva 100 EUR; rezultat 110 EUR. Otvoritev 140 EUR na vsaki strani. Test vključuje delno in polno poravnavo, spremenjen zapis alokacije, ponovljivost in nespremenjeno število postavk. CI pred združitvijo. Ne podpira nealokiranih plačil, razveljavitev alokacij, storniranih virov, prenosa postavk iz starejših let ali večvalutnosti in ne dokazuje nadaljnjega produkcijskega zapiranja po otvoritvi. Naslednji sklop: razmejitve, stroškovna mesta in FX v okviru paketa 03. Brez realnih podatkov in posegov v druge projekte.
