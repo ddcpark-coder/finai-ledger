@@ -95,15 +95,63 @@ final class SyntheticFixedAssets
     {
         $asset=$p['assetAccountId'];$contra=$p['contraAccountId'];
         $expected=array_column($p['schedule'],null,'reference');
-        $posted=[];$actual=0;$gross=0;
+        $posted=[];$actual=0;$gross=0;$disposal=null;
         foreach ($r['journalHistory'] as $j) {
             $relevant=array_values(array_filter($j['lines'],fn($l)=>in_array($l['accountId'],[$asset,$contra],true)));
             if ($relevant===[]) continue;
-            $this->require(count($relevant)===1);
+            $this->require($disposal===null);
             if ($j['journalId']===$p['sourceJournal']['journalId']) {
                 $this->require($j===$p['sourceJournal']);$gross+=$p['grossCents'];continue;
             }
             $ref=DB::table('journals')->where('company_id',$company)->where('id',$j['journalId'])->value('document_ref');
+            if (in_array($ref,[$p['reference'].'-WRITE-OFF',$p['reference'].'-SALE'],true)) {
+                $date=$j['postingDate'];
+                $this->require($date>=$p['acquisitionDate'] &&
+                    $this->date($date)->modify('last day of this month')->format('Y-m-d')===$date &&
+                    $j['sourceStatus']==='posted' && $j['reversalOfId']===null &&
+                    DB::table('journals')->where('company_id',$company)->where('document_ref',$ref)->count()===1);
+                $dueThrough=0;
+                foreach ($p['schedule'] as $m) {
+                    if ($m['postingDate']>$date) continue;
+                    $dueThrough+=$m['amountCents'];
+                    $this->require($m['amountCents']===0 || isset($posted[$m['reference']]));
+                }
+                $this->require($actual===$dueThrough && $gross===$p['grossCents']);
+                $byAccount=[];
+                foreach ($j['lines'] as $l) {
+                    $this->clean($l);$id=$l['accountId'];
+                    $this->require(!isset($byAccount[$id]));
+                    $byAccount[$id]=$l;
+                }
+                $this->require(isset($byAccount[$asset]) && $byAccount[$asset]['debitCents']===0 &&
+                    $byAccount[$asset]['creditCents']===$gross);
+                unset($byAccount[$asset]);
+                if ($actual>0) {
+                    $this->require(isset($byAccount[$contra]) && $byAccount[$contra]['debitCents']===$actual &&
+                        $byAccount[$contra]['creditCents']===0);
+                    unset($byAccount[$contra]);
+                } else $this->require(!isset($byAccount[$contra]));
+                $book=$gross-$actual;$proceeds=0;$result=0;$bankCount=0;$resultCount=0;
+                $accountMap=array_column($r['trialBalance'],null,'accountId');
+                foreach ($byAccount as $id=>$l) {
+                    $type=$accountMap[$id]['type'];
+                    if ($type==='synthetic_bank') {
+                        $this->require(++$bankCount===1 && $l['debitCents']>0 && $l['creditCents']===0);
+                        $proceeds=$l['debitCents'];
+                    } elseif ($type==='synthetic_expense') {
+                        $this->require(++$resultCount===1 && $l['debitCents']>0 && $l['creditCents']===0);
+                        $result=-$l['debitCents'];
+                    } elseif ($type==='synthetic_revenue') {
+                        $this->require(++$resultCount===1 && $l['creditCents']>0 && $l['debitCents']===0);
+                        $result=$l['creditCents'];
+                    } else $this->require(false);
+                }
+                $this->require(($ref===$p['reference'].'-SALE'?$proceeds>0:$proceeds===0) && $result===$proceeds-$book);
+                $disposal=['journalId'=>$j['journalId'],'reference'=>$ref,'date'=>$date,'proceedsCents'=>$proceeds,
+                    'bookValueAtDisposalCents'=>$book,'gainLossCents'=>$result,'accumulatedCents'=>$actual];
+                continue;
+            }
+            $this->require(count($relevant)===1);
             $due=$expected[$ref]??null;
             $this->require($due!==null && $due['amountCents']>0 && !isset($posted[$ref]) &&
                 DB::table('journals')->where('company_id',$company)->where('document_ref',$ref)->count()===1 &&
@@ -120,17 +168,19 @@ final class SyntheticFixedAssets
         }
         $accounts=array_column($r['trialBalance'],null,'accountId');
         $this->require($gross===$p['grossCents'] &&
-            $accounts[$asset]['closingDebitCents']-$accounts[$asset]['closingCreditCents']===$gross &&
-            $accounts[$contra]['closingCreditCents']-$accounts[$contra]['closingDebitCents']===$actual);
+            $accounts[$asset]['closingDebitCents']-$accounts[$asset]['closingCreditCents']===($disposal===null?$gross:0) &&
+            $accounts[$contra]['closingCreditCents']-$accounts[$contra]['closingDebitCents']===($disposal===null?$actual:0));
         $dueTotal=0;$rows=[];
         foreach ($p['schedule'] as $month) {
-            if ($month['postingDate']>$r['end']) continue;
+            if ($month['postingDate']>($disposal['date']??$r['end'])) continue;
             $dueTotal+=$month['amountCents'];
             $rows[]=$month+['journalId'=>$posted[$month['reference']]??null,
                 'state'=>$month['amountCents']===0?'zero':(isset($posted[$month['reference']])?'posted':'missing')];
         }
         return ['grossCents'=>$gross,'postedDepreciationCents'=>$actual,'scheduledDepreciationCents'=>$dueTotal,
-            'missingDepreciationCents'=>$dueTotal-$actual,'bookValueCents'=>$gross-$actual,
+            'missingDepreciationCents'=>$dueTotal-$actual,'bookValueCents'=>$disposal===null?$gross-$actual:0,
+            'activeGrossCents'=>$disposal===null?$gross:0,'activeAccumulatedCents'=>$disposal===null?$actual:0,
+            'status'=>$disposal===null?'active':'disposed','disposal'=>$disposal,
             'scheduleCompleteThroughDate'=>$dueTotal===$actual,'months'=>$rows];
     }
 
@@ -161,7 +211,7 @@ final class SyntheticFixedAssets
                 ->orWhereIn('asset_account_id',$ids)->orWhereIn('contra_account_id',$ids))->exists() &&
                 DB::table('qa_fixed_assets')->where('company_id',$company)->count()<100);
             $state=$this->reconcile($company,$r,$p);
-            $this->require($state['postedDepreciationCents']===0);
+            $this->require($state['postedDepreciationCents']===0 && $state['status']==='active');
             if ($action==='preview') return $p+['snapshot'=>$hash];
             $this->require(hash_equals($hash,$expected));
             $id=DB::table('qa_fixed_assets')->insertGetId(['company_id'=>$company,'source_entry_id'=>$source,
@@ -181,7 +231,7 @@ final class SyntheticFixedAssets
         $this->require(count(array_unique($observed))===count($observed));
         sort($observed,SORT_STRING);
         $r=$this->overview($company,$actor,$year,$end);
-        $known=array_column($r['assets'],'reference');sort($known,SORT_STRING);
+        $known=array_column(array_filter($r['assets'],fn($a)=>$a['status']==='active'),'reference');sort($known,SORT_STRING);
         $body=['companyId'=>$company,'actorId'=>$actor,'yearId'=>$year,'end'=>$end,'registerSnapshot'=>$r['snapshot'],
             'observed'=>$observed,'matched'=>array_values(array_intersect($known,$observed)),
             'missing'=>array_values(array_diff($known,$observed)),'unregisteredObservations'=>array_values(array_diff($observed,$known)),
@@ -198,7 +248,7 @@ final class SyntheticFixedAssets
             $r=$this->overview($company,$actor,$year,$end);
             LedgerPostingGuard::requireWriter($company,$actor);
             $a=array_column($r['assets'],null,'assetId')[$assetId]??null;
-            $this->require($a!==null && $a['scheduleCompleteThroughDate'] && $end>=$a['acquisitionDate']);
+            $this->require($a!==null && $a['status']==='active' && $a['scheduleCompleteThroughDate'] && $end>=$a['acquisitionDate']);
             $loss=DB::table('accounts')->where('company_id',$company)->where('id',$lossAccount)->where('active',true)
                 ->where('postable',true)->where('requires_open_item',false)->where('type','synthetic_expense')->first();
             $this->require($loss!==null && $loss->name==='Synthetic account '.$loss->code);
@@ -244,7 +294,7 @@ final class SyntheticFixedAssets
                     'registrationSnapshot'=>$asset->snapshot]+$this->reconcile($company,$r,$p);
             }
             $totals=[];
-            foreach (['grossCents','postedDepreciationCents','scheduledDepreciationCents','missingDepreciationCents','bookValueCents'] as $k)
+            foreach (['grossCents','postedDepreciationCents','scheduledDepreciationCents','missingDepreciationCents','bookValueCents','activeGrossCents','activeAccumulatedCents'] as $k)
                 $totals[$k]=array_sum(array_column($rows,$k));
             $body=['companyId'=>$company,'yearId'=>$year,'end'=>$end,'assets'=>$rows,'totals'=>$totals,
                 'ledgerSnapshot'=>$r['snapshot'],'registeredAssetsOnly'=>true,'syntheticOnly'=>true,'postingAllowed'=>false];
