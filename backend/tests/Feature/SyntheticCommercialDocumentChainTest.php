@@ -1515,6 +1515,22 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame('settled',$history['settlement']['status']);
         $this->assertSame(0,$history['settlement']['remainingCents']);
         $this->assertFalse($history['paymentAllowed']);
+        // New PHP process with a clean Laravel boot and read-only database session.
+        DB::purge('sqlite');
+        $process=new \Symfony\Component\Process\Process([
+            PHP_BINARY,base_path('tests/fixtures/crm-readback.php'),$this->crmQaFile,
+            (string)$c->id,(string)$actor->id,(string)$outsider->id,$deal,(string)$iid,
+        ],base_path(),['APP_ENV'=>'testing','DB_CONNECTION'=>'sqlite','DB_DATABASE'=>':memory:',
+            'CACHE_STORE'=>'array','SESSION_DRIVER'=>'array','QUEUE_CONNECTION'=>'sync','MAIL_MAILER'=>'array']);
+        $process->setTimeout(45);
+        $process->mustRun();
+        $proof=json_decode($process->getOutput(),true,16,JSON_THROW_ON_ERROR);
+        $this->assertSame([
+            'recordHash'=>hash('sha256',json_encode($case,JSON_THROW_ON_ERROR)),
+            'historyHash'=>hash('sha256',json_encode($history,JSON_THROW_ON_ERROR)),
+            'foreignDenied'=>true,'readOnly'=>true,
+        ],$proof);
+        $this->reopenCrmQaFile();
         DB::table('crm_activities')->where('id',$aid)->update(['due_at'=>'2026-11-18 00:00:00']);
         $this->denied(fn()=>$cases->invoiceHistory($c->id,$actor->id,$deal,$iid,'2026-11-30'));
         DB::table('crm_activities')->where('id',$aid)->update(['due_at'=>'2026-11-16 00:00:00']);
