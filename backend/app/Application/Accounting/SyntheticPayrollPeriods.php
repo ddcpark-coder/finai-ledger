@@ -25,7 +25,7 @@ final class SyntheticPayrollPeriods
         $this->require(preg_match('/\A20[0-9]{2}-(0[1-9]|1[0-2])\z/D',$month)===1);
         $end=(new DateTimeImmutable($month.'-01'))->format('Y-m-t');
         $this->reports->preview($company,$actor,$year,$month.'-01',$end);
-        $this->require(Schema::hasTable('qa_payroll_periods') &&
+        $this->require(Schema::hasTable('qa_payroll_periods') && Schema::hasTable('qa_payroll_sources') &&
             DB::table('company_user as m')->join('users as u','u.id','=','m.user_id')
                 ->join('permission_role as pr','pr.role_id','=','m.role_id')
                 ->join('permissions as p','p.id','=','pr.permission_id')
@@ -42,10 +42,53 @@ final class SyntheticPayrollPeriods
         return DB::table('audit_logs')->where($data)->count()===1;
     }
 
+    /** Independent, immutable declared schedule and rate; never an actual attendance feed. */
+    public function registerSource(int $company,int $actor,int $employee,int $year,string $month,
+        array $scheduled,int $rate,int $factor): array
+    {
+        return DB::transaction(function() use($company,$actor,$employee,$year,$month,$scheduled,$rate,$factor) {
+            $this->authorize($company,$actor,$year,$month,'hr.qa.source');
+            $this->authorize($company,$employee,$year,$month,'hr.qa.submit');
+            $this->require($actor!==$employee && array_is_list($scheduled) &&
+                count($scheduled)===(int)(new DateTimeImmutable($month.'-01'))->format('t') &&
+                $rate>=1 && $rate<=100000 && $factor>=10000 && $factor<=30000);
+            foreach ($scheduled as $v) $this->require(is_int($v) && $v>=0 && $v<=1440);
+            $plan=['companyId'=>$company,'employeeId'=>$employee,'yearId'=>$year,'month'=>$month,
+                'sourceActorId'=>$actor,'scheduled'=>$scheduled,'rate'=>$rate,'factor'=>$factor];
+            $hash=$this->hash($plan);
+            $row=DB::table('qa_payroll_sources')->where('company_id',$company)->where('employee_id',$employee)->where('month',$month)->first();
+            if ($row!==null) {
+                $this->require($row->snapshot===$hash && (int)$row->source_actor_id===$actor &&
+                    (int)$row->fiscal_year_id===$year && json_decode($row->plan,true,32,JSON_THROW_ON_ERROR)===$plan &&
+                    $this->audit($company,$actor,(int)$row->id,'synthetic_payroll.source',['snapshot'=>$hash]));
+                return $plan+['snapshot'=>$hash,'replayed'=>true];
+            }
+            $this->require(DB::table('qa_payroll_sources')->where('company_id',$company)->count()<100);
+            $id=DB::table('qa_payroll_sources')->insertGetId(['company_id'=>$company,'employee_id'=>$employee,
+                'source_actor_id'=>$actor,'fiscal_year_id'=>$year,'month'=>$month,'snapshot'=>$hash,
+                'plan'=>json_encode($plan,JSON_THROW_ON_ERROR)]);
+            $this->audit($company,$actor,$id,'synthetic_payroll.source',['snapshot'=>$hash],true);
+            return $plan+['snapshot'=>$hash,'replayed'=>false];
+        });
+    }
+
+    private function source(int $company,int $employee,int $year,string $month,array $calculation): array
+    {
+        $row=DB::table('qa_payroll_sources')->where('company_id',$company)->where('employee_id',$employee)
+            ->where('fiscal_year_id',$year)->where('month',$month)->first();
+        $this->require($row!==null && (int)$row->source_actor_id!==$employee);
+        $p=['companyId'=>$company,'employeeId'=>$employee,'yearId'=>$year,'month'=>$month,
+            'sourceActorId'=>(int)$row->source_actor_id,'scheduled'=>array_column($calculation['days'],'scheduledMinutes'),
+            'rate'=>$calculation['hourlyCents'],'factor'=>$calculation['overtimeFactorBps']];
+        $this->require($this->hash($p)===$row->snapshot && json_decode($row->plan,true,32,JSON_THROW_ON_ERROR)===$p &&
+            $this->audit($company,(int)$row->source_actor_id,(int)$row->id,'synthetic_payroll.source',['snapshot'=>$row->snapshot]));
+        return ['sourceActorId'=>(int)$row->source_actor_id,'sourceSnapshot'=>$row->snapshot];
+    }
+
     private function plan(int $company,int $employee,int $year,string $month,array $days,int $rate,int $factor): array
     {
         $calculation=$this->control->preview('SYN-COMPANY-'.$company,'SYN-EMPLOYEE-'.$employee,$month,$days,$rate,$factor);
-        $p=['companyId'=>$company,'employeeId'=>$employee,'yearId'=>$year,'calculation'=>$calculation];
+        $p=['companyId'=>$company,'employeeId'=>$employee,'yearId'=>$year,'calculation'=>$calculation]+$this->source($company,$employee,$year,$month,$calculation);
         return $p;
     }
 
@@ -100,7 +143,7 @@ final class SyntheticPayrollPeriods
         return DB::transaction(function() use($company,$actor,$year,$month,$id,$expected,$decision) {
             $this->authorize($company,$actor,$year,$month,'hr.qa.approve');
             [$row,$p]=$this->load($company,$year,$id,$month);
-            $this->require((int)$row->employee_id!==$actor && hash_equals($row->snapshot,$expected));
+            $this->require((int)$row->employee_id!==$actor && $p['sourceActorId']!==$actor && hash_equals($row->snapshot,$expected));
             $meta=['snapshot'=>$expected,'decision'=>$decision];
             if ($row->status===$decision) {
                 $this->require((int)$row->approver_id===$actor &&
@@ -122,10 +165,47 @@ final class SyntheticPayrollPeriods
             $this->authorize($company,$actor,$year,$month,'hr.qa.read');
             [$row,$p]=$this->load($company,$year,$id,$month);
             $this->require($row->status==='approved' && $row->approver_id!==null &&
-                (int)$row->approver_id!==(int)$row->employee_id &&
+                (int)$row->approver_id!==(int)$row->employee_id && (int)$row->approver_id!==$p['sourceActorId'] &&
                 $this->audit($company,(int)$row->approver_id,$id,'synthetic_payroll.decided',
                     ['snapshot'=>$row->snapshot,'decision'=>'approved']));
             return $p+['id'=>$id,'snapshot'=>$row->snapshot,'status'=>'approved','approverId'=>(int)$row->approver_id];
+        });
+    }
+
+    /** Read-only control of one independently posted, illustrative gross journal in the same month. */
+    public function reconcile(int $company,int $actor,int $year,string $month,int $id,int $expense,int $liability): array
+    {
+        return DB::transaction(function() use($company,$actor,$year,$month,$id,$expense,$liability) {
+            $p=$this->approved($company,$actor,$year,$month,$id);
+            $r=$this->reports->preview($company,$actor,$year,$month.'-01',(new DateTimeImmutable($month.'-01'))->format('Y-m-t'));
+            $a=array_column($r['trialBalance'],null,'accountId');
+            $gross=$p['calculation']['illustrativeGrossCents'];
+            $this->require($expense!==$liability && ($a[$expense]['type']??null)==='synthetic_expense' &&
+                ($a[$liability]['type']??null)==='synthetic_liability' && $gross>0);
+            $matches=DB::table('journals')->where('company_id',$company)->where('document_ref','SYN-PAYROLL-'.$id)->limit(2)->get();
+            $this->require($matches->count()<=1);
+            $journalId=null;
+            if ($matches->count()===1) {
+                $row=$matches[0];
+                $j=array_column($r['journalHistory'],null,'journalId')[(int)$row->id]??null;
+                $this->require($j!==null && $j['sourceStatus']==='posted' && $j['reversalOfId']===null &&
+                    $row->posted_by!==null && (int)$row->posted_by!==$p['employeeId'] &&
+                    (int)$row->posted_by!==$p['sourceActorId'] && (int)$row->posted_by!==$p['approverId'] && count($j['lines'])===2);
+                $actual=[];
+                foreach ($j['lines'] as $l) {
+                    $this->require(!isset($actual[$l['accountId']]));
+                    foreach (['costCenterId','taxCodeId','partnerId','counterpartyRef','openItemRef'] as $key)
+                        $this->require($l[$key]===null);
+                    $actual[$l['accountId']]=[$l['debitCents'],$l['creditCents']];
+                }
+                $this->require(($actual[$expense]??null)===[$gross,0] && ($actual[$liability]??null)===[0,$gross]);
+                $journalId=$j['journalId'];
+            }
+            $body=['companyId'=>$company,'periodId'=>$id,'status'=>$journalId===null?'awaiting_journal':'journal_matched',
+                'journalId'=>$journalId,'periodSnapshot'=>$p['snapshot'],'ledgerSnapshot'=>$r['snapshot'],
+                'grossCents'=>$gross,'expenseAccountId'=>$expense,'liabilityAccountId'=>$liability,
+                'syntheticOnly'=>true,'postingAllowed'=>false,'paymentAllowed'=>false,'statutoryCalculation'=>false];
+            return $body+['snapshot'=>$this->hash($body)];
         });
     }
 }
