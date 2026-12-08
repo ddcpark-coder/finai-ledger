@@ -30,6 +30,67 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         }
         config(['finai.synthetic_commercial_chain_enabled'=>true]);
     }
+
+    private ?string $crmQaFile=null;
+
+    /** Transfer only the test's own synthetic fixture into a private disposable database. */
+    private function openCrmQaFile(): void
+    {
+        $this->assertSame(':memory:',DB::connection()->getDatabaseName());
+        $tmp=realpath(sys_get_temp_dir());
+        $this->assertIsString($tmp);
+        $dir=$tmp.'/finai-crm-qa-'.bin2hex(random_bytes(16));
+        $this->assertTrue(mkdir($dir,0700));
+        $this->crmQaFile=$dir.'/ledger.sqlite';
+        $old=umask(0077);
+        try {
+            $file=fopen($this->crmQaFile,'x');
+            $this->assertIsResource($file);
+            fclose($file);
+            $this->assertTrue(chmod($this->crmQaFile,0600));
+            $statement=DB::connection()->getPdo()->prepare('VACUUM INTO ?');
+            $this->assertTrue($statement->execute([$this->crmQaFile]));
+            $statement->closeCursor();
+            unset($statement);
+        } finally {umask($old);}
+        config(['database.connections.sqlite.database'=>$this->crmQaFile]);
+        DB::purge('sqlite');
+        $this->assertFalse(\App\Application\CRM\CrmQaDatabase::allowed());
+        config(['finai.synthetic_crm_qa_file'=>$this->crmQaFile]);
+        $this->assertTrue(\App\Application\CRM\CrmQaDatabase::allowed());
+        chmod($this->crmQaFile,0644);
+        $this->assertFalse(\App\Application\CRM\CrmQaDatabase::allowed());
+        chmod($this->crmQaFile,0600);
+        app()->instance('env','local');
+        try {$this->assertFalse(\App\Application\CRM\CrmQaDatabase::allowed());}
+        finally {app()->instance('env','testing');}
+        $this->assertTrue(\App\Application\CRM\CrmQaDatabase::allowed());
+    }
+
+    private function reopenCrmQaFile(): void
+    {
+        $this->assertNotNull($this->crmQaFile);
+        DB::purge('sqlite');
+        $this->assertTrue(\App\Application\CRM\CrmQaDatabase::allowed());
+        $this->assertSame($this->crmQaFile,DB::connection()->getDatabaseName());
+    }
+
+    protected function tearDown(): void
+    {
+        try {
+            if ($this->crmQaFile!==null) {
+                DB::purge('sqlite');
+                config(['database.connections.sqlite.database'=>':memory:','finai.synthetic_crm_qa_file'=>null]);
+                foreach (['','-journal','-wal','-shm'] as $suffix) {
+                    $p=$this->crmQaFile.$suffix;
+                    if (is_file($p)||is_link($p)) unlink($p);
+                }
+                rmdir(dirname($this->crmQaFile));
+                $this->crmQaFile=null;
+            }
+        } finally {parent::tearDown();}
+    }
+
     private function actor(Company $company,string $name,array $permissions): User
     {
         $user=User::create(['name'=>$name,'email'=>$name.'@example.test','password'=>'synthetic-test-password','active'=>true]);
@@ -1339,6 +1400,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->denied(fn()=>$chain->createFromCrm($c->id,$actor->id,$deal,3,$foreign,'2026-11-10','2026-11-30',220));
         $this->denied(fn()=>$chain->createDraft($c->id,$actor->id,'quote',$partner,'980000000001','2026-11-10','2026-11-30',
             [['quantity'=>1,'unitCents'=>55000,'taxPermille'=>220]]));
+        $this->openCrmQaFile();
         config(['sanctum.stateful'=>['localhost']]);
         $this->withHeader('Origin','http://localhost');
         $url="/api/companies/{$c->id}/demo/crm/quote-from-opportunity";
@@ -1351,6 +1413,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         config(['finai.synthetic_crm_persistence_enabled'=>true]);
         $q=$this->postJson($url,$payload)->assertOk()->assertJsonPath('data.syntheticOnly',true)->json('data');
         $qid=$q['documentId'];
+        $this->reopenCrmQaFile();
         $this->denied(fn()=>$chain->createFromCrm($c->id,$actor->id,$deal,3,$partner,'2026-11-10','2026-11-30',220));
         $detail=$chain->detail($c->id,$actor->id,'quote',$qid);
         $this->assertSame(['net_amount'=>'550.00','tax_amount'=>'121.00','gross_amount'=>'671.00'],$detail['totals']);
@@ -1377,6 +1440,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $iid=$inv['invoiceId'];
         $this->denied(fn()=>$settlement->crmInvoiceSettlement($c->id,$actor->id,$iid,'2026-11-30'));
         $invoiceService->issue($c->id,$iid,$actor->id,$inv['snapshot']);
+        $this->reopenCrmQaFile();
         $pending=$settlement->crmInvoiceSettlement($c->id,$actor->id,$iid,'2026-11-30');
         $this->assertSame('awaiting_journal',$pending['status']);
         $this->assertSame($deal,$pending['dealId']);
@@ -1420,6 +1484,9 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
             $this->assertFalse($matched['bankConfirmed']);
             $this->assertFalse($matched['paymentAllowed']);
         }
+        $beforeReopen=$settlement->crmInvoiceSettlement($c->id,$actor->id,$iid,'2026-11-30');
+        $this->reopenCrmQaFile();
+        $this->assertSame($beforeReopen,$settlement->crmInvoiceSettlement($c->id,$actor->id,$iid,'2026-11-30'));
         $settlementUrl="/api/companies/{$c->id}/demo/crm/invoices/{$iid}/settlement?asOf=2026-11-30";
         $this->getJson($settlementUrl)->assertOk()->assertJsonPath('data.status','settled')
             ->assertJsonPath('data.remainingCents',0)->assertJsonPath('data.bankConfirmed',false);
