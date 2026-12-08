@@ -65,12 +65,12 @@ final class SyntheticLedgerReportsTest extends TestCase
         $y=DB::table('fiscal_years')->insertGetId(['company_id'=>$c,'year'=>2026,'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31','status'=>'open']);
         $p=DB::table('accounting_periods')->insertGetId(['fiscal_year_id'=>$y,'period_no'=>1,'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31','status'=>'open']);
         $a=[];
-        foreach (['bank','asset','asset','expense','expense'] as $i=>$type) {
+        foreach (['bank','asset','asset','expense','expense','revenue'] as $i=>$type) {
             $code=(string)(6000+$i);
             $a[]=DB::table('accounts')->insertGetId(['company_id'=>$c,'code'=>$code,
                 'name'=>'Synthetic account '.$code,'type'=>'synthetic_'.$type]);
         }
-        [$bank,$asset,$contra,$expense,$loss]=$a;
+        [$bank,$asset,$contra,$expense,$loss,$gain]=$a;
         $j=$this->journal($c,$u,$y,$p,1,'2026-01-10',[[$asset,100,0],[$bank,0,100]],false);
         DB::table('journals')->where('id',$j)->update(['document_ref'=>'SYN-FA-1']);
         app(PostJournal::class)->execute($j,$u);
@@ -127,6 +127,42 @@ final class SyntheticLedgerReportsTest extends TestCase
         $this->assertDatabaseCount('qa_fixed_assets',1);
         $this->assertDatabaseCount('journals',2);
         $this->assertDatabaseCount('audit_logs',3);
+        // Independently post the QA write-off proposal through the existing journal service.
+        $disposal=$this->journal($c,$u,$y,$p,3,'2026-02-28',
+            [[$asset,0,100],[$contra,30,0],[$loss,70,0]],false);
+        DB::table('journals')->where('id',$disposal)->update(['document_ref'=>'SYN-FA-1-WRITE-OFF']);
+        app(PostJournal::class)->execute($disposal,$u);
+        $closed=$s->overview($c,$reader,$y,'2026-04-30');
+        $this->assertSame('disposed',$closed['assets'][0]['status']);
+        $this->assertSame($disposal,$closed['assets'][0]['disposal']['journalId']);
+        $this->assertSame(-7000,$closed['assets'][0]['disposal']['gainLossCents']);
+        $this->assertSame(0,$closed['totals']['activeGrossCents']);
+        $this->assertSame(0,$closed['totals']['activeAccumulatedCents']);
+        $this->assertSame(0,$closed['totals']['bookValueCents']);
+        $this->assertSame(0,$closed['totals']['missingDepreciationCents']);
+        $this->assertCount(1,$closed['assets'][0]['months']);
+        $this->assertSame('active',$s->overview($c,$reader,$y,'2026-01-31')['assets'][0]['status']);
+        $this->assertSame([], $s->inventory($c,$reader,$y,'2026-04-30',[])['missing']);
+        $this->assertSame(['SYN-FA-1'],$s->inventory($c,$reader,$y,'2026-04-30',['SYN-FA-1'])['unregisteredObservations']);
+        $this->denied(fn()=>$s->writeOff($c,$u,$y,'2026-04-30',$apply['assetId'],$loss));
+        // Alternate isolated fixture: sale for EUR 80, with EUR 10 gain instead of write-off.
+        DB::table('journals')->where('id',$disposal)->update(['document_ref'=>'SYN-FA-1-SALE']);
+        DB::table('journal_entries')->where('journal_id',$disposal)->where('line_no',3)
+            ->update(['account_id'=>$bank,'debit'=>80,'credit'=>0]);
+        DB::table('journal_entries')->insert(['journal_id'=>$disposal,'line_no'=>4,'account_id'=>$gain,'debit'=>0,'credit'=>10]);
+        $sale=$s->overview($c,$reader,$y,'2026-04-30');
+        $this->assertSame(8000,$sale['assets'][0]['disposal']['proceedsCents']);
+        $this->assertSame(1000,$sale['assets'][0]['disposal']['gainLossCents']);
+        // Balanced but incorrect result classification is rejected.
+        DB::table('journal_entries')->where('journal_id',$disposal)->where('line_no',4)->update(['account_id'=>$loss]);
+        $this->denied(fn()=>$s->overview($c,$reader,$y,'2026-04-30'));
+        DB::table('journal_entries')->where('journal_id',$disposal)->where('line_no',4)->update(['account_id'=>$gain]);
+        $this->assertSame($sale,$s->overview($c,$reader,$y,'2026-04-30'));
+        // A later depreciation entry must not revive the disposed asset.
+        $later=$this->journal($c,$u,$y,$p,4,'2026-03-31',[[$expense,30,0],[$contra,0,30]],false);
+        DB::table('journals')->where('id',$later)->update(['document_ref'=>'SYN-FA-1-DEP-202603']);
+        app(PostJournal::class)->execute($later,$u);
+        $this->denied(fn()=>$s->overview($c,$reader,$y,'2026-04-30'));
         config(['finai.synthetic_ledger_reports_enabled'=>false]);
         $this->denied(fn()=>$s->overview($c,$reader,$y,'2026-02-28'));
     }
