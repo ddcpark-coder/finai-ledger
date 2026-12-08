@@ -433,3 +433,9 @@ PR #316 (R42 HR workspace) 14/14 CI PASS, merged ed2ab96e1547581130ece8a20b99aee
 
 ## Package 08 candidate — R49 independent-process acceptance
 The existing end-to-end CRM scenario now launches a clean PHP/Laravel subprocess against the exact private disposable SQLite fixture with query_only enabled. Compare hashes of the verified case and invoice/settlement history and require foreign actor refusal. No hosted migration, actual bank actions, new public route or production data. CI pending. Synthetic package criteria 5/6 accepted; final criterion is the cross-process QA candidate, not browser E2E or general CRM readiness. On exact-head CI success accept the bounded package and proceed to package 09, retaining browser integration, case UI, partial delivery coverage, financial posting/payment, encryption and legal QA in the integrated backlog. No manual action currently.
+
+## Package 08 — bounded synthetic acceptance (2026-12-08)
+PR #323 independent read-only PHP process acceptance: foundation 48170632301 and artifact 48170632428 PASS; merged e00eafdc2500ecf2c9acc6edec42ea3239dfba54. Eight of twenty bounded synthetic packages accepted. Browser E2E, case UI, real financial actions, encryption/restore and legal QA remain in integrated backlog. R48 push artifact 48170284793 success.
+
+## Package 09 candidate — R50 source-bound commercial DMS evidence
+Reuse encrypted vault and existing released commercial source proofs. Deterministic generated QA PDF evidence slip for purchase orders, sales orders and delivery notes; isolated SQLite gate, per-kind read/write permissions, reserved archive namespace, atomic audit linkage, immutable source/bytes verification, exact replay. Targeted integration test pending CI. No new hosted migrations, HTTP endpoints, real attachments, actual document delivery or financial action. Next quote/invoice archive and correction/procurement integration. See docs/academy/r50-commercial-dms-evidence-qa.md.
