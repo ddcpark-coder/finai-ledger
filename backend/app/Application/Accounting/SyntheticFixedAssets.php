@@ -43,7 +43,7 @@ final class SyntheticFixedAssets
             $this->require($line[$k]===null);
     }
 
-    private function plan(int $company,int $year,array $r,int $source,string $reference,int $contra,int $expense,
+    private function plan(int $company,int $registrationActor,int $year,array $r,int $source,string $reference,int $contra,int $expense,
         int $months,int $residual): array
     {
         $this->require((bool)preg_match('/^SYN-FA-[1-9][0-9]{0,11}$/D',$reference) &&
@@ -85,7 +85,7 @@ final class SyntheticFixedAssets
                 ]];
         }
         $this->require($allocated===$base);
-        return ['companyId'=>$company,'yearId'=>$year,'reference'=>$reference,'sourceEntryId'=>$source,
+        return ['companyId'=>$company,'registrationActorId'=>$registrationActor,'yearId'=>$year,'reference'=>$reference,'sourceEntryId'=>$source,
             'sourceJournal'=>$j,'assetAccountId'=>$asset,'contraAccountId'=>$contra,'expenseAccountId'=>$expense,
             'acquisitionDate'=>$j['postingDate'],'grossCents'=>$gross,'residualCents'=>$residual,'usefulLifeMonths'=>$months,
             'schedule'=>$schedule,'syntheticOnly'=>true,'taxTreatmentVerified'=>false,'postingAllowed'=>false];
@@ -142,7 +142,7 @@ final class SyntheticFixedAssets
         return DB::transaction(function() use($company,$actor,$year,$end,$source,$reference,$contra,$expense,$months,$residual,$action,$expected) {
             $r=$this->report($company,$actor,$year,$end);
             LedgerPostingGuard::requireWriter($company,$actor);
-            $p=$this->plan($company,$year,$r,$source,$reference,$contra,$expense,$months,$residual);
+            $p=$this->plan($company,$actor,$year,$r,$source,$reference,$contra,$expense,$months,$residual);
             $hash=$this->hash($p);
             $existing=DB::table('qa_fixed_assets')->where('company_id',$company)->where('reference',$reference)->first();
             if ($existing!==null) {
@@ -150,6 +150,9 @@ final class SyntheticFixedAssets
                     (int)$existing->source_entry_id===$source && (int)$existing->asset_account_id===$p['assetAccountId'] &&
                     (int)$existing->contra_account_id===$contra && $existing->snapshot===$hash &&
                     json_decode($existing->plan,true,64,JSON_THROW_ON_ERROR)===$p && hash_equals($hash,$expected));
+                $this->require(DB::table('audit_logs')->where('company_id',$company)->where('actor_user_id',$actor)
+                    ->where('event_type','synthetic_fixed_asset.registered')->where('entity_type','synthetic_fixed_asset')
+                    ->where('entity_id',$reference)->where('metadata',json_encode(['snapshot'=>$hash],JSON_THROW_ON_ERROR))->count()===1);
                 $this->reconcile($company,$r,$p);
                 return $p+['snapshot'=>$hash,'assetId'=>(int)$existing->id,'replayed'=>true];
             }
@@ -227,7 +230,7 @@ final class SyntheticFixedAssets
             foreach ($assets as $asset) {
                 $p=json_decode($asset->plan,true,64,JSON_THROW_ON_ERROR);
                 $this->require(is_array($p) && $this->hash($p)===$asset->snapshot && $p['yearId']===$year);
-                $fresh=$this->plan($company,$year,$r,(int)$asset->source_entry_id,$asset->reference,
+                $fresh=$this->plan($company,(int)$asset->actor_id,$year,$r,(int)$asset->source_entry_id,$asset->reference,
                     (int)$asset->contra_account_id,$p['expenseAccountId'],$p['usefulLifeMonths'],$p['residualCents']);
                 $this->require($fresh===$p && (int)$asset->asset_account_id===$p['assetAccountId']);
                 foreach ([$p['assetAccountId'],$p['contraAccountId']] as $id) {
