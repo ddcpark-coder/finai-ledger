@@ -5,6 +5,8 @@ on:
       - "app/accounting/**"
       - "app/page.jsx"
       - "tests/demoLedgerReports.test.mjs"
+      - "tests/demoFixedAssets.test.mjs"
+      - "app/modules/contextNavigation.js"
       - "package*.json"
       - ".github/workflows/ledger-reports-ui-qa.yml"
 permissions:
@@ -21,5 +23,5 @@ jobs:
         with:
           node-version: "22"
       - run: npm install --no-package-lock --no-audit --no-fund
-      - run: node --test tests/demoLedgerReports.test.mjs
+      - run: node --test tests/demoLedgerReports.test.mjs tests/demoFixedAssets.test.mjs
       - run: npm run build
