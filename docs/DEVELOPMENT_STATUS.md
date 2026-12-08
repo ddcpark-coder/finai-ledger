@@ -361,3 +361,9 @@ PR #300 corrected CI head 4bbd789db1b9ed867f0af833d41fb1e57371cd9f all 14 workfl
 
 ## Package 03 candidate — unsettled subledger opening control
 Explicit opt-in full-value unpaid items only, source entry, partner, reference, due date, unique linkage and account-level GL reconciliation. Preserve existing item identity and evidence without new item records; aggregate opening verification and fresh hash. Unsupported payments, prior-year carry and allocations blocked. Targeted integration test pending CI. No production closing, posting, real data, actual migration or public API. Next settlement-history residuals, accruals, cost centers and FX. Dot #280 stays unmerged. No manual action.
+
+## Package 03 — verified subledger control release 2026-12-08
+PR #302 foundation 48011520617 and artifact 48011520565 PASS; merged 4a0cc133e47d1fbe975b7e4183a205716bb2dbf9. Push 48012723387 promotion job 147294520410 actual FINAI_API_STAGE/PROMOTE=PASS. No operator action.
+
+## Package 03 candidate — partial and full settlement carry-forward control
+Explicit settled mode reuses existing settlement histories, verifies complete bounded allocations, source/payment evidence, dates, partner and bank offset, and requires fully allocated payments. Per-item residuals reconcile to closing GL and aggregate opening; fully settled rows retained as zero evidence, no duplicate records or source mutation. Targeted integration test, CI pending. No reversal allocations, unallocated payments, older-year items, actual closing/posting, hosted migration or real data. Next accruals, cost-center and FX controls; keep unsupported settlement cases on backlog. Dot #280 stays unmerged. No manual action.
