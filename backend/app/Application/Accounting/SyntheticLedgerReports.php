@@ -68,9 +68,11 @@ final class SyntheticLedgerReports
         $date=$this->date($j->posting_date);$p=$periods[(int)$j->accounting_period_id]??null;
         $this->require($p!==null && $date>=$p->starts_on && $date<=$p->ends_on &&
             $j->posted_by!==null && $j->posted_at!==null &&
-            (bool)preg_match('/^SYN-(?:GL-J|VAT-J|GL-REV)-[1-9][0-9]{0,11}$/D',$j->number) &&
+            (((bool)preg_match('/^SYN-(?:GL-J|VAT-J|GL-REV)-[1-9][0-9]{0,11}$/D',$j->number) &&
             in_array($j->description,['Synthetic isolated ledger journal','Synthetic isolated VAT journal',
-                'STORNO: Synthetic isolated ledger journal','STORNO: Synthetic isolated VAT journal'],true));
+                'STORNO: Synthetic isolated ledger journal','STORNO: Synthetic isolated VAT journal'],true)) ||
+            ((bool)preg_match('/^SYN-(?:INV|PAY)-[1-9][0-9]{0,11}$/D',$j->number) &&
+                $j->description==='Synthetic isolated journal' && $j->status==='posted' && $j->reversal_of_id===null)));
         $raw=DB::table('journal_entries')->where('journal_id',$j->id)->orderBy('line_no')->limit(101)->get();
         $this->require($raw->count()>=2 && $raw->count()<=100);
         foreach ($raw as $l) {$this->money($l->debit);$this->money($l->credit);}
