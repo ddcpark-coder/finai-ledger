@@ -379,3 +379,9 @@ PR #303 deployment retry job 147299087765 actual FINAI_API_STAGE/PROMOTE=PASS. P
 
 ## Package 04 candidate — source-bound liquidity, payment and reminder controls
 First-year bounded synthetic ledger and fully allocated payment evidence, reconcile all AR/AP residuals by account; scenario forecast 14/30/60/90 days and 50/75/100 percent collection, due payment proposal from selected booked bank balance with reserve, overdue receivable previews. No bank verification, actual payment, message sending, complete forecast, migration or real data. Reuse existing fixture with targeted integration tests; CI pending. No UI connection yet. Next SEPA format verification, synthetic payment export and cash controls. Dot #280 stays unmerged. No manual action.
+
+## Package 04 — verified liquidity release 2026-12-08
+PR #305 foundation 48017306899 and artifact 48017306963 PASS; merged a5d0744d261cf2eef40cc365c3a822da57d3d6e2. Push 48018467790 promotion job 147313545415 actual FINAI_API_STAGE/PROMOTE=PASS. No operator action.
+
+## Package 04 candidate — SEPA control batch and cash register
+Fresh liquidity-backed eligible payment subset, exact totals and snapshot-bound intentionally non-importable QA XML without IBAN or submission. Source-bound synthetic cash vouchers, running balance and declared denomination count reconciliation. Official EPC public guidelines reviewed, XSD and bank-specific acceptance remain unverified. Targeted integration tests, CI pending. No new hosted migrations, real data, actual payment, physical count verification, fiscal receipt or actual posting. Banking UI integration remains open; next grouped UI controls and package 05 fixed assets. Dot #280 stays unmerged. No manual action.
