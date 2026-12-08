@@ -934,14 +934,22 @@ final class SyntheticOpenItemSettlement
             $journals=DB::table('journals')->where('company_id',$company)->where('document_ref',$docRef)->limit(2)->get();
             $items=DB::table('open_items')->where('company_id',$company)->where('reference',$reference)->limit(2)->get();
             $this->require($journals->count()<=1 && $items->count()<=1);
-            $journalId=$itemId=null;$remaining=$gross;$status='awaiting_journal';$history=[];
+            $journalId=$itemId=$journalSnapshot=null;$remaining=$gross;$status='awaiting_journal';$history=[];
             if ($journals->isNotEmpty()) {
                 $j=$journals->first();$journalId=(int)$j->id;
                 $this->require($j->status==='posted' && $j->reversal_of_id===null &&
-                    $j->posted_by!==null && $j->posted_at!==null && $j->description==='Synthetic isolated journal' &&
+                    $j->posted_by!==null && (int)$j->posted_by!==$invoice['issuedBy'] && $j->posted_at!==null && $j->description==='Synthetic isolated journal' &&
                     preg_match('/^SYN-INV-[0-9]{1,12}$/D',$j->number) &&
                     $j->posting_date===$invoice['issueDate'] && $items->count()===1 &&
                     !DB::table('journals')->where('reversal_of_id',$journalId)->exists());
+                $period=DB::table('accounting_periods as ap')->join('fiscal_years as fy','fy.id','=','ap.fiscal_year_id')
+                    ->where('fy.company_id',$company)->where('fy.id',$j->fiscal_year_id)->where('ap.id',$j->accounting_period_id)
+                    ->where('ap.starts_on','<=',$j->posting_date)->where('ap.ends_on','>=',$j->posting_date)
+                    ->where('fy.starts_on','<=',$j->posting_date)->where('fy.ends_on','>=',$j->posting_date)->exists();
+                $audit=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','journal')
+                    ->where('entity_id',(string)$journalId)->where('event_type','journal.posted')->limit(2)->get();
+                $this->require($period && $audit->count()===1 && (int)$audit->first()->actor_user_id===(int)$j->posted_by &&
+                    json_decode($audit->first()->metadata,true,16,JSON_THROW_ON_ERROR)===['number'=>$j->number,'period_id'=>(int)$j->accounting_period_id]);
                 $lines=LedgerPostingGuard::journalEntries($company,$journalId);
                 $this->require(count($lines)===($tax>0?3:2));
                 $expected=['synthetic_receivable'=>[$gross,0],'synthetic_revenue'=>[0,$net]];
@@ -968,12 +976,14 @@ final class SyntheticOpenItemSettlement
                 $h=$this->history($company,'open_item_id',$itemId,$item,'item');
                 $this->require($h['latestDate']===null || $h['latestDate']<=$asOf);
                 $remaining=$h['remaining'];$history=$h['snapshots'];
+                $journalSnapshot=$this->hash(['journal'=>(array)$j,'lines'=>$lines,'item'=>$item,'postedAuditId'=>(int)$audit->first()->id]);
                 $status=$remaining===0?'settled':($remaining===$gross?'open':'partial');
             } else $this->require($items->isEmpty());
             $body=['companyId'=>$company,'invoiceId'=>$invoiceId,'invoiceNumber'=>$invoice['invoiceNumber'],
                 'dealId'=>$source['crmSource']['dealId'],'quoteId'=>$source['quoteId'],'salesOrderId'=>$source['salesOrderId'],
                 'deliveryId'=>$source['deliveryNoteId'],'asOf'=>$asOf,'status'=>$status,'journalId'=>$journalId,'openItemId'=>$itemId,
                 'grossCents'=>$gross,'allocatedCents'=>$gross-$remaining,'remainingCents'=>$remaining,'allocationSnapshots'=>$history,
+                'journalSnapshot'=>$journalSnapshot,
                 'issuedFingerprint'=>$invoice['issuedFingerprint'],'linkedFingerprint'=>$invoice['linkedFingerprint'],
                 'syntheticOnly'=>true,'currentStateOnly'=>true,'bankConfirmed'=>false,'postingAllowed'=>false,'paymentAllowed'=>false];
             return $body+['snapshot'=>$this->hash($body)];
