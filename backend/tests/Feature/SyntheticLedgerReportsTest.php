@@ -53,6 +53,81 @@ final class SyntheticLedgerReportsTest extends TestCase
         return $id;
     }
 
+    public function test_travel_claim_independent_approval_and_ledger_matching(): void
+    {
+        $this->artisan('migrate',['--path'=>'tests/fixtures/travel-migrations/2026_12_08_000001_create_qa_travel_claims.php',
+            '--force'=>true])->assertExitCode(0);
+        $c=Company::create(['name'=>'Synthetic ledger report 10','country_code'=>'SI','active'=>true])->id;
+        $other=Company::create(['name'=>'Synthetic ledger report 11','country_code'=>'SI','active'=>true])->id;
+        $u=$this->actor($c,'travel-claimant',['ledger.read','ledger.post','projects.time','procurement.approve']);
+        $approver=$this->actor($c,'travel-approver',['ledger.read','ledger.post','procurement.approve']);
+        $foreign=$this->actor($other,'travel-foreign',['ledger.read','ledger.post','procurement.approve']);
+        $y=DB::table('fiscal_years')->insertGetId(['company_id'=>$c,'year'=>2026,'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31','status'=>'open']);
+        $p=DB::table('accounting_periods')->insertGetId(['fiscal_year_id'=>$y,'period_no'=>1,'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31','status'=>'open']);
+        $a=[];
+        foreach (['bank','asset','expense','liability'] as $i=>$type) {
+            $code=(string)(7000+$i);
+            $a[]=DB::table('accounts')->insertGetId(['company_id'=>$c,'code'=>$code,
+                'name'=>'Synthetic account '.$code,'type'=>'synthetic_'.$type]);
+        }
+        [$bank,$advance,$expense,$payable]=$a;
+        $j=$this->journal($c,$u,$y,$p,1,'2026-11-01',[[$advance,100,0],[$bank,0,100]],false);
+        DB::table('journals')->where('id',$j)->update(['document_ref'=>'SYN-TRIP-1-ADV']);
+        app(PostJournal::class)->execute($j,$u);
+        $input=['reference'=>'SYN-TRIP-1','start'=>'2026-11-02','end'=>'2026-11-03','distanceMeters'=>250000,
+            'rateCentsPerKm'=>40,'dailyCents'=>2000,'receipts'=>[
+                ['reference'=>'SYN-REC-1','kind'=>'lodging','cents'=>6000],
+                ['reference'=>'SYN-REC-2','kind'=>'parking','cents'=>500]],
+            'expenseAccountId'=>$expense,'advanceAccountId'=>$advance,'payableAccountId'=>$payable,'advanceJournalId'=>$j];
+        $s=app(\App\Application\Accounting\SyntheticTravelClaims::class);
+        $r=$s->submit($c,$u,$y,$input);
+        $this->assertSame(10000,$r['mileageCents']);
+        $this->assertSame(4000,$r['dailyAllowanceCents']);
+        $this->assertSame(20500,$r['totalCents']);
+        $this->assertSame(10500,$r['payableCents']);
+        $this->assertSame(0,$r['refundDueCents']);
+        $this->assertFalse($r['statutoryRatesVerified']);
+        $this->assertDatabaseCount('qa_travel_claims',0);
+        $this->denied(fn()=>$s->submit($c,$u,$y,$input,'submit',str_repeat('0',64)));
+        $this->denied(fn()=>$s->submit($c,$u,$y,array_replace($input,['advanceJournalId'=>null])));
+        $id=$s->submit($c,$u,$y,$input,'submit',$r['snapshot'])['claimId'];
+        $this->assertTrue($s->submit($c,$u,$y,$input,'submit',$r['snapshot'])['replayed']);
+        $this->denied(fn()=>$s->submit($c,$u,$y,array_replace($input,['reference'=>'SYN-TRIP-2','advanceJournalId'=>null])));
+        $this->denied(fn()=>$s->approve($c,$u,$y,'2026-11-03',$id,$r['snapshot']));
+        $this->denied(fn()=>$s->approve($c,$foreign,$y,'2026-11-03',$id,$r['snapshot']));
+        $this->denied(fn()=>$s->reconcile($c,$approver,$y,'2026-11-03',$id));
+        $this->assertFalse($s->approve($c,$approver,$y,'2026-11-03',$id,$r['snapshot'])['replayed']);
+        $this->assertTrue($s->approve($c,$approver,$y,'2026-11-03',$id,$r['snapshot'])['replayed']);
+        $this->assertSame('awaiting_journal',$s->reconcile($c,$approver,$y,'2026-11-03',$id)['status']);
+        $posted=$this->journal($c,$approver,$y,$p,2,'2026-11-04',[[$expense,205,0],[$advance,0,100],[$payable,0,105]],false);
+        DB::table('journals')->where('id',$posted)->update(['document_ref'=>'SYN-TRIP-1-CLAIM']);
+        app(PostJournal::class)->execute($posted,$approver);
+        $matched=$s->reconcile($c,$approver,$y,'2026-11-04',$id);
+        $this->assertSame('journal_matched',$matched['status']);
+        $this->assertSame($posted,$matched['journalId']);
+        $this->assertFalse($matched['paymentAllowed']);
+        DB::table('journal_entries')->where('journal_id',$posted)->where('line_no',2)->update(['credit'=>99]);
+        DB::table('journal_entries')->where('journal_id',$posted)->where('line_no',3)->update(['credit'=>106]);
+        $this->denied(fn()=>$s->reconcile($c,$approver,$y,'2026-11-04',$id));
+        DB::table('journal_entries')->where('journal_id',$posted)->where('line_no',2)->update(['credit'=>100]);
+        DB::table('journal_entries')->where('journal_id',$posted)->where('line_no',3)->update(['credit'=>105]);
+        $this->assertSame($matched,$s->reconcile($c,$approver,$y,'2026-11-04',$id));
+        $j2=$this->journal($c,$u,$y,$p,3,'2026-11-05',[[$advance,100,0],[$bank,0,100]],false);
+        DB::table('journals')->where('id',$j2)->update(['document_ref'=>'SYN-TRIP-3-ADV']);
+        app(PostJournal::class)->execute($j2,$u);
+        $refund=$s->submit($c,$u,$y,array_replace($input,['reference'=>'SYN-TRIP-3','start'=>'2026-11-06',
+            'end'=>'2026-11-06','distanceMeters'=>0,'receipts'=>[],'advanceJournalId'=>$j2]));
+        $this->assertSame(2000,$refund['totalCents']);
+        $this->assertSame(8000,$refund['refundDueCents']);
+        $this->assertSame(0,$refund['payableCents']);
+        $this->assertDatabaseCount('qa_travel_claims',1);
+        $this->assertDatabaseCount('qa_travel_receipts',2);
+        $this->assertDatabaseCount('journals',3);
+        $this->assertDatabaseCount('audit_logs',5);
+        config(['finai.synthetic_ledger_reports_enabled'=>false]);
+        $this->denied(fn()=>$s->reconcile($c,$approver,$y,'2026-11-04',$id));
+    }
+
     public function test_fixed_asset_register_depreciation_inventory_and_write_off_controls(): void
     {
         $this->artisan('migrate',['--path'=>'tests/fixtures/asset-migrations/2026_12_08_000001_create_qa_fixed_assets.php',
