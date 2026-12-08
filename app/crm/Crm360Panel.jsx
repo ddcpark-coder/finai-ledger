@@ -2,7 +2,7 @@
 import {useEffect,useMemo,useState} from "react";
 import {useSharedDemoCompany} from "../next11/useSharedDemoCompany";
 import {useCrm360Session} from "./useCrm360Session";
-import {crm360Customers,performCrm360,resetCrm360} from "./crm360Session.mjs";
+import {crm360Customers,performCrm360,resetCrm360,crmActivityAgenda} from "./crm360Session.mjs";
 
 const money=cents=>(cents/100).toLocaleString("sl-SI",{
  style:"currency",currency:"EUR"
@@ -24,6 +24,8 @@ export default function Crm360Panel({companyId,context}){
  const [activityKind,setActivityKind]=useState("Naloga");
  const [activitySubject,setActivitySubject]=useState("Sintetični nadaljnji stik");
  const [notice,setNotice]=useState("");
+ const [dueDate,setDueDate]=useState("2026-12-09");
+ const [asOf,setAsOf]=useState("2026-12-08");
  const [query,setQuery]=useState("");
  const [unitId,setUnitId]=useState("all");
  const [showContactForm,setShowContactForm]=useState(false);
@@ -40,11 +42,12 @@ export default function Crm360Panel({companyId,context}){
   (!query||[d.name,d.partner,d.id].join(" ").toLocaleLowerCase("sl-SI")
    .includes(query.toLocaleLowerCase("sl-SI")))
  );
- const selected=deals.find(d=>d.id===dealId)??filtered[0]??null;
+ const selected=filtered.find(d=>d.id===dealId)??filtered[0]??null;
  const customer=customers.find(c=>c.dealId===selected?.id)??null;
  const contacts=state.contacts.filter(c=>c.dealId===selected?.id);
  const contact=contacts.find(c=>c.id===contactId)??contacts[0]??null;
  const activities=state.activities.filter(x=>x.dealId===selected?.id);
+ const agenda=crmActivityAgenda(state,companyId,asOf);
  const quotes=state.quotes.filter(x=>x.dealId===selected?.id);
  const orders=state.orders.filter(x=>x.dealId===selected?.id);
  const units=[...new Map(deals.map(d=>[d.unitId,d.unitId])).values()];
@@ -133,6 +136,10 @@ export default function Crm360Panel({companyId,context}){
     </small>
    </div>
   </div>
+  <article style={{...card,marginBottom:12}}><h4 style={{margin:"0 0 8px"}}>Demo koledar aktivnosti</h4>
+  <label>Referenčni datum simulacije <input style={input} type="date" min="2000-01-01" max="2099-12-31" value={asOf} onChange={e=>{if(/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(e.target.value))setAsOf(e.target.value)}}/></label>
+  <div style={{display:"flex",gap:12,flexWrap:"wrap",marginTop:8}}>{[["overdue","Zamujeno"],["today","Danes"],["upcoming","Prihodnje"],["unscheduled","Brez roka"],["completed","Zaključeno"]].map(([key,label])=><div key={key}><b>{label}: {agenda[key].length}</b>{agenda[key].map(a=><p key={a.id} style={{fontSize:10}}>{a.dueDate??"—"} · {a.subject} · {a.dealId}</p>)}</div>)}</div>
+  <small>Pregled vseh demo aktivnosti izbranega podjetja, brez zunanjih koledarskih obvestil.</small></article>
   {!filtered.length&&<p role="status" style={{fontSize:11}}>
    Za iskalni niz ali poslovno enoto ni sintetičnih priložnosti.
   </p>}
@@ -208,7 +215,8 @@ export default function Crm360Panel({companyId,context}){
       borderBottom:"1px solid var(--line)",padding:"7px 0",fontSize:10}}>
      <b>{a.kind} · {a.subject}</b>
      <small style={{display:"block",color:"var(--muted)"}}>
-      {a.id} · lokalno, ni koledarskega opomnika</small>
+      {a.id} · rok: {a.dueDate??"ni določen"} · {a.status==="completed"?"Zaključeno "+a.completedDate:"Odprto"} · v{a.version}</small>
+      {a.status==="open"&&<div style={{display:"flex",gap:6,flexWrap:"wrap",marginTop:6}}><button type="button" className="secondary" onClick={()=>run({type:"activity.reschedule",activityId:a.id,expectedVersion:a.version,dueDate:dueDate||null},"Rok spremenjen.")}>Nastavi izbrani rok</button><button type="button" className="secondary" onClick={()=>run({type:"activity.complete",activityId:a.id,expectedVersion:a.version,completedDate:asOf,confirmed:true},"Aktivnost zaključena.")}>Zaključi demo</button></div>}
     </div>)}
     <div style={{display:"grid",gap:8,marginTop:10}}>
      <label style={{fontSize:10}}>Vrsta dejavnosti
@@ -221,10 +229,11 @@ export default function Crm360Panel({companyId,context}){
       <input aria-label="Opis sintetične aktivnosti" value={activitySubject}
        onChange={e=>setActivitySubject(e.target.value)} style={input}/>
      </label>
+     <label style={{fontSize:10}}>Rok aktivnosti (tudi za spremembo obstoječega roka)<input type="date" min="2000-01-01" max="2099-12-31" style={input} value={dueDate} onChange={e=>setDueDate(e.target.value)}/></label>
      <button type="button" className="secondary" disabled={!contact}
       onClick={()=>run({
        type:"activity.add",dealId:selected.id,contactId:contact.id,
-       kind:activityKind,subject:activitySubject
+       kind:activityKind,subject:activitySubject,dueDate:dueDate||null
       },"Aktivnost dodana.")}>
       ＋ Dodaj demo aktivnost
      </button>
