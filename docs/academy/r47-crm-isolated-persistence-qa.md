@@ -1,0 +1,10 @@
+# Paket 08/20 – obstojnost povezane poslovne verige v izoliranem QA
+
+R46 (PR #320) je sprejet z 13 uspešnimi CI poteki. R47 uvede namenski CrmQaDatabase za štiri obstoječe CRM povezovalne kontrole. Obstoječi SQLite :memory: ostaja dovoljen samo local/testing. Datotečni režim je dovoljen izključno v testing, z izrecnim runtime config (brez env nastavitve), kanonično potjo v zasebnem začasnem imeniku finai-crm-qa-{32 hex}/ledger.sqlite, pravicami 0700/0600, lastnikom procesa, brez simbolnih povezav in trdih povezav datoteke. Ne-POSIX okolje zavrne datotečni režim. Splošne bančne, letne in druge memory-only kontrole niso razširjene. Noben nov strežniški migration, noben dostop do gostovane baze.
+
+Integracijski test izdela samo lastne sintetične fixture v SQLite :memory:, jih prenese v novo zasebno začasno bazo z VACUUM INTO, nato izvede obstoječo poslovno verigo prek testnega API-ja in aplikacijskih storitev. Po ponudbi, izdaji računa ter delnih poravnavah zapre in ponovno odpre povezavo. Pričakovana identična končna evidenca (671 EUR, 300+371 EUR), enoličnost in revizijski dokazi. Preveri zavrnitev brez izrecne poti, napačne pravice in local okolje. Po testu odstrani samo namensko ustvarjeno začasno bazo in lastni imenik. CI še ni potrjen.
+
+To je dokaz obstojnosti datotečne QA baze po ponovnem odprtju povezave, ne trajne brskalniške seje, obnovitve po zagonu drugega procesa, šifriranja ali produkcijske namestitve. Kontakti, potencialne stranke, komunikacije in CRM aktivnosti še niso trajno integrirani v ta tok. Lokalni koledar ostaja v pomnilniku. Pred sprejemom paketa 08 dokončaj trajne sintetične CRM evidence in namenski izolirani večzahtevni sprejem. Realni podatki, javna produkcija, dejansko pošiljanje, plačilo in avtomatsko knjiženje niso dovoljeni.
+
+## Napredek
+Sprejeti 7/20 paketov; v paketu 08 sprejeta merila R43–R46 (4/6). R47 je kandidat za merilo obstojnosti, vendar še ne izpolnjuje trajne CRM evidence v celoti. Končni integrirani sprejem odprt. Ne prikazuj tega kot komercialno pripravljenost.

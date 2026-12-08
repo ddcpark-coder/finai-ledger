@@ -495,8 +495,7 @@ final class SyntheticPolicyInvoiceIssue
     public function crmIssuedProof(int $companyId,int $invoiceId,int $actorId): array
     {
         $this->guard($companyId,$actorId,'invoices.write');
-        if (config('database.default')!=='sqlite' || DB::connection()->getDriverName()!=='sqlite' ||
-            DB::connection()->getDatabaseName()!==':memory:')
+        if (!\App\Application\CRM\CrmQaDatabase::allowed())
             throw new \DomainException('Only isolated CRM invoice QA is allowed.');
         return DB::transaction(function() use($companyId,$invoiceId,$actorId) {
             $this->lockCompany($companyId,$actorId);
