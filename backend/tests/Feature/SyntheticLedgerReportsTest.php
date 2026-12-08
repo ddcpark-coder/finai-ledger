@@ -53,6 +53,79 @@ final class SyntheticLedgerReportsTest extends TestCase
         return $id;
     }
 
+    public function test_accrual_schedule_and_cost_center_reconcile_to_ledger(): void
+    {
+        $c=Company::create(['name'=>'Synthetic ledger report 5','country_code'=>'SI','active'=>true])->id;
+        $other=Company::create(['name'=>'Synthetic ledger report 6','country_code'=>'SI','active'=>true])->id;
+        $u=$this->actor($c,'advanced-writer',['ledger.read','ledger.post']);
+        $outsider=$this->actor($other,'advanced-outsider',['ledger.read']);
+        $y=DB::table('fiscal_years')->insertGetId(['company_id'=>$c,'year'=>2026,'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31','status'=>'open']);
+        $ps=[];
+        foreach ([['2026-01-01','2026-01-31'],['2026-02-01','2026-02-28'],['2026-03-01','2026-03-31'],['2026-04-01','2026-12-31']] as $i=>[$start,$end])
+            $ps[]=DB::table('accounting_periods')->insertGetId(['fiscal_year_id'=>$y,'period_no'=>$i+1,
+                'starts_on'=>$start,'ends_on'=>$end,'status'=>'open']);
+        $a=[];
+        foreach (['bank','asset','liability','revenue','expense'] as $i=>$type) {
+            $code=(string)(4000+$i);
+            $a[$type]=DB::table('accounts')->insertGetId(['company_id'=>$c,'code'=>$code,
+                'name'=>'Synthetic account '.$code,'type'=>'synthetic_'.$type]);
+        }
+        $cc=DB::table('cost_centers')->insertGetId(['company_id'=>$c,'code'=>'SYN-CC-1','name'=>'Synthetic cost center 1']);
+        $foreign=DB::table('cost_centers')->insertGetId(['company_id'=>$other,'code'=>'SYN-CC-1','name'=>'Synthetic cost center 1']);
+        $j=$this->journal($c,$u,$y,$ps[0],1,'2026-01-10',[[$a['asset'],100,0],[$a['bank'],0,100]]);
+        $e=(int)DB::table('journal_entries')->where('journal_id',$j)->where('line_no',1)->value('id');
+        DB::table('journals')->where('id',$j)->update(['document_ref'=>'SYN-ACCRUAL-'.$e]);
+        $j2=$this->journal($c,$u,$y,$ps[0],2,'2026-01-11',[[$a['bank'],90,0],[$a['liability'],0,90]]);
+        $e2=(int)DB::table('journal_entries')->where('journal_id',$j2)->where('line_no',2)->value('id');
+        DB::table('journals')->where('id',$j2)->update(['document_ref'=>'SYN-ACCRUAL-'.$e2]);
+        $sale=$this->journal($c,$u,$y,$ps[0],3,'2026-01-20',[[$a['bank'],120,0],[$a['revenue'],0,120]],false);
+        DB::table('journal_entries')->where('journal_id',$sale)->where('line_no',2)->update(['cost_center_id'=>$cc]);
+        app(PostJournal::class)->execute($sale,$u);
+        $expense=$this->journal($c,$u,$y,$ps[1],4,'2026-02-05',[[$a['expense'],40,0],[$a['bank'],0,40]],false);
+        DB::table('journal_entries')->where('journal_id',$expense)->where('line_no',1)->update(['cost_center_id'=>$cc]);
+        app(PostJournal::class)->execute($expense,$u);
+        $this->journal($c,$u,$y,$ps[1],5,'2026-02-06',[[$a['expense'],10,0],[$a['bank'],0,10]]);
+        $s=app(\App\Application\Accounting\SyntheticAdvancedAccounting::class);
+        $r=$s->costCenters($c,$u,$y,'2026-02-01','2026-02-28');
+        $this->assertSame(-5000,$r['totals']['periodProfitCents']);
+        $this->assertSame(7000,$r['totals']['yearToDateProfitCents']);
+        $this->assertSame(-4000,$r['groups'][0]['periodProfitCents']);
+        $this->assertSame(8000,$r['groups'][0]['yearToDateProfitCents']);
+        $this->assertSame(-1000,$r['groups'][1]['yearToDateProfitCents']);
+        $this->assertCount(3,$r['trace']);
+        $this->assertSame($r,$s->costCenters($c,$u,$y,'2026-02-01','2026-02-28'));
+        $this->denied(fn()=>$s->costCenters($c,$outsider,$y,'2026-02-01','2026-02-28'));
+        $args=[$c,$u,$y,$e,$a['expense'],'2026-01-31','2026-03-01',$cc];
+        $p=$s->accrual(...$args);
+        $this->assertSame(30,$p['days']);
+        $this->assertSame([1,28,1],array_column($p['schedule'],'days'));
+        $this->assertSame([333,9334,333],array_column($p['schedule'],'amountCents'));
+        $this->assertSame([9667,333,0],array_column($p['schedule'],'remainingCents'));
+        $this->assertSame('prepaid_expense',$p['kind']);
+        $this->assertSame(333,$p['schedule'][0]['lines'][0]['creditCents']);
+        $this->assertSame($cc,$p['schedule'][0]['lines'][1]['costCenterId']);
+        $this->assertSame($p,$s->accrual(...$args));
+        $d=$s->accrual($c,$u,$y,$e2,$a['revenue'],'2026-01-31','2026-03-01');
+        $this->assertSame('deferred_revenue',$d['kind']);
+        $this->assertSame([300,8400,300],array_column($d['schedule'],'amountCents'));
+        $this->assertSame(300,$d['schedule'][0]['lines'][0]['debitCents']);
+        $this->assertFalse($d['postingAllowed']);
+        $this->denied(fn()=>$s->accrual($c,$u,$y,$e,$a['revenue'],'2026-01-31','2026-03-01'));
+        $this->denied(fn()=>$s->accrual($c,$u,$y,$e,$a['expense'],'2026-01-31','2026-03-01',$foreign));
+        $this->denied(fn()=>$s->accrual($c,$u,$y,$e,$a['expense'],'2026-01-31','2027-01-01'));
+        DB::table('accounting_periods')->where('id',$ps[0])->update(['status'=>'closed']);
+        $closed=$s->accrual(...$args);
+        $this->assertFalse($closed['schedule'][0]['periodOpen']);
+        $this->assertNotSame($p['snapshot'],$closed['snapshot']);
+        $this->assertDatabaseCount('journals',5);
+        $this->assertDatabaseCount('audit_logs',5);
+        $rec=$this->journal($c,$u,$y,$ps[1],6,'2026-02-28',[[$a['expense'],10,0],[$a['asset'],0,10]],false);
+        DB::table('journals')->where('id',$rec)->update(['document_ref'=>'SYN-ACCRUAL-REC-'.$e.'-'.$ps[1]]);
+        $this->denied(fn()=>$s->accrual(...$args));
+        config(['finai.synthetic_ledger_reports_enabled'=>false]);
+        $this->denied(fn()=>$s->costCenters($c,$u,$y,'2026-02-01','2026-02-28'));
+    }
+
     public function test_period_report_and_reversal_preserve_historical_turnover(): void
     {
         $c=Company::create(['name'=>'Synthetic ledger report 1','country_code'=>'SI','active'=>true])->id;
