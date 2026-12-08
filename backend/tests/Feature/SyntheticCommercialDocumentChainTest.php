@@ -1339,7 +1339,17 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->denied(fn()=>$chain->createFromCrm($c->id,$actor->id,$deal,3,$foreign,'2026-11-10','2026-11-30',220));
         $this->denied(fn()=>$chain->createDraft($c->id,$actor->id,'quote',$partner,'980000000001','2026-11-10','2026-11-30',
             [['quantity'=>1,'unitCents'=>55000,'taxPermille'=>220]]));
-        $q=$chain->createFromCrm($c->id,$actor->id,$deal,3,$partner,'2026-11-10','2026-11-30',220);
+        config(['sanctum.stateful'=>['localhost']]);
+        $this->withHeader('Origin','http://localhost');
+        $url="/api/companies/{$c->id}/demo/crm/quote-from-opportunity";
+        $payload=['dealId'=>$deal,'version'=>3,'partnerId'=>$partner,'date'=>'2026-11-10','until'=>'2026-11-30','taxPermille'=>220,'confirmed'=>true];
+        $this->actingAs($actor,'web')->withSession(['active_company_id'=>$other->id])->postJson($url,$payload)->assertForbidden();
+        $this->withSession(['active_company_id'=>$c->id])->postJson($url,$payload+['valueCents'=>1])->assertUnprocessable();
+        $this->postJson($url,array_replace($payload,['version'=>2]))->assertStatus(409);
+        config(['finai.synthetic_crm_persistence_enabled'=>false]);
+        $this->postJson($url,$payload)->assertNotFound();
+        config(['finai.synthetic_crm_persistence_enabled'=>true]);
+        $q=$this->postJson($url,$payload)->assertOk()->assertJsonPath('data.syntheticOnly',true)->json('data');
         $qid=$q['documentId'];
         $this->denied(fn()=>$chain->createFromCrm($c->id,$actor->id,$deal,3,$partner,'2026-11-10','2026-11-30',220));
         $detail=$chain->detail($c->id,$actor->id,'quote',$qid);
@@ -1410,6 +1420,11 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
             $this->assertFalse($matched['bankConfirmed']);
             $this->assertFalse($matched['paymentAllowed']);
         }
+        $settlementUrl="/api/companies/{$c->id}/demo/crm/invoices/{$iid}/settlement?asOf=2026-11-30";
+        $this->getJson($settlementUrl)->assertOk()->assertJsonPath('data.status','settled')
+            ->assertJsonPath('data.remainingCents',0)->assertJsonPath('data.bankConfirmed',false);
+        $this->withSession(['active_company_id'=>$other->id])->getJson($settlementUrl)->assertForbidden();
+        $this->withSession(['active_company_id'=>$c->id]);
         $this->assertDatabaseCount('journals',3);
         $this->assertDatabaseCount('qa_open_item_allocations',2);
         $this->assertDatabaseHas('issued_invoices',['id'=>$iid,'status'=>'issued','paid_at'=>null,'journal_id'=>null]);
