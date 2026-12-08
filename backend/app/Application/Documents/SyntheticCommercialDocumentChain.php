@@ -772,10 +772,13 @@ final class SyntheticCommercialDocumentChain
             [$items,,$partial]=$this->deliveryItems($company,$note,$noteLines,$order,$items);
             [$totals]=$this->compute($items);
             $parts=[$note,$noteLines,$order,$quote];
+            $crm=$this->crmQuoteProof($company,'quote',$quote);
+            if ($crm!==null) $parts[]=$crm;
             if ($partial) $parts[]=$this->partialProof($company,'delivery_note',$delivery);
             return ['companyId'=>$company,'quoteId'=>(int)$quote->id,'salesOrderId'=>(int)$order->id,
                 'deliveryNoteId'=>$delivery,'partnerId'=>(int)$note->partner_id,'items'=>$items,'totals'=>$totals,
                 'deliveryDate'=>(string)$note->delivery_date,'partial'=>$partial,'sourceFingerprint'=>hash('sha256',json_encode($parts,JSON_THROW_ON_ERROR)),
-                'syntheticOnly'=>true,'invoiceCreated'=>false,'receiptSigned'=>false,'sent'=>false,'posted'=>false];
+                'syntheticOnly'=>true,'invoiceCreated'=>false,'receiptSigned'=>false,'sent'=>false,'posted'=>false]+
+                ($crm===null?[]:['crmSource'=>$crm[1]]);
     }
 }
