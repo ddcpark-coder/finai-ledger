@@ -163,7 +163,17 @@ final class SyntheticLedgerReportsTest extends TestCase
         $this->assertSame(0,$refund['payableCents']);
         $refundInput=array_replace($input,['reference'=>'SYN-TRIP-3','start'=>'2026-11-06',
             'end'=>'2026-11-06','distanceMeters'=>0,'receipts'=>[],'advanceJournalId'=>$j2]);
+        $refundOrder=array_replace($order,['reference'=>'SYN-TRIP-3','requestedDate'=>'2026-11-03',
+            'start'=>'2026-11-06','end'=>'2026-11-06','maxDistanceMeters'=>0,'budgetCents'=>10000]);
+        $ro=$orders->request($c,$u,$y,$refundOrder);
+        $roid=$orders->request($c,$u,$y,$refundOrder,'request',$ro['snapshot'])['orderId'];
+        $orders->decide($c,$approver,$y,$roid,'2026-11-04','approved',$ro['snapshot']);
         $refundId=$s->submit($c,$u,$y,$refundInput,'submit',$refund['snapshot'])['claimId'];
+        $this->assertSame($refundId,(int)DB::table('qa_travel_orders')->where('id',$roid)->value('claim_id'));
+        $this->assertTrue($s->submit($c,$u,$y,$refundInput,'submit',$refund['snapshot'])['replayed']);
+        DB::table('qa_travel_orders')->where('id',$roid)->update(['claim_id'=>null]);
+        $this->denied(fn()=>$s->approve($c,$approver,$y,'2026-11-06',$refundId,$refund['snapshot']));
+        DB::table('qa_travel_orders')->where('id',$roid)->update(['claim_id'=>$refundId]);
         $s->approve($c,$approver,$y,'2026-11-06',$refundId,$refund['snapshot']);
         $expenseJ=$this->journal($c,$approver,$y,$p,5,'2026-11-07',[[$expense,20,0],[$advance,0,20]],false);
         DB::table('journals')->where('id',$expenseJ)->update(['document_ref'=>'SYN-TRIP-3-CLAIM']);
@@ -177,9 +187,9 @@ final class SyntheticLedgerReportsTest extends TestCase
         $this->assertSame(0,$returned['remainingRefundCents']);
         $this->assertDatabaseCount('qa_travel_claims',2);
         $this->assertDatabaseCount('qa_travel_receipts',2);
-        $this->assertDatabaseCount('qa_travel_orders',2);
+        $this->assertDatabaseCount('qa_travel_orders',3);
         $this->assertDatabaseCount('journals',6);
-        $this->assertDatabaseCount('audit_logs',15);
+        $this->assertDatabaseCount('audit_logs',18);
         config(['finai.synthetic_ledger_reports_enabled'=>false]);
         $this->denied(fn()=>$s->reconcile($c,$approver,$y,'2026-11-04',$id));
     }
