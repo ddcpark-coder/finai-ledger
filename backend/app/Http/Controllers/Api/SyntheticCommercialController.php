@@ -24,6 +24,37 @@ final class SyntheticCommercialController
         catch (\DomainException|\InvalidArgumentException) {abort(409,'Testno dejanje ni bilo izvedeno. Osveži dokument.');}
         return response()->json(['data'=>$data])->header('Cache-Control','private, no-store');
     }
+    private function crmActor(Request $request,int $company): int
+    {
+        $actor=$this->actor($request,$company);
+        abort_unless(config('finai.synthetic_crm_persistence_enabled',false) &&
+            config('database.default')==='sqlite' &&
+            \Illuminate\Support\Facades\DB::connection()->getDriverName()==='sqlite' &&
+            \Illuminate\Support\Facades\DB::connection()->getDatabaseName()===':memory:',404);
+        return $actor;
+    }
+    public function quoteFromCrm(Request $request,int $companyId,SyntheticCommercialDocumentChain $s): JsonResponse
+    {
+        $actor=$this->crmActor($request,$companyId);
+        $input=$request->validate(['dealId'=>['required','string','regex:/^SYN-CRM-[A-Z0-9-]{2,40}$/D'],
+            'version'=>['required','integer','min:1','max:5'],
+            'partnerId'=>['required','integer','min:1','max:9007199254740991'],
+            'date'=>['required','date_format:Y-m-d'],'until'=>['required','date_format:Y-m-d'],
+            'taxPermille'=>['required','integer','in:0,95,220'],'confirmed'=>['required','accepted']]);
+        abort_unless(count($request->all())===7,422);
+        return $this->reply(fn()=>$s->createFromCrm($companyId,$actor,$input['dealId'],(int)$input['version'],
+            (int)$input['partnerId'],$input['date'],$input['until'],(int)$input['taxPermille']));
+    }
+    public function crmInvoiceSettlement(Request $request,int $companyId,int $invoiceId,
+        \App\Application\Accounting\SyntheticOpenItemSettlement $s): JsonResponse
+    {
+        $actor=$this->crmActor($request,$companyId);
+        abort_unless(config('finai.synthetic_issued_invoice_policy_enabled',false) &&
+            config('finai.synthetic_open_item_settlement_enabled',false),404);
+        $input=$request->validate(['asOf'=>['required','date_format:Y-m-d']]);
+        abort_unless(count($request->all())===1,422);
+        return $this->reply(fn()=>$s->crmInvoiceSettlement($companyId,$actor,$invoiceId,$input['asOf']));
+    }
     private function view(Request $request): bool
     {
         return $request->validate(['view'=>['required','in:write,approve']])['view']==='approve';
