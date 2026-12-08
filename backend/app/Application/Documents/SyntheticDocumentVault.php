@@ -42,6 +42,12 @@ final class SyntheticDocumentVault
     public function store(int $userId,int $companyId,string $name,string $mime,string $bytes): array
     {
         $this->assertAllowed($userId,$companyId);
+        abort_if(str_starts_with($name,'synthetic-archive-'),422);
+        return $this->storePayload($userId,$companyId,$name,$mime,$bytes);
+    }
+
+    private function storePayload(int $userId,int $companyId,string $name,string $mime,string $bytes): array
+    {
         $this->validate($name,$mime,$bytes);
         $digest=hash('sha256',$bytes);
         return DB::transaction(function()use($userId,$companyId,$name,$mime,$bytes,$digest):array{
@@ -68,7 +74,7 @@ final class SyntheticDocumentVault
     {
         $this->assertAllowed($userId,$companyId);
         return DB::table('synthetic_documents')
-            ->where('company_id',$companyId)->orderByDesc('id')->limit(100)
+            ->where('company_id',$companyId)->where('original_name','not like','synthetic-archive-%')->orderByDesc('id')->limit(100)
             ->get(['id','company_id','original_name','mime','size_bytes','sha256'])
             ->toArray();
     }
@@ -77,12 +83,127 @@ final class SyntheticDocumentVault
     {
         $this->assertAllowed($userId,$companyId);
         $row=DB::table('synthetic_documents')
-            ->where('company_id',$companyId)->where('id',$id)->first();
+            ->where('company_id',$companyId)->where('id',$id)->where('original_name','not like','synthetic-archive-%')->first();
         abort_unless($row,404);
+        return $this->decode($row);
+    }
+
+    private function decode(object $row): string
+    {
         $decoded=base64_decode(Crypt::decryptString($row->encrypted_payload),true);
-        if($decoded===false || !hash_equals($row->sha256,hash('sha256',$decoded))){
+        if($decoded===false || strlen($decoded)!==(int)$row->size_bytes || !hash_equals($row->sha256,hash('sha256',$decoded))){
             throw new RuntimeException('Integrity check failed for synthetic document.');
         }
         return $decoded;
+    }
+
+    private function archiveGate(int $company,int $actor): void
+    {
+        $this->assertAllowed($actor,$company);
+        if (!\App\Application\CRM\CrmQaDatabase::allowed())
+            throw new \DomainException('Only isolated synthetic archive QA is allowed.');
+    }
+
+    /** Deterministic one-page evidence slip, not the commercial document itself. */
+    private function archivePdf(array $source): string
+    {
+        $lines=['FINAI SYNTHETIC QA - NOT A COMMERCIAL DOCUMENT',
+            'Company: '.$source['companyId'].' / '.$source['kind'].' / ID '.$source['documentId'],
+            'Source fingerprint: '.$source['sourceFingerprint'],'Line count: '.count($source['items'])];
+        $net=0;$tax=0;
+        foreach ($source['items'] as $item) {
+            $n=$item['quantity']*$item['unitCents'];
+            $net+=$n;$tax+=intdiv($n*$item['taxPermille']+500,1000);
+        }
+        $lines[]='Net cents: '.$net.' / Tax cents: '.$tax.' / Gross cents: '.($net+$tax);
+        $stream="BT /F1 10 Tf 36 790 Td 16 TL\n";
+        foreach ($lines as $i=>$line) {
+            $stream.=($i===0?'':"T*\n").'('.$line.") Tj\n";
+        }
+        $stream.="ET\n";
+        $objects=[
+            '<< /Type /Catalog /Pages 2 0 R >>',
+            '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+            '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+            '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+            '<< /Length '.strlen($stream)." >>\nstream\n".$stream."endstream",
+        ];
+        $pdf="%PDF-1.4\n";$offsets=[];
+        foreach ($objects as $i=>$object) {
+            $offsets[]=strlen($pdf);$pdf.=($i+1)." 0 obj\n".$object."\nendobj\n";
+        }
+        $xref=strlen($pdf);$pdf.="xref\n0 6\n0000000000 65535 f \n";
+        foreach ($offsets as $offset) $pdf.=sprintf("%010d 00000 n \n",$offset);
+        return $pdf."trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n".$xref."\n%%EOF\n";
+    }
+
+    private function archiveState(int $company,int $actor,string $kind,int $id,bool $write): array
+    {
+        $source=app(SyntheticCommercialDocumentChain::class)->archiveSourceProof($company,$actor,$kind,$id,$write);
+        $name='synthetic-archive-'.$kind.'-'.$id.'.pdf';
+        $pdf=$this->archivePdf($source);
+        $body=['companyId'=>$company,'kind'=>$kind,'documentId'=>$id,'sourceFingerprint'=>$source['sourceFingerprint'],
+            'name'=>$name,'sha256'=>hash('sha256',$pdf),'sizeBytes'=>strlen($pdf),'syntheticOnly'=>true,'sent'=>false];
+        return [$body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))],$pdf];
+    }
+
+    private function linkedArchive(int $company,array $proof,string $pdf): ?array
+    {
+        $events=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_commercial_archive')
+            ->where('entity_id',$proof['kind'].'-'.$proof['documentId'])->where('event_type','synthetic_document.archive_linked')->limit(2)->get();
+        $rows=DB::table('synthetic_documents')->where('company_id',$company)->where('original_name',$proof['name'])->limit(2)->get();
+        if ($events->isEmpty() && $rows->isEmpty()) return null;
+        if ($events->count()!==1 || $rows->count()!==1)
+            throw new \DomainException('Ambiguous commercial archive.');
+        $row=$rows->first();$event=$events->first();
+        $meta=json_decode($event->metadata,true,16,JSON_THROW_ON_ERROR);
+        if ($meta!==$proof+['archiveId'=>(int)$row->id] || (int)$event->actor_user_id!==(int)$row->created_by ||
+            $row->mime!=='application/pdf' || $row->sha256!==$proof['sha256'] || (int)$row->size_bytes!==$proof['sizeBytes'])
+            throw new \DomainException('Commercial archive proof changed.');
+        $stored=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_document')
+            ->where('entity_id',(string)$row->id)->where('event_type','synthetic_document.stored')->limit(2)->get();
+        if ($stored->count()!==1 || (int)$stored->first()->actor_user_id!==(int)$row->created_by ||
+            json_decode($stored->first()->metadata,true,16,JSON_THROW_ON_ERROR)!==['sha256'=>$proof['sha256'],'demo_only'=>true] ||
+            $this->decode($row)!==$pdf)
+            throw new \DomainException('Commercial archive integrity failed.');
+        return $meta;
+    }
+
+    public function previewCommercialArchive(int $company,int $actor,string $kind,int $id): array
+    {
+        $this->archiveGate($company,$actor);
+        return DB::transaction(function() use($company,$actor,$kind,$id) {
+            [$proof,$pdf]=$this->archiveState($company,$actor,$kind,$id,false);
+            $link=$this->linkedArchive($company,$proof,$pdf);
+            return $proof+['archiveId'=>$link['archiveId']??null];
+        },1);
+    }
+
+    public function archiveCommercial(int $company,int $actor,string $kind,int $id,string $expected): array
+    {
+        $this->archiveGate($company,$actor);
+        return DB::transaction(function() use($company,$actor,$kind,$id,$expected) {
+            [$proof,$pdf]=$this->archiveState($company,$actor,$kind,$id,true);
+            if (!hash_equals($proof['snapshot'],$expected)) throw new \DomainException('Archive preview changed.');
+            $prior=$this->linkedArchive($company,$proof,$pdf);
+            if ($prior!==null) return $prior+['replayed'=>true];
+            $row=$this->storePayload($actor,$company,$proof['name'],'application/pdf',$pdf);
+            $result=$proof+['archiveId'=>$row['id']];
+            DB::table('audit_logs')->insert(['company_id'=>$company,'actor_user_id'=>$actor,'entity_type'=>'synthetic_commercial_archive',
+                'entity_id'=>$kind.'-'.$id,'event_type'=>'synthetic_document.archive_linked','created_at'=>now(),
+                'metadata'=>json_encode($result,JSON_THROW_ON_ERROR)]);
+            return $result+['replayed'=>false];
+        },1);
+    }
+
+    /** Internal read only; never returns bytes if source or evidence no longer matches. */
+    public function readCommercialArchive(int $company,int $actor,string $kind,int $id): string
+    {
+        $this->archiveGate($company,$actor);
+        return DB::transaction(function() use($company,$actor,$kind,$id) {
+            [$proof,$pdf]=$this->archiveState($company,$actor,$kind,$id,false);
+            if ($this->linkedArchive($company,$proof,$pdf)===null) throw new \DomainException('Archive not found.');
+            return $pdf;
+        },1);
     }
 }

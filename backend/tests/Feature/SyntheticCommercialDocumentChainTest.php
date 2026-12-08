@@ -1548,4 +1548,70 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->denied(fn()=>$settlement->crmInvoiceSettlement($c->id,$actor->id,$iid,'2026-11-30'));
         $this->denied(fn()=>$chain->invoiceHandoff($c->id,$actor->id,$delivery['documentId']));
     }
+
+    public function test_source_bound_encrypted_commercial_archive(): void
+    {
+        config(['finai.synthetic_document_vault_enabled'=>true]);
+        $company=Company::create(['name'=>'Synthetic DMS chain','active'=>true]);
+        $other=Company::create(['name'=>'Synthetic DMS foreign','active'=>true]);
+        $writer=$this->actor($company,'dms-writer',['quotes.write','quotes.read','orders.write','orders.read','procurement.write','procurement.read']);
+        $reader=$this->actor($company,'dms-reader',['orders.read','procurement.read']);
+        $member=$this->actor($company,'dms-member',[]);
+        $outsider=$this->actor($other,'dms-outsider',['orders.read','procurement.read']);
+        $partner=$this->partner($company);$c=$company->id;$a=$writer->id;
+        DB::table('company_document_approval_policies')->insert(['company_id'=>$c,'default_mode'=>'direct','overrides'=>'{}','version'=>1]);
+        $s=app(SyntheticCommercialDocumentChain::class);
+        $vault=app(\App\Application\Documents\SyntheticDocumentVault::class);
+        $items=[['quantity'=>2,'unitCents'=>27500,'taxPermille'=>220]];
+        $p=$s->createDraft($c,$a,'purchase_order',$partner,'501','2026-11-10','2026-11-30',$items);
+        $this->denied(fn()=>$vault->previewCommercialArchive($c,$a,'purchase_order',$p['documentId']));
+        $s->release($c,$a,'purchase_order',$p['documentId'],$p['snapshot']);
+        $q=$s->createDraft($c,$a,'quote',$partner,'502','2026-11-10','2026-11-30',$items);
+        $s->release($c,$a,'quote',$q['documentId'],$q['snapshot']);
+        $s->simulateCustomerAcceptance($c,$a,$q['documentId']);
+        $o=$s->deriveDraft($c,$a,'sales_order',$q['documentId'],'2026-11-11');
+        $s->release($c,$a,'sales_order',$o['documentId'],$o['snapshot']);
+        $d=$s->deriveDraft($c,$a,'delivery_note',$o['documentId'],'2026-11-12');
+        $s->release($c,$a,'delivery_note',$d['documentId'],$d['snapshot']);
+        $archives=[];
+        foreach (['purchase_order'=>$p,'sales_order'=>$o,'delivery_note'=>$d] as $kind=>$source) {
+            $id=$source['documentId'];
+            $preview=$vault->previewCommercialArchive($c,$reader->id,$kind,$id);
+            $this->assertNull($preview['archiveId']);
+            $this->denied(fn()=>$vault->archiveCommercial($c,$reader->id,$kind,$id,$preview['snapshot']));
+            $this->denied(fn()=>$vault->archiveCommercial($c,$a,$kind,$id,str_repeat('0',64)));
+            $result=$vault->archiveCommercial($c,$a,$kind,$id,$preview['snapshot']);
+            $this->assertFalse($result['replayed']);
+            $this->assertTrue($vault->archiveCommercial($c,$a,$kind,$id,$preview['snapshot'])['replayed']);
+            $this->assertSame($result['archiveId'],$vault->previewCommercialArchive($c,$reader->id,$kind,$id)['archiveId']);
+            $pdf=$vault->readCommercialArchive($c,$reader->id,$kind,$id);
+            $this->assertStringStartsWith('%PDF-1.4',$pdf);
+            $this->assertStringContainsString('Gross cents: 67100',$pdf);
+            $this->assertSame($result['sha256'],hash('sha256',$pdf));
+            $this->assertStringNotContainsString('%PDF-',DB::table('synthetic_documents')->where('id',$result['archiveId'])->value('encrypted_payload'));
+            $this->denied(fn()=>$vault->readCommercialArchive($c,$member->id,$kind,$id));
+            try {
+                $vault->readCommercialArchive($c,$outsider->id,$kind,$id);
+                $this->fail('Foreign archive read allowed.');
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {$this->assertSame(403,$e->getStatusCode());}
+            try {
+                $vault->read($reader->id,$c,$result['archiveId']);
+                $this->fail('Generic vault bypass.');
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {$this->assertSame(404,$e->getStatusCode());}
+            try {
+                $vault->store($a,$c,$result['name'],'application/pdf',$pdf);
+                $this->fail('Reserved archive name allowed.');
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {$this->assertSame(422,$e->getStatusCode());}
+            $archives[$kind]=$result;
+        }
+        $this->assertSame([],$vault->listMetadata($reader->id,$c));
+        $this->assertDatabaseCount('synthetic_documents',3);
+        DB::table('delivery_note_lines')->where('delivery_note_id',$d['documentId'])->update(['quantity'=>3]);
+        $this->denied(fn()=>$vault->readCommercialArchive($c,$reader->id,'delivery_note',$d['documentId']));
+        DB::table('delivery_note_lines')->where('delivery_note_id',$d['documentId'])->update(['quantity'=>2]);
+        DB::table('synthetic_documents')->where('id',$archives['delivery_note']['archiveId'])->update(['size_bytes'=>1]);
+        $this->denied(fn()=>$vault->readCommercialArchive($c,$reader->id,'delivery_note',$d['documentId']));
+        foreach (['issued_invoices','invoice_deliveries','delivery_receipts','document_deliveries','journals','goods_receipts'] as $table)
+            $this->assertDatabaseCount($table,0);
+    }
 }
