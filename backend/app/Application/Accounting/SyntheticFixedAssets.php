@@ -170,6 +170,53 @@ final class SyntheticFixedAssets
         });
     }
 
+    /** Compare declared physical observations with the registered references; no inventory adjustment. */
+    public function inventory(int $company,int $actor,int $year,string $end,array $observed): array
+    {
+        $this->require(array_is_list($observed) && count($observed)<=100);
+        foreach ($observed as $ref) $this->require(is_string($ref) && (bool)preg_match('/^SYN-FA-[1-9][0-9]{0,11}$/D',$ref));
+        $this->require(count(array_unique($observed))===count($observed));
+        sort($observed,SORT_STRING);
+        $r=$this->overview($company,$actor,$year,$end);
+        $known=array_column($r['assets'],'reference');sort($known,SORT_STRING);
+        $body=['companyId'=>$company,'actorId'=>$actor,'yearId'=>$year,'end'=>$end,'registerSnapshot'=>$r['snapshot'],
+            'observed'=>$observed,'matched'=>array_values(array_intersect($known,$observed)),
+            'missing'=>array_values(array_diff($known,$observed)),'unregisteredObservations'=>array_values(array_diff($observed,$known)),
+            'physicalCountVerified'=>false,'syntheticOnly'=>true,'adjustmentAllowed'=>false];
+        return $body+['snapshot'=>$this->hash($body)];
+    }
+
+    /** Zero-proceeds write-off proposal at a month end after complete scheduled depreciation. */
+    public function writeOff(int $company,int $actor,int $year,string $end,int $assetId,int $lossAccount): array
+    {
+        $date=$this->date($end);
+        $this->require($date->modify('last day of this month')->format('Y-m-d')===$end);
+        return DB::transaction(function() use($company,$actor,$year,$end,$assetId,$lossAccount) {
+            $r=$this->overview($company,$actor,$year,$end);
+            LedgerPostingGuard::requireWriter($company,$actor);
+            $a=array_column($r['assets'],null,'assetId')[$assetId]??null;
+            $this->require($a!==null && $a['scheduleCompleteThroughDate'] && $end>=$a['acquisitionDate']);
+            $loss=DB::table('accounts')->where('company_id',$company)->where('id',$lossAccount)->where('active',true)
+                ->where('postable',true)->where('requires_open_item',false)->where('type','synthetic_expense')->first();
+            $this->require($loss!==null && $loss->name==='Synthetic account '.$loss->code);
+            $p=DB::table('accounting_periods as ap')->join('fiscal_years as fy','fy.id','=','ap.fiscal_year_id')
+                ->where('fy.company_id',$company)->where('fy.id',$year)->where('fy.status','open')->where('ap.status','open')
+                ->where('ap.starts_on','<=',$end)->where('ap.ends_on','>=',$end)->get(['ap.id']);
+            $this->require($p->count()===1);
+            $ref=$a['reference'].'-WRITE-OFF';
+            $this->require(!DB::table('journals')->where('company_id',$company)->where('document_ref',$ref)->exists());
+            $lines=[['accountId'=>$a['assetAccountId'],'debitCents'=>0,'creditCents'=>$a['grossCents']]];
+            if ($a['postedDepreciationCents']>0) $lines[]=['accountId'=>$a['contraAccountId'],'debitCents'=>$a['postedDepreciationCents'],'creditCents'=>0];
+            if ($a['bookValueCents']>0) $lines[]=['accountId'=>$lossAccount,'debitCents'=>$a['bookValueCents'],'creditCents'=>0];
+            $this->require(array_sum(array_column($lines,'debitCents'))===array_sum(array_column($lines,'creditCents')));
+            $body=['companyId'=>$company,'actorId'=>$actor,'assetId'=>$assetId,'date'=>$end,'periodId'=>(int)$p[0]->id,
+                'reference'=>$ref,'registerSnapshot'=>$r['snapshot'],'grossCents'=>$a['grossCents'],
+                'accumulatedCents'=>$a['postedDepreciationCents'],'lossCents'=>$a['bookValueCents'],'proceedsCents'=>0,
+                'lines'=>$lines,'syntheticOnly'=>true,'postingAllowed'=>false,'disposalApplied'=>false];
+            return $body+['snapshot'=>$this->hash($body)];
+        });
+    }
+
     public function overview(int $company,int $actor,int $year,string $end): array
     {
         return DB::transaction(function() use($company,$actor,$year,$end) {
