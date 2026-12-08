@@ -91,21 +91,21 @@ final class SyntheticCrmCase
         $events=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_crm_case')
             ->where('entity_id',(string)$data['lead']['id'])->where('event_type','synthetic_crm.case_saved')->orderBy('id')->limit(152)->get();
         $this->require($events->count()>=1 && $events->count()<=151);
-        $prior=null;$revision=0;
+        $prior=null;$previous=null;$revision=0;
         foreach ($events as $event) {
             $p=json_decode($event->metadata,true,16,JSON_THROW_ON_ERROR);
             $this->require(($p['revision']??null)===++$revision && ($p['previous']??null)===$prior &&
                 ($p['dealId']??null)===$deal->deal_id && is_string($p['snapshot']??null) &&
                 preg_match('/^[a-f0-9]{64}$/D',$p['snapshot'])===1);
-            $prior=$p['snapshot'];
+            $previous=$prior;$prior=$p['snapshot'];
         }
-        $this->require($prior===$this->hash($data));
+        $this->require($prior===$this->hash(['data'=>$data,'revision'=>$revision,'previous'=>$previous]));
         return $data+['revision'=>$revision,'snapshot'=>$prior,'syntheticOnly'=>true,'sent'=>false];
     }
 
     private function save(int $company,int $actor,object $deal,int $revision,?string $previous): array
     {
-        $data=$this->load($company,$deal);$snapshot=$this->hash($data);
+        $data=$this->load($company,$deal);$snapshot=$this->hash(['data'=>$data,'revision'=>$revision,'previous'=>$previous]);
         DB::table('audit_logs')->insert(['company_id'=>$company,'actor_user_id'=>$actor,'entity_type'=>'synthetic_crm_case',
             'entity_id'=>(string)$data['lead']['id'],'event_type'=>'synthetic_crm.case_saved','created_at'=>now(),
             'metadata'=>json_encode(['dealId'=>$deal->deal_id,'revision'=>$revision,'previous'=>$previous,'snapshot'=>$snapshot],JSON_THROW_ON_ERROR)]);
@@ -131,6 +131,23 @@ final class SyntheticCrmCase
     public function read(int $company,int $actor,string $dealId): array
     {
         return $this->transaction($company,$actor,'crm.read',fn()=>$this->verified($company,$this->deal($company,$dealId)));
+    }
+
+    /** Existing issued CRM proof, not a new invoice or payment service. */
+    public function invoiceHistory(int $company,int $actor,string $dealId,int $invoiceId,string $asOf): array
+    {
+        return $this->transaction($company,$actor,'crm.read',function() use($company,$actor,$dealId,$invoiceId,$asOf) {
+            $case=$this->verified($company,$this->deal($company,$dealId));
+            $invoice=app(\App\Application\IssuedInvoices\SyntheticPolicyInvoiceIssue::class)->crmIssuedProof($company,$invoiceId,$actor);
+            $this->require($invoice['source']['crmSource']['dealId']===$dealId &&
+                $invoice['partnerId']===$case['partnerId'] &&
+                $invoice['source']['crmSource']['dealRowId']===$case['dealRowId']);
+            $settlement=app(\App\Application\Accounting\SyntheticOpenItemSettlement::class)->crmInvoiceSettlement($company,$actor,$invoiceId,$asOf);
+            return ['companyId'=>$company,'dealId'=>$dealId,'caseSnapshot'=>$case['snapshot'],
+                'caseRevision'=>$case['revision'],'activityCount'=>count($case['activities']),
+                'communicationCount'=>count($case['communications']),'settlement'=>$settlement,
+                'syntheticOnly'=>true,'sent'=>false,'postingAllowed'=>false,'paymentAllowed'=>false];
+        });
     }
 
     /** Explicit append/complete, optimistic case-level revision and immutable audit. */
