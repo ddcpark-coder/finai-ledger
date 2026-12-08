@@ -1,0 +1,22 @@
+name: FinAI CRM commercial handoff client QA
+on:
+  pull_request:
+    paths:
+      - "app/crm/**"
+      - "app/next11/CrmNext11Panel.jsx"
+      - "app/next11/syntheticCrmClient.mjs"
+      - "tests/crmCommercialClient.test.mjs"
+      - ".github/workflows/crm-commercial-handoff-qa.yml"
+permissions:
+  contents: read
+jobs:
+  crm-handoff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test tests/crmCommercialClient.test.mjs
