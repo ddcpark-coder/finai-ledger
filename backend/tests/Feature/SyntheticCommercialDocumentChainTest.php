@@ -1614,4 +1614,75 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         foreach (['issued_invoices','invoice_deliveries','delivery_receipts','document_deliveries','journals','goods_receipts'] as $table)
             $this->assertDatabaseCount($table,0);
     }
+
+    public function test_quote_lifecycle_archive_versions_and_linked_invoice_archive(): void
+    {
+        config(['finai.synthetic_document_vault_enabled'=>true,'finai.synthetic_issued_invoice_policy_enabled'=>true]);
+        $company=Company::create(['name'=>'Synthetic DMS versions','active'=>true]);
+        $other=Company::create(['name'=>'Synthetic DMS other','active'=>true]);
+        $writer=$this->actor($company,'dms-version-writer',['quotes.read','quotes.write','orders.read','orders.write','invoices.read','invoices.write']);
+        $reader=$this->actor($company,'dms-version-reader',['quotes.read','invoices.read']);
+        $limited=$this->actor($company,'dms-version-limited',['quotes.read']);
+        $outsider=$this->actor($other,'dms-version-outsider',['quotes.read','invoices.read']);
+        $c=$company->id;$a=$writer->id;$partner=$this->partner($company);
+        DB::table('company_document_approval_policies')->insert(['company_id'=>$c,'default_mode'=>'direct','overrides'=>'{}','version'=>1]);
+        DB::table('invoice_sequences')->insert(['company_id'=>$c,'key'=>'sales_invoice','year'=>2026,'prefix'=>'SYN-OUT-','next_number'=>1,'padding'=>4]);
+        $s=app(SyntheticCommercialDocumentChain::class);
+        $vault=app(\App\Application\Documents\SyntheticDocumentVault::class);
+        $invoices=app(\App\Application\IssuedInvoices\SyntheticPolicyInvoiceIssue::class);
+        $items=[['quantity'=>2,'unitCents'=>27500,'taxPermille'=>220]];
+        $q=$s->createDraft($c,$a,'quote',$partner,'511','2026-11-10','2026-11-30',$items);
+        $qid=$q['documentId'];
+        $this->denied(fn()=>$vault->previewCommercialArchive($c,$a,'quote_released',$qid));
+        $s->release($c,$a,'quote',$qid,$q['snapshot']);
+        $preview=$vault->previewCommercialArchive($c,$reader->id,'quote_released',$qid);
+        $this->denied(fn()=>$vault->archiveCommercial($c,$reader->id,'quote_released',$qid,$preview['snapshot']));
+        $released=$vault->archiveCommercial($c,$a,'quote_released',$qid,$preview['snapshot']);
+        $original=$vault->readCommercialArchive($c,$reader->id,'quote_released',$qid);
+        $this->denied(fn()=>$vault->previewCommercialArchive($c,$reader->id,'quote_accepted',$qid));
+        $s->simulateCustomerAcceptance($c,$a,$qid);
+        $this->assertSame($original,$vault->readCommercialArchive($c,$reader->id,'quote_released',$qid));
+        $this->assertSame($released['archiveId'],$vault->previewCommercialArchive($c,$reader->id,'quote_released',$qid)['archiveId']);
+        $this->denied(fn()=>$vault->archiveCommercial($c,$a,'quote_released',$qid,$released['snapshot']));
+        $preview=$vault->previewCommercialArchive($c,$reader->id,'quote_accepted',$qid);
+        $accepted=$vault->archiveCommercial($c,$a,'quote_accepted',$qid,$preview['snapshot']);
+        $this->assertNotSame($released['archiveId'],$accepted['archiveId']);
+        $this->assertNotSame($released['sourceFingerprint'],$accepted['sourceFingerprint']);
+        $this->assertNotSame($original,$vault->readCommercialArchive($c,$reader->id,'quote_accepted',$qid));
+        $second=$s->createDraft($c,$a,'quote',$partner,'512','2026-11-10','2026-11-30',$items);
+        $s->release($c,$a,'quote',$second['documentId'],$second['snapshot']);
+        $s->simulateCustomerAcceptance($c,$a,$second['documentId']);
+        $this->denied(fn()=>$vault->previewCommercialArchive($c,$a,'quote_released',$second['documentId']));
+        $pf=$s->deriveDraft($c,$a,'proforma_invoice',$qid,'2026-11-11');
+        $s->release($c,$a,'proforma_invoice',$pf['documentId'],$pf['snapshot']);
+        $preview=$vault->previewCommercialArchive($c,$reader->id,'proforma_invoice',$pf['documentId']);
+        $proforma=$vault->archiveCommercial($c,$a,'proforma_invoice',$pf['documentId'],$preview['snapshot']);
+        $this->assertSame($proforma['sha256'],hash('sha256',$vault->readCommercialArchive($c,$reader->id,'proforma_invoice',$pf['documentId'])));
+        $o=$s->deriveDraft($c,$a,'sales_order',$qid,'2026-11-11');
+        $s->release($c,$a,'sales_order',$o['documentId'],$o['snapshot']);
+        $d=$s->deriveDraft($c,$a,'delivery_note',$o['documentId'],'2026-11-12');
+        $s->release($c,$a,'delivery_note',$d['documentId'],$d['snapshot']);
+        $draft=$invoices->createFromDelivery($c,$a,$d['documentId'],'SYN-OUT-511','2026-11-12','2026-11-30');
+        $iid=$draft['invoiceId'];
+        $this->denied(fn()=>$vault->previewCommercialArchive($c,$reader->id,'issued_invoice',$iid));
+        $invoices->issue($c,$iid,$a,$draft['snapshot']);
+        $preview=$vault->previewCommercialArchive($c,$reader->id,'issued_invoice',$iid);
+        $this->denied(fn()=>$vault->archiveCommercial($c,$reader->id,'issued_invoice',$iid,$preview['snapshot']));
+        $archived=$vault->archiveCommercial($c,$a,'issued_invoice',$iid,$preview['snapshot']);
+        $this->assertTrue($vault->archiveCommercial($c,$a,'issued_invoice',$iid,$preview['snapshot'])['replayed']);
+        $this->assertStringContainsString('Gross cents: 67100',$vault->readCommercialArchive($c,$reader->id,'issued_invoice',$iid));
+        $this->denied(fn()=>$vault->readCommercialArchive($c,$limited->id,'issued_invoice',$iid));
+        try {
+            $vault->readCommercialArchive($c,$outsider->id,'issued_invoice',$iid);
+            $this->fail('Foreign invoice archive access.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {$this->assertSame(403,$e->getStatusCode());}
+        DB::table('delivery_note_lines')->where('delivery_note_id',$d['documentId'])->update(['quantity'=>3]);
+        $this->denied(fn()=>$vault->readCommercialArchive($c,$reader->id,'issued_invoice',$iid));
+        DB::table('delivery_note_lines')->where('delivery_note_id',$d['documentId'])->update(['quantity'=>2]);
+        $this->assertSame($archived['sha256'],hash('sha256',$vault->readCommercialArchive($c,$reader->id,'issued_invoice',$iid)));
+        $this->assertDatabaseCount('synthetic_documents',4);
+        $this->assertDatabaseCount('journals',0);
+        $this->assertDatabaseCount('invoice_deliveries',0);
+        $this->assertDatabaseHas('issued_invoices',['id'=>$iid,'status'=>'issued','journal_id'=>null,'sent_at'=>null,'paid_at'=>null]);
+    }
 }
