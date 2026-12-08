@@ -53,6 +53,84 @@ final class SyntheticLedgerReportsTest extends TestCase
         return $id;
     }
 
+    public function test_fixed_asset_register_depreciation_inventory_and_write_off_controls(): void
+    {
+        $this->artisan('migrate',['--path'=>'tests/fixtures/asset-migrations/2026_12_08_000001_create_qa_fixed_assets.php',
+            '--force'=>true])->assertExitCode(0);
+        $c=Company::create(['name'=>'Synthetic ledger report 8','country_code'=>'SI','active'=>true])->id;
+        $other=Company::create(['name'=>'Synthetic ledger report 9','country_code'=>'SI','active'=>true])->id;
+        $u=$this->actor($c,'asset-writer',['ledger.read','ledger.post']);
+        $reader=$this->actor($c,'asset-reader',['ledger.read']);
+        $foreign=$this->actor($other,'asset-foreign',['ledger.read','ledger.post']);
+        $y=DB::table('fiscal_years')->insertGetId(['company_id'=>$c,'year'=>2026,'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31','status'=>'open']);
+        $p=DB::table('accounting_periods')->insertGetId(['fiscal_year_id'=>$y,'period_no'=>1,'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31','status'=>'open']);
+        $a=[];
+        foreach (['bank','asset','asset','expense','expense'] as $i=>$type) {
+            $code=(string)(6000+$i);
+            $a[]=DB::table('accounts')->insertGetId(['company_id'=>$c,'code'=>$code,
+                'name'=>'Synthetic account '.$code,'type'=>'synthetic_'.$type]);
+        }
+        [$bank,$asset,$contra,$expense,$loss]=$a;
+        $j=$this->journal($c,$u,$y,$p,1,'2026-01-10',[[$asset,100,0],[$bank,0,100]],false);
+        DB::table('journals')->where('id',$j)->update(['document_ref'=>'SYN-FA-1']);
+        app(PostJournal::class)->execute($j,$u);
+        $entry=(int)DB::table('journal_entries')->where('journal_id',$j)->where('line_no',1)->value('id');
+        $s=app(\App\Application\Accounting\SyntheticFixedAssets::class);
+        $args=[$c,$u,$y,'2026-01-31',$entry,'SYN-FA-1',$contra,$expense,3,1000];
+        $r=$s->register(...$args);
+        $this->assertSame(10000,$r['grossCents']);
+        $this->assertSame([3000,3000,3000],array_column($r['schedule'],'amountCents'));
+        $this->assertSame(['2026-02-28','2026-03-31','2026-04-30'],array_column($r['schedule'],'postingDate'));
+        $this->assertSame([7000,4000,1000],array_column($r['schedule'],'bookValueCents'));
+        $round=$s->register($c,$u,$y,'2026-01-31',$entry,'SYN-FA-1',$contra,$expense,3,0);
+        $this->assertSame([3333,3334,3333],array_column($round['schedule'],'amountCents'));
+        $this->assertSame(0,$round['schedule'][2]['bookValueCents']);
+        $this->denied(fn()=>$s->register(...[...$args,'apply',$round['snapshot']]));
+        $this->assertDatabaseCount('qa_fixed_assets',0);
+        $this->denied(fn()=>$s->register(...[...$args,'apply',str_repeat('0',64)]));
+        $this->denied(fn()=>$s->register($c,$reader,$y,'2026-01-31',$entry,'SYN-FA-1',$contra,$expense,3,1000));
+        $this->denied(fn()=>$s->register($c,$foreign,$y,'2026-01-31',$entry,'SYN-FA-1',$contra,$expense,3,1000));
+        $this->denied(fn()=>$s->register($c,$u,$y,'2026-01-31',$entry,'SYN-FA-1',$asset,$expense,3,1000));
+        $apply=$s->register(...[...$args,'apply',$r['snapshot']]);
+        $this->assertFalse($apply['replayed']);
+        $this->assertTrue($s->register(...[...$args,'apply',$r['snapshot']])['replayed']);
+        $this->assertDatabaseCount('qa_fixed_assets',1);
+        $before=$s->overview($c,$reader,$y,'2026-02-28');
+        $this->assertSame(3000,$before['totals']['missingDepreciationCents']);
+        $this->denied(fn()=>$s->writeOff($c,$u,$y,'2026-02-28',$apply['assetId'],$loss));
+        $dep=$this->journal($c,$u,$y,$p,2,'2026-02-28',[[$expense,30,0],[$contra,0,30]],false);
+        DB::table('journals')->where('id',$dep)->update(['document_ref'=>'SYN-FA-1-DEP-202602']);
+        app(PostJournal::class)->execute($dep,$u);
+        $after=$s->overview($c,$reader,$y,'2026-02-28');
+        $this->assertSame(3000,$after['totals']['postedDepreciationCents']);
+        $this->assertSame(7000,$after['totals']['bookValueCents']);
+        $this->assertSame(0,$after['totals']['missingDepreciationCents']);
+        $this->assertSame($dep,$after['assets'][0]['months'][0]['journalId']);
+        $this->assertTrue($after['assets'][0]['scheduleCompleteThroughDate']);
+        $inv=$s->inventory($c,$reader,$y,'2026-02-28',['SYN-FA-1','SYN-FA-99']);
+        $this->assertSame(['SYN-FA-1'],$inv['matched']);
+        $this->assertSame(['SYN-FA-99'],$inv['unregisteredObservations']);
+        $this->assertSame(['SYN-FA-1'],$s->inventory($c,$reader,$y,'2026-02-28',[])['missing']);
+        $this->denied(fn()=>$s->inventory($c,$reader,$y,'2026-02-28',['SYN-FA-1','SYN-FA-1']));
+        $off=$s->writeOff($c,$u,$y,'2026-02-28',$apply['assetId'],$loss);
+        $this->assertSame(7000,$off['lossCents']);
+        $this->assertSame(10000,array_sum(array_column($off['lines'],'debitCents')));
+        $this->assertFalse($off['disposalApplied']);
+        $this->denied(fn()=>$s->writeOff($c,$reader,$y,'2026-02-28',$apply['assetId'],$loss));
+        $this->denied(fn()=>$s->writeOff($c,$u,$y,'2026-03-31',$apply['assetId'],$loss));
+        DB::table('journal_entries')->where('journal_id',$dep)->where('line_no',1)->update(['debit'=>29]);
+        DB::table('journal_entries')->where('journal_id',$dep)->where('line_no',2)->update(['credit'=>29]);
+        $this->denied(fn()=>$s->overview($c,$reader,$y,'2026-02-28'));
+        DB::table('journal_entries')->where('journal_id',$dep)->where('line_no',1)->update(['debit'=>30]);
+        DB::table('journal_entries')->where('journal_id',$dep)->where('line_no',2)->update(['credit'=>30]);
+        $this->assertSame($after,$s->overview($c,$reader,$y,'2026-02-28'));
+        $this->assertDatabaseCount('qa_fixed_assets',1);
+        $this->assertDatabaseCount('journals',2);
+        $this->assertDatabaseCount('audit_logs',3);
+        config(['finai.synthetic_ledger_reports_enabled'=>false]);
+        $this->denied(fn()=>$s->overview($c,$reader,$y,'2026-02-28'));
+    }
+
     public function test_accrual_schedule_and_cost_center_reconcile_to_ledger(): void
     {
         $c=Company::create(['name'=>'Synthetic ledger report 5','country_code'=>'SI','active'=>true])->id;
