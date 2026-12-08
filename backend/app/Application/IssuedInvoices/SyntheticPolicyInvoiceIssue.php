@@ -490,4 +490,48 @@ final class SyntheticPolicyInvoiceIssue
                 'sent'=>false,'posted'=>false];
         },1);
     }
+
+    /** Read-only issued CRM evidence; preserves the policy and original source proof. */
+    public function crmIssuedProof(int $companyId,int $invoiceId,int $actorId): array
+    {
+        $this->guard($companyId,$actorId,'invoices.write');
+        if (config('database.default')!=='sqlite' || DB::connection()->getDriverName()!=='sqlite' ||
+            DB::connection()->getDatabaseName()!==':memory:')
+            throw new \DomainException('Only isolated CRM invoice QA is allowed.');
+        return DB::transaction(function() use($companyId,$invoiceId,$actorId) {
+            $this->lockCompany($companyId,$actorId);
+            $invoice=DB::table('issued_invoices')->where('company_id',$companyId)->where('id',$invoiceId)->first();
+            if (!$invoice || $invoice->status!=='issued' || $invoice->currency!=='EUR' ||
+                $invoice->journal_id!==null || $invoice->sent_at!==null || $invoice->paid_at!==null ||
+                $invoice->issued_at===null || $invoice->issued_by===null ||
+                !preg_match('/^SYN-OUT-[0-9]{1,12}$/D',(string)$invoice->number) ||
+                !preg_match('/^SYN-OUT-[0-9]{1,12}$/D',(string)$invoice->external_ref))
+                throw new \DomainException('Invalid issued CRM evidence.');
+            $this->syntheticPartner($companyId,(int)$invoice->partner_id);
+            $lines=DB::table('issued_invoice_lines')->where('issued_invoice_id',$invoiceId)->orderBy('line_no')->limit(101)->get();
+            if ($lines->count()<1 || $lines->count()>100)
+                throw new \DomainException('Invalid CRM invoice lines.');
+            $linked=$this->verifyLinkedSource($companyId,$actorId,'invoices.write',$invoice,$lines);
+            $link=$this->sourceLink($companyId,$invoiceId);
+            if ($linked===null || $link===null)
+                throw new \DomainException('Missing invoice source.');
+            $meta=json_decode($link->metadata,true,16,JSON_THROW_ON_ERROR);
+            $source=app(SyntheticCommercialDocumentChain::class)->invoiceSourceProof($companyId,$actorId,$meta['deliveryNoteId'],'invoices.write');
+            if (!isset($source['crmSource']))
+                throw new \DomainException('Invoice has no CRM origin.');
+            $events=DB::table('audit_logs')->where('company_id',$companyId)->where('entity_type','issued_invoice')
+                ->where('entity_id',(string)$invoiceId)->where('event_type','synthetic_issued_invoice.policy_issued')->limit(2)->get();
+            $proof=$events->first();
+            $p=$proof?json_decode($proof->metadata,true,16,JSON_THROW_ON_ERROR):[];
+            $policy=DocumentApprovalPolicy::forCompany($companyId);
+            if ($events->count()!==1 || (int)$proof->actor_user_id!==(int)$invoice->issued_by ||
+                ($p['policyVersion']??null)!==$policy['version'] ||
+                ($p['issuedFingerprint']??null)!==$this->issuedFingerprint($invoice,$lines))
+                throw new \DomainException('Issued CRM proof changed.');
+            return ['companyId'=>$companyId,'invoiceId'=>$invoiceId,'invoiceNumber'=>$invoice->number,
+                'issueDate'=>(string)$invoice->issue_date,'dueDate'=>(string)$invoice->due_date,
+                'partnerId'=>(int)$invoice->partner_id,'source'=>$source,'issuedFingerprint'=>$p['issuedFingerprint'],
+                'linkedFingerprint'=>$linked,'syntheticOnly'=>true,'sent'=>false,'posted'=>false];
+        },1);
+    }
 }
