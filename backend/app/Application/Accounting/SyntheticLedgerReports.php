@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\DB;
 final class SyntheticLedgerReports
 {
     private const GROUPS=[
-        'synthetic_bank'=>'asset','synthetic_receivable'=>'asset','synthetic_vat_input'=>'asset',
+        'synthetic_bank'=>'asset','synthetic_cash'=>'asset','synthetic_receivable'=>'asset','synthetic_vat_input'=>'asset',
         'synthetic_asset'=>'asset','synthetic_inventory'=>'asset','synthetic_wip'=>'asset',
         'synthetic_payable'=>'liability','synthetic_vat_output'=>'liability','synthetic_liability'=>'liability',
         'synthetic_equity'=>'equity','synthetic_revenue'=>'revenue','synthetic_expense'=>'expense',
