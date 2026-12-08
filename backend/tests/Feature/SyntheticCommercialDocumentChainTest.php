@@ -1315,10 +1315,14 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         foreach (['2026_11_14_000023_create_business_units_and_commerce_inbox.php',
             '2026_11_15_000024_create_synthetic_crm_opportunities.php'] as $m)
             $this->artisan('migrate',['--path'=>'database/migrations/'.$m,'--force'=>true])->assertExitCode(0);
-        config(['finai.synthetic_crm_persistence_enabled'=>true]);
+        config(['finai.synthetic_crm_persistence_enabled'=>true,'finai.synthetic_issued_invoice_policy_enabled'=>true,
+            'finai.synthetic_open_item_settlement_enabled'=>true]);
+        foreach (['2026_12_04_000001_create_qa_open_item_allocations.php',
+            '2026_12_04_000002_create_qa_open_item_reversals.php'] as $m)
+            $this->artisan('migrate',['--path'=>'tests/fixtures/settlement-migrations/'.$m,'--force'=>true])->assertExitCode(0);
         $c=Company::create(['name'=>'Synthetic CRM chain','active'=>true]);
         $other=Company::create(['name'=>'Synthetic CRM foreign','active'=>true]);
-        $actor=$this->actor($c,'crm-chain-writer',['crm.read','crm.write','quotes.write','quotes.read','orders.write','orders.read','invoices.write']);
+        $actor=$this->actor($c,'crm-chain-writer',['crm.read','crm.write','quotes.write','quotes.read','orders.write','orders.read','invoices.write','ledger.post']);
         $outsider=$this->actor($other,'crm-chain-outsider',['crm.read','crm.write','quotes.write']);
         $partner=$this->partner($c);$foreign=$this->partner($other);
         DB::table('business_units')->insert(['company_id'=>$c->id,'code'=>'PE-01','name'=>'Synthetic business unit','active'=>true]);
@@ -1356,7 +1360,62 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertDatabaseCount('quotes',1);
         $this->assertDatabaseCount('issued_invoices',0);
         $this->assertDatabaseCount('journals',0);
+        $invoiceService=app(\App\Application\IssuedInvoices\SyntheticPolicyInvoiceIssue::class);
+        $settlement=app(\App\Application\Accounting\SyntheticOpenItemSettlement::class);
+        DB::table('invoice_sequences')->insert(['company_id'=>$c->id,'key'=>'sales_invoice','year'=>2026,'prefix'=>'SYN-OUT-','next_number'=>1,'padding'=>4]);
+        $inv=$invoiceService->createFromDelivery($c->id,$actor->id,$delivery['documentId'],'SYN-OUT-441','2026-11-12','2026-11-30');
+        $iid=$inv['invoiceId'];
+        $this->denied(fn()=>$settlement->crmInvoiceSettlement($c->id,$actor->id,$iid,'2026-11-30'));
+        $invoiceService->issue($c->id,$iid,$actor->id,$inv['snapshot']);
+        $pending=$settlement->crmInvoiceSettlement($c->id,$actor->id,$iid,'2026-11-30');
+        $this->assertSame('awaiting_journal',$pending['status']);
+        $this->assertSame($deal,$pending['dealId']);
+        $this->assertSame(67100,$pending['remainingCents']);
+        $this->denied(fn()=>$settlement->crmInvoiceSettlement($c->id,$outsider->id,$iid,'2026-11-30'));
+        $fy=DB::table('fiscal_years')->insertGetId(['company_id'=>$c->id,'year'=>2026,'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31','status'=>'open']);
+        $period=DB::table('accounting_periods')->insertGetId(['fiscal_year_id'=>$fy,'period_no'=>11,'starts_on'=>'2026-11-01','ends_on'=>'2026-11-30','status'=>'open']);
+        $accounts=[];
+        foreach (['synthetic_receivable','synthetic_revenue','synthetic_vat_output','synthetic_bank'] as $index=>$type) {
+            $code=(string)(4400+$index);
+            $accounts[]=DB::table('accounts')->insertGetId(['company_id'=>$c->id,'code'=>$code,'name'=>'Synthetic account '.$code,'type'=>$type,'requires_open_item'=>$index===0]);
+        }
+        [$ar,$rev,$vat,$bank]=$accounts;
+        $poster=$this->actor($c,'crm-chain-ledger',['ledger.post']);
+        $party='SYN-PART-'.$partner;$ref='SYN-OI-'.$iid;
+        $j=DB::table('journals')->insertGetId(['company_id'=>$c->id,'fiscal_year_id'=>$fy,'accounting_period_id'=>$period,
+            'number'=>'SYN-INV-441','document_ref'=>'SYN-CRM-INVOICE-'.$iid,'posting_date'=>'2026-11-12','description'=>'Synthetic isolated journal','status'=>'draft','created_by'=>$poster->id]);
+        $line=DB::table('journal_entries')->insertGetId(['journal_id'=>$j,'line_no'=>1,'account_id'=>$ar,'debit'=>671,'credit'=>0,'counterparty_ref'=>$party,'open_item_ref'=>$ref]);
+        DB::table('journal_entries')->insert([
+            ['journal_id'=>$j,'line_no'=>2,'account_id'=>$rev,'debit'=>0,'credit'=>550],
+            ['journal_id'=>$j,'line_no'=>3,'account_id'=>$vat,'debit'=>0,'credit'=>121],
+        ]);
+        app(\App\Application\Accounting\PostJournal::class)->execute($j,$poster->id);
+        $item=DB::table('open_items')->insertGetId(['company_id'=>$c->id,'account_id'=>$ar,'source_journal_entry_id'=>$line,
+            'counterparty_ref'=>$party,'reference'=>$ref,'due_date'=>'2026-11-30','original_amount'=>671,'open_amount'=>671,'currency'=>'EUR','status'=>'open']);
+        $open=$settlement->crmInvoiceSettlement($c->id,$actor->id,$iid,'2026-11-30');
+        $this->assertSame('open',$open['status']);
+        $this->assertSame($j,$open['journalId']);
+        foreach ([300,371] as $idx=>$amount) {
+            $pj=DB::table('journals')->insertGetId(['company_id'=>$c->id,'fiscal_year_id'=>$fy,'accounting_period_id'=>$period,
+                'number'=>'SYN-PAY-'.(441+$idx),'posting_date'=>'2026-11-25','description'=>'Synthetic isolated journal','status'=>'draft','created_by'=>$poster->id]);
+            $pl=DB::table('journal_entries')->insertGetId(['journal_id'=>$pj,'line_no'=>1,'account_id'=>$ar,'debit'=>0,'credit'=>$amount,'counterparty_ref'=>$party]);
+            DB::table('journal_entries')->insert(['journal_id'=>$pj,'line_no'=>2,'account_id'=>$bank,'debit'=>$amount,'credit'=>0]);
+            app(\App\Application\Accounting\PostJournal::class)->execute($pj,$poster->id);
+            $allocRef='SYN-SET-'.(441+$idx);
+            $preview=$settlement->allocate($c->id,$actor->id,$item,$pl,$amount*100,$allocRef,'preview');
+            $settlement->allocate($c->id,$actor->id,$item,$pl,$amount*100,$allocRef,'apply',$preview['snapshot']);
+            $matched=$settlement->crmInvoiceSettlement($c->id,$actor->id,$iid,'2026-11-30');
+            $this->assertSame($idx===0?'partial':'settled',$matched['status']);
+            $this->assertSame($idx===0?37100:0,$matched['remainingCents']);
+            $this->assertFalse($matched['bankConfirmed']);
+            $this->assertFalse($matched['paymentAllowed']);
+        }
+        $this->assertDatabaseCount('journals',3);
+        $this->assertDatabaseCount('qa_open_item_allocations',2);
+        $this->assertDatabaseHas('issued_invoices',['id'=>$iid,'status'=>'issued','paid_at'=>null,'journal_id'=>null]);
+        $this->denied(fn()=>$settlement->crmInvoiceSettlement($c->id,$actor->id,$iid,'2026-11-24'));
         DB::table('synthetic_crm_opportunities')->where('company_id',$c->id)->where('deal_id',$deal)->update(['value_cents'=>55001]);
+        $this->denied(fn()=>$settlement->crmInvoiceSettlement($c->id,$actor->id,$iid,'2026-11-30'));
         $this->denied(fn()=>$chain->invoiceHandoff($c->id,$actor->id,$delivery['documentId']));
     }
 }
