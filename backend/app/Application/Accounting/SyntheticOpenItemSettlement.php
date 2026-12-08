@@ -916,4 +916,67 @@ final class SyntheticOpenItemSettlement
                 'currentStateOnly'=>true,'syntheticOnly'=>true,'posted'=>false];
         });
     }
+
+    /** Read-only join of verified CRM invoice, independent posted journal and existing allocations. */
+    public function crmInvoiceSettlement(int $company,int $actor,int $invoiceId,string $asOf): array
+    {
+        $this->date($asOf);
+        $this->require(DB::connection()->getDatabaseName()===':memory:' && $invoiceId>0 && $invoiceId<=999999999999);
+        return $this->transaction($company,$actor,function() use($company,$actor,$invoiceId,$asOf) {
+            $invoice=app(\App\Application\IssuedInvoices\SyntheticPolicyInvoiceIssue::class)->crmIssuedProof($company,$invoiceId,$actor);
+            $source=$invoice['source'];$this->require($asOf>=$invoice['issueDate'] && !$source['partial']);
+            $net=$this->cents($source['totals']['net_amount']);
+            $tax=$this->cents($source['totals']['tax_amount']);
+            $gross=$this->cents($source['totals']['gross_amount']);
+            $this->require($gross>0 && $net+$tax===$gross);
+            $reference='SYN-OI-'.$invoiceId;$party='SYN-PART-'.$invoice['partnerId'];
+            $docRef='SYN-CRM-INVOICE-'.$invoiceId;
+            $journals=DB::table('journals')->where('company_id',$company)->where('document_ref',$docRef)->limit(2)->get();
+            $items=DB::table('open_items')->where('company_id',$company)->where('reference',$reference)->limit(2)->get();
+            $this->require($journals->count()<=1 && $items->count()<=1);
+            $journalId=$itemId=null;$remaining=$gross;$status='awaiting_journal';$history=[];
+            if ($journals->isNotEmpty()) {
+                $j=$journals->first();$journalId=(int)$j->id;
+                $this->require($j->status==='posted' && $j->reversal_of_id===null &&
+                    $j->posted_by!==null && $j->posted_at!==null && $j->description==='Synthetic isolated journal' &&
+                    preg_match('/^SYN-INV-[0-9]{1,12}$/D',$j->number) &&
+                    $j->posting_date===$invoice['issueDate'] && $items->count()===1 &&
+                    !DB::table('journals')->where('reversal_of_id',$journalId)->exists());
+                $lines=LedgerPostingGuard::journalEntries($company,$journalId);
+                $this->require(count($lines)===($tax>0?3:2));
+                $expected=['synthetic_receivable'=>[$gross,0],'synthetic_revenue'=>[0,$net]];
+                if ($tax>0) $expected['synthetic_vat_output']=[0,$tax];
+                $receivable=null;
+                foreach ($lines as $l) {
+                    $a=DB::table('accounts')->where('company_id',$company)->where('id',$l->account_id)->first();
+                    $type=$a->type??null;
+                    $this->require(isset($expected[$type]) && preg_match('/^[0-9]{3,8}$/D',$a->code) &&
+                        $a->name==='Synthetic account '.$a->code && $l->cost_center_id===null && $l->tax_code_id===null &&
+                        ($l->partner_id??null)===null && [$this->cents($l->debit),$this->cents($l->credit)]===$expected[$type]);
+                    if ($type==='synthetic_receivable') {
+                        $this->require($l->counterparty_ref===$party && $l->open_item_ref===$reference);
+                        $receivable=(int)$l->id;
+                    } else $this->require($l->counterparty_ref===null && $l->open_item_ref===null);
+                    unset($expected[$type]);
+                }
+                $this->require($expected===[] && $receivable!==null &&
+                    DB::table('journal_entries as e')->join('journals as j','j.id','=','e.journal_id')
+                        ->where('j.company_id',$company)->where('e.open_item_ref',$reference)->count()===1);
+                $itemId=(int)$items->first()->id;$item=$this->item($company,$itemId);
+                $this->require($item['source']['id']===$receivable && $item['source']['journalId']===$journalId &&
+                    $item['originalCents']===$gross && $item['dueDate']===$invoice['dueDate']);
+                $h=$this->history($company,'open_item_id',$itemId,$item,'item');
+                $this->require($h['latestDate']===null || $h['latestDate']<=$asOf);
+                $remaining=$h['remaining'];$history=$h['snapshots'];
+                $status=$remaining===0?'settled':($remaining===$gross?'open':'partial');
+            } else $this->require($items->isEmpty());
+            $body=['companyId'=>$company,'invoiceId'=>$invoiceId,'invoiceNumber'=>$invoice['invoiceNumber'],
+                'dealId'=>$source['crmSource']['dealId'],'quoteId'=>$source['quoteId'],'salesOrderId'=>$source['salesOrderId'],
+                'deliveryId'=>$source['deliveryNoteId'],'asOf'=>$asOf,'status'=>$status,'journalId'=>$journalId,'openItemId'=>$itemId,
+                'grossCents'=>$gross,'allocatedCents'=>$gross-$remaining,'remainingCents'=>$remaining,'allocationSnapshots'=>$history,
+                'issuedFingerprint'=>$invoice['issuedFingerprint'],'linkedFingerprint'=>$invoice['linkedFingerprint'],
+                'syntheticOnly'=>true,'currentStateOnly'=>true,'bankConfirmed'=>false,'postingAllowed'=>false,'paymentAllowed'=>false];
+            return $body+['snapshot'=>$this->hash($body)];
+        });
+    }
 }
