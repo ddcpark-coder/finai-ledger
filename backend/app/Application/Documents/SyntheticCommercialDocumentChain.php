@@ -98,6 +98,89 @@ final class SyntheticCommercialDocumentChain
             ->where('entity_id',(string)$id)->where('event_type','synthetic_commercial.'.$event)
             ->orderByDesc('id')->first();
     }
+    private function crmGate(): void
+    {
+        $this->enabled();
+        $this->denyUnless(config('finai.synthetic_crm_persistence_enabled',false) &&
+            config('database.default')==='sqlite' && DB::connection()->getDriverName()==='sqlite' &&
+            DB::connection()->getDatabaseName()===':memory:');
+    }
+    private function crmReference(int $id): string
+    {
+        $this->denyUnless($id>0 && $id<=9999999999);
+        return '98'.str_pad((string)$id,10,'0',STR_PAD_LEFT);
+    }
+    private function crmEvidence(int $company,int $id,int $version): array
+    {
+        $this->crmGate();
+        $d=DB::table('synthetic_crm_opportunities as d')->join('business_units as u','u.id','=','d.business_unit_id')
+            ->where('d.company_id',$company)->where('d.id',$id)->where('u.company_id',$company)->where('u.active',true)
+            ->first(['d.*','u.code as unit_code']);
+        $stages=['qualification','discovery','proposal','negotiation','won'];
+        $this->denyUnless($d!==null && preg_match('/^SYN-CRM-[A-Z0-9-]{2,40}$/D',$d->deal_id) &&
+            preg_match('/^[A-Z0-9-]{2,24}$/D',$d->unit_code) && (int)$d->value_cents>=1 && (int)$d->value_cents<=100000000);
+        $initial=array_search($d->initial_stage,$stages,true);
+        $this->denyUnless($initial!==false && $version>=1 && $version<=(int)$d->version &&
+            (int)$d->version<=count($stages)-$initial && $d->stage===$stages[$initial+(int)$d->version-1]);
+        $events=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_crm_opportunity')
+            ->where('entity_id',(string)$id)->whereIn('event_type',['synthetic_crm.opportunity_registered','synthetic_crm.stage_advanced'])
+            ->orderBy('id')->limit(6)->get();
+        $this->denyUnless($events->count()===(int)$d->version);
+        $proof=[];
+        foreach ($events as $i=>$event) {
+            $meta=json_decode($event->metadata,true,16,JSON_THROW_ON_ERROR);
+            $expected=$i===0?['demo_only'=>true,'deal_id'=>$d->deal_id,'unit_code'=>$d->unit_code]:
+                ['demo_only'=>true,'from'=>$stages[$initial+$i-1],'to'=>$stages[$initial+$i],'version'=>$i+1];
+            $this->denyUnless($meta===$expected && $event->event_type===($i===0?'synthetic_crm.opportunity_registered':'synthetic_crm.stage_advanced') &&
+                ($i!==0||(int)$event->actor_user_id===(int)$d->created_by));
+            if ($i<$version) $proof[]=(int)$event->id;
+        }
+        $stage=$stages[$initial+$version-1];
+        $this->denyUnless(in_array($stage,['proposal','negotiation','won'],true));
+        return ['dealRowId'=>$id,'dealId'=>$d->deal_id,'unitCode'=>$d->unit_code,'version'=>$version,
+            'stage'=>$stage,'valueCents'=>(int)$d->value_cents,'eventIds'=>$proof];
+    }
+    private function crmQuoteProof(int $company,string $kind,object $row): ?array
+    {
+        if ($kind!=='quote') return null;
+        $event=$this->latest($company,$kind,(int)$row->id,'draft_created');
+        $meta=$event?json_decode($event->metadata,true,16,JSON_THROW_ON_ERROR):[];
+        $reserved=preg_match('/^SYN-Q-98[0-9]{10}$/D',(string)$row->number)===1;
+        if (!$reserved) {
+            $this->denyUnless(!array_key_exists('crmSource',$meta));
+            return null;
+        }
+        $p=$meta['crmSource']??null;
+        $this->denyUnless(is_array($p) && is_int($p['dealRowId']??null) && is_int($p['version']??null) &&
+            $row->number==='SYN-Q-'.$this->crmReference($p['dealRowId']));
+        $current=$this->crmEvidence($company,$p['dealRowId'],$p['version']);
+        $this->denyUnless($p===$current+['partnerId'=>(int)$row->partner_id,'taxPermille'=>$p['taxPermille']??null] &&
+            in_array($p['taxPermille'],[0,95,220],true) && (int)$event->actor_user_id===(int)$row->created_by &&
+            DB::table('audit_logs')->where('company_id',$company)->where('entity_type','quote')->where('entity_id',(string)$row->id)
+                ->where('event_type','synthetic_commercial.draft_created')->count()===1);
+        return [(int)$event->id,$p];
+    }
+    /** Source-bound QA quote; no actual quote delivery, customer identity or fiscal claim. */
+    public function createFromCrm(int $company,int $actor,string $dealId,int $version,int $partner,string $date,string $until,int $taxPermille): array
+    {
+        $this->crmGate();
+        return $this->transaction($company,$actor,['crm.read','quotes.write'],function() use($company,$actor,$dealId,$version,$partner,$date,$until,$taxPermille) {
+            $this->partner($company,$partner);$this->validDate($date);$this->validDate($until);
+            $this->denyUnless($until>=$date && in_array($taxPermille,[0,95,220],true));
+            $d=DB::table('synthetic_crm_opportunities')->where('company_id',$company)->where('deal_id',$dealId)->lockForUpdate()->first();
+            $this->denyUnless($d!==null && (int)$d->version===$version);
+            $p=$this->crmEvidence($company,(int)$d->id,$version)+['partnerId'=>$partner,'taxPermille'=>$taxPermille];
+            $number='SYN-Q-'.$this->crmReference((int)$d->id);
+            $this->denyUnless(!DB::table('quotes')->where('company_id',$company)->where('number',$number)->exists());
+            [$totals,$lines]=$this->compute([['quantity'=>1,'unitCents'=>$p['valueCents'],'taxPermille'=>$taxPermille]]);
+            $id=DB::table('quotes')->insertGetId($totals+['issue_date'=>$date,'valid_until'=>$until,'company_id'=>$company,
+                'partner_id'=>$partner,'number'=>$number,'currency'=>'EUR','status'=>'synthetic_draft','created_by'=>$actor,
+                'created_at'=>now(),'updated_at'=>now()]);
+            $this->writeLines('quote','quote_lines','quote_id',$id,$lines);
+            $this->event($company,$actor,'quote',$id,'draft_created',['syntheticOnly'=>true,'crmSource'=>$p]);
+            return $this->previewLocked($company,'quote',$id);
+        });
+    }
     private function fingerprint(object $row,iterable $lines): string
     {
         return hash('sha256',json_encode([$row,$lines],JSON_THROW_ON_ERROR));
@@ -112,7 +195,7 @@ final class SyntheticCommercialDocumentChain
     }
     private function releaseFingerprint(int $company,string $kind,object $row,iterable $lines): string
     {
-        $proof=$this->partialProof($company,$kind,(int)$row->id);
+        $proof=$this->partialProof($company,$kind,(int)$row->id)??$this->crmQuoteProof($company,$kind,$row);
         return $proof===null?$this->fingerprint($row,$lines):
             hash('sha256',json_encode([$row,$lines,$proof],JSON_THROW_ON_ERROR));
     }
@@ -157,6 +240,8 @@ final class SyntheticCommercialDocumentChain
             $row->delivery_address===null && $row->notes===null);
         if ($kind==='purchase_order') $this->denyUnless($row->supplier_offer_id===null && $row->sales_order_id===null &&
             $row->approved_at===null && $row->approved_by===null);
+        $crm=$this->crmQuoteProof($company,$kind,$row);
+        if ($crm!==null) $this->denyUnless($items===[['quantity'=>1,'unitCents'=>$crm[1]['valueCents'],'taxPermille'=>$crm[1]['taxPermille']]]);
         return [$row,$lines,$items];
     }
     private function verifyDerived(int $company,string $kind,object $row,iterable $lines,array $items): void
@@ -345,6 +430,8 @@ final class SyntheticCommercialDocumentChain
         $parts=[$policy,$row,$lines,$revision];
         $partial=$this->partialProof($company,$kind,$id);
         if ($partial!==null) $parts[]=$partial;
+        $crm=$this->crmQuoteProof($company,$kind,$row);
+        if ($crm!==null) $parts[]=$crm;
         return ['companyId'=>$company,'documentId'=>$id,'kind'=>$kind,'syntheticOnly'=>true,
             'requiresApproval'=>DocumentApprovalPolicy::requiresApproval($kind,$policy['defaultMode'],$policy['overrides']),
             'policyVersion'=>$policy['version'],'snapshot'=>hash('sha256',json_encode($parts,JSON_THROW_ON_ERROR))];
@@ -414,7 +501,7 @@ final class SyntheticCommercialDocumentChain
                 'number'=>$row->number,'status'=>$state,'partnerId'=>(int)$row->partner_id,'sourceId'=>$sourceId,
                 'date'=>$date,'until'=>$until,'items'=>$items,'totals'=>$totals,'snapshot'=>$draft['snapshot']??null,
                 'requiresApproval'=>$draft['requiresApproval']??null,'approvalRecorded'=>(bool)$approved,
-                'editable'=>$state==='synthetic_draft' && in_array($kind,['quote','purchase_order'],true),
+                'editable'=>$state==='synthetic_draft' && in_array($kind,['quote','purchase_order'],true) && $this->crmQuoteProof($company,$kind,$row)===null,
                 'partialAllocation'=>$kind==='delivery_note'?($this->partialProof($company,$kind,$id)[1]['allocation']??null):null,
                 'replacesId'=>$kind==='delivery_note'?(json_decode($this->latest($company,$kind,$id,'draft_replacement')?->metadata??'{}',true)['replacesId']??null):null,
                 'sent'=>false,'posted'=>false];
@@ -433,6 +520,7 @@ final class SyntheticCommercialDocumentChain
         return $this->transaction($company,$actor,[$write],function() use($company,$actor,$kind,$partner,$reference,$date,$until,$items,$table,$lt,$fk,$prefix) {
             $this->partner($company,$partner);$this->validDate($date);$this->validDate($until);
             $this->denyUnless($until>=$date && (bool)preg_match('/^[0-9]{1,12}$/D',$reference));
+            $this->denyUnless($kind!=='quote'||preg_match('/^98[0-9]{10}$/D',$reference)!==1);
             $number=$prefix.$reference;
             $this->denyUnless(!DB::table($table)->where('company_id',$company)->where('number',$number)->exists());
             [$totals,$lines]=$this->compute($items);
@@ -460,7 +548,8 @@ final class SyntheticCommercialDocumentChain
         [$table,$lt,$fk,,$write]=$this->mapping($kind);
         return $this->transaction($company,$actor,[$write],function() use($company,$actor,$kind,$id,$expected,$date,$until,$items,$table,$lt,$fk) {
             $s=$this->previewLocked($company,$kind,$id);
-            $this->denyUnless(hash_equals($s['snapshot'],$expected));
+            [$current]=$this->load($company,$kind,$id,'synthetic_draft');
+            $this->denyUnless($this->crmQuoteProof($company,$kind,$current)===null && hash_equals($s['snapshot'],$expected));
             $this->validDate($date);$this->validDate($until);$this->denyUnless($until>=$date);
             [$totals,$lines]=$this->compute($items);
             $dates=$kind==='quote'?['issue_date'=>$date,'valid_until'=>$until]:['order_date'=>$date,'expected_delivery_date'=>$until];
@@ -518,7 +607,7 @@ final class SyntheticCommercialDocumentChain
             DB::table('quotes')->where('company_id',$company)->where('id',$quote)->update(['status'=>'synthetic_accepted','updated_at'=>now()]);
             [$row,$lines]=$this->load($company,'quote',$quote,'synthetic_accepted');
             $this->event($company,$actor,'quote',$quote,'customer_acceptance_simulated',[
-                'policyVersion'=>DocumentApprovalPolicy::forCompany($company)['version'],'fingerprint'=>$this->fingerprint($row,$lines)]);
+                'policyVersion'=>DocumentApprovalPolicy::forCompany($company)['version'],'fingerprint'=>$this->releaseFingerprint($company,'quote',$row,$lines)]);
         });
     }
     public function deriveDraft(int $company,int $actor,string $kind,int $sourceId,string $date): array
