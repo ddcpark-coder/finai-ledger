@@ -397,3 +397,9 @@ PR #307 bank QA 48020863623, finance UI 48020863814 and isolated CI 48020863684 
 
 ## Package 05 candidate — fixed asset registration, depreciation, inventory and write-off
 Source-bound persisted QA-only registration with unique acquisition entry and dedicated gross/contra accounts, actor-bound snapshot and audit, straight-line monthly schedule and canonical ledger reconciliation, declared inventory discrepancies and balanced zero-proceeds write-off proposal. Test-only in-memory migration, no actual posting/disposal, real data or hosted schema changes. Targeted integration test pending CI. No official tax treatment, cross-year balance transfer, upgrades, asset sale or UI yet. Next reconcile actual synthetic disposal and extend lifecycle; then package 06. Dot #280 stays unmerged. No manual action.
+
+## Package 05 — verified asset register release 2026-12-08
+PR #308 foundation 48025853022 and artifact 48025853030 PASS; merged 1f22ebfb2d5fe5ecdad4e8d8d4972810a8c06741. Push 48032963339 promotion job 147362644745 actual FINAI_API_STAGE/PROMOTE=PASS. No operator action.
+
+## Package 05 candidate — disposal reconciliation and asset demo workspace
+Validate independently posted synthetic same-year month-end zero-proceeds write-off or cash sale, accumulated depreciation, gain/loss and zero remaining dedicated GL accounts. Stop subsequent depreciation and remove disposed assets from active inventory; distinguish historical and active totals. Add local accounting navigation and demo views for register, depreciation, inventory and disposal, with local-only location selection. Targeted integration and JS tests plus build pending CI; no new hosted migrations, real data, actual posting, persistent location movements, improvements, cross-year transfer, official tax treatment or API-connected UI. Next package 06 travel and expenses; track incomplete asset lifecycle dependencies. Dot #280 stays unmerged. No manual action.
