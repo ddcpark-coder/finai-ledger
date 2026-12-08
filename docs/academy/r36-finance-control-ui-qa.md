@@ -1,0 +1,7 @@
+# Paket 04/20 – finančni kontrolni center (DEMO)
+
+Banka → Pregled (razen obstoječe Napoved) ali SEPA. Nov lokalni demonstracijski panel ima štiri poglede: likvidnost, plačilne pakete, opomine in blagajno. Obstoječa napoved po podjetjih ostane na Pregled/Napoved. Nov panel uporablja neodvisni sintetični scenarij, enak za vsa demo podjetja, in je tako označen; ni povezan z obstoječimi transakcijami, strežniško evidenco ali banko. Ob spremembi podjetja ali navigacije ponastavi izbiro. 
+
+Likvidnost: 14/30/60/90 dni, 50/75/100 % izterjave. Ker so v novem scenariju vse preostale postavke že zapadle, obzorje ne spremeni vrednosti. Knjiženo demo stanje 100 EUR; terjatve 40 EUR, obveznosti 30 EUR; pri 75 % končno 100 EUR. Plačilni predlog porablja samo knjižena sredstva; rezerva 70 EUR dopušča 30 EUR, rezerva 80 EUR blokira. CSV je namenoma označen NOT FOR SUBMISSION, brez IBAN, ni bančni XML. Opomini izključijo zaprte postavke in prikazujejo zamudo; pošiljanje ni aktivno. Blagajna: 200 + 75 - 30 = 245 EUR; vnos celoštevilskega števila apoenov 1 cent–200 EUR, prikaz manka/presežka in ponastavitev. 
+
+Ciljni Node testi in spletna gradnja v CI. Vizualni sprejem in neposredna avtorizirana povezava s strežniškimi kontrolami ostajata odprta. Ni novih migracij, dejanskih plačil, davčnega potrjevanja, poslovnih podatkov ali produkcijskih knjižb. Naslednji večji paket 05: register osnovnih sredstev, amortizacija, inventura in izločitve. 

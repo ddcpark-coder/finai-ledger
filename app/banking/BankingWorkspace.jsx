@@ -3,6 +3,7 @@ import AdaptivePaneGrid from "../components/AdaptivePaneGrid";
 import BusinessChainPanel from "../business/BusinessChainPanel";
 import {useEffect,useMemo,useState} from "react";
 import {euro} from "../issued/demoInvoice.mjs";
+import FinanceControlDemo from "./FinanceControlDemo";
 import CashflowScenarioPanel from "./CashflowScenarioPanel";
 import {confirmBankMatch,resetCompanyBankMatches,suggestBankMatches} from "./bankMatching.mjs";
 
@@ -96,6 +97,7 @@ export default function BankingWorkspace({context,companyId}){
    {notice&&<div role="status" style={{padding:10,marginBottom:10,border:"1px solid var(--line)",borderRadius:9,fontSize:11}}>{notice}</div>}
    <BusinessChainPanel companyId={companyId} moduleKey="banking"/>
    {section==="Pregled"&&subView==="Napoved"&&<CashflowScenarioPanel companyId={companyId}/>}
+   {((section==="Pregled"&&subView!=="Napoved")||section==="SEPA")&&<FinanceControlDemo key={companyId+":"+section+":"+subView} initialView={section==="SEPA"?"payments":"liquidity"}/>}
    <AdaptivePaneGrid className="bankGrid">
      <article className="bankCard">
        <div className="bankHead"><h3>Banka · {section} / {subView}</h3><div className="bankTools">

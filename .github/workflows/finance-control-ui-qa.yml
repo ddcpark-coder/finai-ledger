@@ -1,0 +1,24 @@
+name: FinAI finance control UI QA
+on:
+  pull_request:
+    paths:
+      - "app/banking/**"
+      - "tests/demoFinanceControl.test.mjs"
+      - "package*.json"
+      - ".github/workflows/finance-control-ui-qa.yml"
+permissions:
+  contents: read
+jobs:
+  finance-ui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --no-package-lock --no-audit --no-fund
+      - run: node --test tests/demoFinanceControl.test.mjs
+      - run: npm run build

@@ -385,3 +385,9 @@ PR #305 foundation 48017306899 and artifact 48017306963 PASS; merged a5d0744d261
 
 ## Package 04 candidate — SEPA control batch and cash register
 Fresh liquidity-backed eligible payment subset, exact totals and snapshot-bound intentionally non-importable QA XML without IBAN or submission. Source-bound synthetic cash vouchers, running balance and declared denomination count reconciliation. Official EPC public guidelines reviewed, XSD and bank-specific acceptance remain unverified. Targeted integration tests, CI pending. No new hosted migrations, real data, actual payment, physical count verification, fiscal receipt or actual posting. Banking UI integration remains open; next grouped UI controls and package 05 fixed assets. Dot #280 stays unmerged. No manual action.
+
+## Package 04 — verified SEPA and cash control release 2026-12-08
+PR #306 foundation 48019152091 and artifact 48019152177 PASS; merged 94ee5eaf01ac7ba1c6a605b74a4e582424f342b0. Push 48020282898 promotion job 147319634867 actual FINAI_API_STAGE/PROMOTE=PASS. No operator action.
+
+## Package 04 candidate — unified finance control demo
+Interactive liquidity, reserve-aware payment proposals, overdue reminders, denomination cash count and labelled CSV; existing company-specific forecast retained. Independent local synthetic scenario, not API-connected or persistent, visual acceptance pending. Targeted Node tests and build CI pending. No new hosted migrations, real data or actual bank actions. Remaining cycle estimate after candidate acceptance: 35–55 grouped cycles to full stable synthetic 1.0, 16 larger packages plus incomplete dependencies in 01–04; no commercial GO estimate. See docs/FINAI_RELEASE_1_0_CYCLE_ESTIMATE_2026-12-08.md. Next package 05 fixed assets. Dot #280 stays unmerged. No operator action.
