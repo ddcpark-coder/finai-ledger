@@ -1,0 +1,29 @@
+name: FinAI synthetic payroll control QA
+on:
+  pull_request:
+    paths:
+      - "backend/app/Application/Accounting/SyntheticPayrollControl.php"
+      - "backend/tests/Unit/SyntheticPayrollControlTest.php"
+      - "backend/composer.json"
+      - "backend/composer.lock"
+      - ".github/workflows/synthetic-payroll-control-qa.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  payroll-control:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.4"
+          extensions: mbstring, dom, sqlite3, pdo_sqlite
+          tools: composer:v2
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress --no-scripts
+      - run: php -l app/Application/Accounting/SyntheticPayrollControl.php
+      - run: vendor/bin/phpunit --no-configuration --bootstrap vendor/autoload.php tests/Unit/SyntheticPayrollControlTest.php --stop-on-failure
