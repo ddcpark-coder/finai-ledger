@@ -52,6 +52,84 @@ final class SyntheticYearEndControlTest extends TestCase
         return $id;
     }
 
+    public function test_allocated_payments_reduce_carry_forward_without_duplicate_items(): void
+    {
+        config(['finai.synthetic_open_item_settlement_enabled'=>true]);
+        foreach (['2026_12_04_000001_create_qa_open_item_allocations.php',
+            '2026_12_04_000002_create_qa_open_item_reversals.php'] as $m)
+            $this->artisan('migrate',['--path'=>'tests/fixtures/settlement-migrations/'.$m,'--force'=>true])->assertExitCode(0);
+        $c=Company::create(['name'=>'Synthetic ledger report 4','country_code'=>'SI','active'=>true])->id;
+        $u=$this->actor($c,'allocated-writer',['ledger.read','ledger.post','ledger.close_period']);
+        $years=[];$periods=[];
+        foreach ([2026,2027] as $year) {
+            $years[]=DB::table('fiscal_years')->insertGetId(['company_id'=>$c,'year'=>$year,
+                'starts_on'=>$year.'-01-01','ends_on'=>$year.'-12-31','status'=>'open']);
+            $periods[]=DB::table('accounting_periods')->insertGetId(['fiscal_year_id'=>end($years),
+                'period_no'=>1,'starts_on'=>$year.'-01-01','ends_on'=>$year.'-12-31','status'=>'open']);
+        }
+        [$y,$next]=$years;[$p,$np]=$periods;$a=[];
+        foreach (['receivable','payable','equity','revenue','expense','bank'] as $i=>$type) {
+            $code=(string)(3000+$i);
+            $a[$type]=DB::table('accounts')->insertGetId(['company_id'=>$c,'code'=>$code,
+                'name'=>'Synthetic account '.$code,'type'=>'synthetic_'.$type,
+                'requires_open_item'=>in_array($type,['receivable','payable'],true)]);
+        }
+        $items=[];$payments=[];
+        $settle=app(\App\Application\Accounting\SyntheticOpenItemSettlement::class);
+        foreach ([[1,100,60,'receivable'],[2,80,80,'receivable'],[3,70,40,'payable']] as [$seq,$amount,$paid,$type]) {
+            $party=DB::table('partners')->insertGetId(['company_id'=>$c,'name'=>'Synthetic VAT partner '.$seq]);
+            $ar=$type==='receivable';
+            $j=$this->journal($c,$u,$y,$p,$seq,'2026-12-01',
+                $ar?[[$a[$type],$amount,0],[$a['revenue'],0,$amount]]:
+                    [[$a[$type],0,$amount],[$a['expense'],$amount,0]],null,false);
+            DB::table('journals')->where('id',$j)->update(['number'=>'SYN-INV-'.$seq,'description'=>'Synthetic isolated journal']);
+            $entry=DB::table('journal_entries')->where('journal_id',$j)->where('line_no',1)->value('id');
+            DB::table('journal_entries')->where('id',$entry)->update(['partner_id'=>$party,
+                'counterparty_ref'=>'SYN-PART-'.$seq,'open_item_ref'=>'SYN-OI-'.$seq]);
+            app(PostJournal::class)->execute($j,$u);
+            $item=DB::table('open_items')->insertGetId(['company_id'=>$c,'account_id'=>$a[$type],'partner_id'=>$party,
+                'source_journal_entry_id'=>$entry,'counterparty_ref'=>'SYN-PART-'.$seq,'reference'=>'SYN-OI-'.$seq,
+                'due_date'=>'2027-01-15','original_amount'=>$amount,'open_amount'=>$amount,'currency'=>'EUR','status'=>'open']);
+            $items[]=$item;
+            $pj=$this->journal($c,$u,$y,$p,$seq+10,'2026-12-20',
+                $ar?[[$a[$type],0,$paid],[$a['bank'],$paid,0]]:
+                    [[$a[$type],$paid,0],[$a['bank'],0,$paid]],null,false);
+            DB::table('journals')->where('id',$pj)->update(['number'=>'SYN-PAY-'.$seq,'description'=>'Synthetic isolated journal']);
+            $payment=DB::table('journal_entries')->where('journal_id',$pj)->where('line_no',1)->value('id');
+            DB::table('journal_entries')->where('id',$payment)->update(['partner_id'=>$party,'counterparty_ref'=>'SYN-PART-'.$seq]);
+            app(PostJournal::class)->execute($pj,$u);$payments[]=$payment;
+            $plan=$settle->allocate($c,$u,$item,$payment,$paid*100,'SYN-SET-'.$seq,'preview');
+            $settle->allocate($c,$u,$item,$payment,$paid*100,'SYN-SET-'.$seq,'apply',$plan['snapshot']);
+        }
+        DB::table('accounting_periods')->where('id',$p)->update(['status'=>'closed']);
+        DB::table('fiscal_years')->where('id',$y)->update(['status'=>'closed']);
+        $s=app(SyntheticYearEndControl::class);$args=[$c,$u,$y,$next,$a['equity']];
+        $this->denied(fn()=>$s->previewWithOpenItems(...$args));
+        $r=$s->previewWithSettlements(...$args);
+        $this->assertSame(11000,$r['profitCents']);
+        $this->assertSame(4000,$r['subledger']['receivableCents']);
+        $this->assertSame(3000,$r['subledger']['payableCents']);
+        $this->assertSame([4000,0,3000],array_column($r['subledger']['items'],'openCents'));
+        $this->assertSame(['partial','closed','partial'],array_column($r['subledger']['items'],'status'));
+        $this->assertSame($items,array_column($r['subledger']['items'],'openItemId'));
+        $this->assertSame(['debitCents'=>14000,'creditCents'=>14000],$r['openingTotals']);
+        $this->assertCount(3,$r['subledger']['settlementEvidence']['allocations']);
+        $this->assertSame($r,$s->previewWithSettlements(...$args));
+        $row=DB::table('qa_open_item_allocations')->where('reference','SYN-SET-1')->first();
+        DB::table('qa_open_item_allocations')->where('id',$row->id)->update(['cents'=>5900]);
+        $this->denied(fn()=>$s->previewWithSettlements(...$args));
+        DB::table('qa_open_item_allocations')->where('id',$row->id)->update(['cents'=>6000]);
+        $id=$this->journal($c,$u,$next,$np,30,'2027-01-01',[
+            [$a['receivable'],40,0],[$a['bank'],100,0],[$a['payable'],0,30],[$a['equity'],0,110]],'SYN-GL-OPEN-'.$y);
+        $v=$s->verifyOpeningWithSettlements(...[...$args,$id,$r['snapshot']]);
+        $this->assertTrue($v['fixtureSubledgerMatched']);
+        $this->assertSame($r,$v['plan']);
+        $this->assertDatabaseCount('open_items',3);
+        $this->assertDatabaseCount('qa_open_item_allocations',3);
+        $this->assertDatabaseCount('journals',7);
+        $this->assertDatabaseCount('audit_logs',10);
+    }
+
     public function test_unsettled_subledger_carry_forward_reconciles_without_duplicate_items(): void
     {
         $c=Company::create(['name'=>'Synthetic ledger report 3','country_code'=>'SI','active'=>true])->id;
