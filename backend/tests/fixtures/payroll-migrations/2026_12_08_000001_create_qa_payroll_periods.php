@@ -17,6 +17,17 @@ return new class extends Migration {
     public function up(): void
     {
         $this->gate();
+        Schema::create('qa_payroll_sources',function(Blueprint $t) {
+            $t->id();
+            $t->foreignId('company_id')->constrained();
+            $t->foreignId('employee_id')->constrained('users');
+            $t->foreignId('source_actor_id')->constrained('users');
+            $t->foreignId('fiscal_year_id')->constrained();
+            $t->string('month',7);
+            $t->string('snapshot',64);
+            $t->text('plan');
+            $t->unique(['company_id','employee_id','month']);
+        });
         Schema::create('qa_payroll_periods',function(Blueprint $t) {
             $t->id();
             $t->foreignId('company_id')->constrained();
@@ -36,5 +47,6 @@ return new class extends Migration {
     {
         $this->gate();
         Schema::dropIfExists('qa_payroll_periods');
+        Schema::dropIfExists('qa_payroll_sources');
     }
 };
