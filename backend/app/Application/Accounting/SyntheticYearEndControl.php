@@ -45,6 +45,9 @@ final class SyntheticYearEndControl
                     $j['sourceStatus']==='posted' && $j['reversalOfId']===null && $l['partnerId']!==null &&
                     $l['openItemRef']===null && is_string($l['counterpartyRef']) &&
                     (bool)preg_match('/^SYN-PART-[1-9][0-9]{0,11}$/D',$l['counterpartyRef']));
+                $offset=array_values(array_filter($j['lines'],fn($x)=>$x['entryId']!==$l['entryId']));
+                $this->require(count($offset)===1 && $accounts[$offset[0]['accountId']]['type']==='synthetic_bank' &&
+                    $offset[0]['debitCents']===$l['creditCents'] && $offset[0]['creditCents']===$l['debitCents']);
                 $payments[$l['entryId']]=$l;continue;
             }
             $this->require(in_array($accounts[$id]['type'],['synthetic_receivable','synthetic_payable'],true) &&
@@ -81,6 +84,7 @@ final class SyntheticYearEndControl
             $this->require($amount>0 && $amount===BalanceCalculator::toCents($item->open_amount) &&
                 $net===($receivable?$amount:-$amount));
             $seen[$entry]=true;$id=$l['accountId'];
+            $this->require(!isset($parties[$item->counterparty_ref]) || $parties[$item->counterparty_ref]===$l['partnerId']);
             $parties[$item->counterparty_ref]=$l['partnerId'];
             $remaining=$settled?$settlement['remainingByItem'][(int)$item->id]:$amount;
             $net=$receivable?$remaining:-$remaining;
