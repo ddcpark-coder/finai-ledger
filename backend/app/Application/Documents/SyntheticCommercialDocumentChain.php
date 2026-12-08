@@ -749,6 +749,16 @@ final class SyntheticCommercialDocumentChain
         });
     }
 
+    /** DMS source proof: existing read permission plus write permission for archival. */
+    public function archiveSourceProof(int $company,int $actor,string $kind,int $id,bool $write): array
+    {
+        $this->denyUnless(in_array($kind,['purchase_order','sales_order','delivery_note'],true));
+        $read=$kind==='purchase_order'?'procurement.read':'orders.read';
+        $permissions=$write?[$read,$this->mapping($kind)[4]]:[$read];
+        return $this->transaction($company,$actor,$permissions,
+            fn()=>$this->inventoryBatchSourceProof($company,$actor,$kind,$id));
+    }
+
     /** A reviewed handoff, not an invoice, actual receipt or financial event. */
     public function invoiceHandoff(int $company,int $actor,int $delivery): array
     {
