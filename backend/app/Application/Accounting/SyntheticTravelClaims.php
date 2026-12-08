@@ -151,6 +151,25 @@ final class SyntheticTravelClaims
             $r=$this->report($company,$claimant,$year,$input['end']);
             $this->member($company,$claimant,'projects.time');
             $p=$this->plan($company,$claimant,$year,$r,$input);$hash=$this->hash($p);$ref=$p['input']['reference'];
+            // A known order cannot be bypassed by calling the standalone claim service.
+            if (Schema::hasTable('qa_travel_orders')) {
+                $order=DB::table('qa_travel_orders')->where('company_id',$company)->where('reference',$ref)->first();
+                if ($order!==null) {
+                    $op=json_decode($order->plan,true,32,JSON_THROW_ON_ERROR);
+                    $this->require(is_array($op) && $this->hash($op)===$order->snapshot && $order->status==='approved' &&
+                        (int)$order->claimant_id===$claimant && $op['claimantId']===$claimant && $op['companyId']===$company &&
+                        $op['yearId']===$year && $order->decider_id!==null && (int)$order->decider_id!==$claimant &&
+                        $order->decision_date!==null && $order->decision_date>=$op['input']['requestedDate'] &&
+                        $order->decision_date<$op['input']['start'] && $input['start']===$op['input']['start'] &&
+                        $input['end']===$op['input']['end'] && $input['distanceMeters']<=$op['input']['maxDistanceMeters'] &&
+                        $p['totalCents']<=$op['input']['budgetCents'] && $p['advancedCents']<=$op['input']['budgetCents'] &&
+                        ($p['advanceEvidence']===null || $p['advanceEvidence']['postingDate']>=$order->decision_date));
+                    $this->require(DB::table('audit_logs')->where('company_id',$company)->where('actor_user_id',$order->decider_id)
+                        ->where('entity_type','synthetic_travel_order')->where('entity_id',$ref)->where('event_type','synthetic_travel_order.decided')
+                        ->where('metadata',json_encode(['snapshot'=>$order->snapshot,'decision'=>'approved',
+                            'decisionDate'=>$order->decision_date],JSON_THROW_ON_ERROR))->count()===1);
+                }
+            }
             $existing=DB::table('qa_travel_claims')->where('company_id',$company)->where('reference',$ref)->first();
             if ($existing!==null) {
                 $this->require($action==='submit' && hash_equals($hash,$expected) && (int)$existing->claimant_id===$claimant &&
