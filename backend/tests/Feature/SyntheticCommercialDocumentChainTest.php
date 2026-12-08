@@ -1318,7 +1318,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         config(['finai.synthetic_crm_persistence_enabled'=>true]);
         $c=Company::create(['name'=>'Synthetic CRM chain','active'=>true]);
         $other=Company::create(['name'=>'Synthetic CRM foreign','active'=>true]);
-        $actor=$this->actor($c,'crm-chain-writer',['crm.read','crm.write','quotes.write','quotes.read','orders.write','orders.read']);
+        $actor=$this->actor($c,'crm-chain-writer',['crm.read','crm.write','quotes.write','quotes.read','orders.write','orders.read','invoices.write']);
         $outsider=$this->actor($other,'crm-chain-outsider',['crm.read','crm.write','quotes.write']);
         $partner=$this->partner($c);$foreign=$this->partner($other);
         DB::table('business_units')->insert(['company_id'=>$c->id,'code'=>'PE-01','name'=>'Synthetic business unit','active'=>true]);
