@@ -33,6 +33,7 @@ final class SyntheticYearEndControl
     /** Unsettled, original full-value items only. No allocations or new subledger writes. */
     private function subledger(int $company,int $actor,array $r,array $accounts,object $raw,bool $settled): array
     {
+        if ($settled) $this->require(Schema::hasTable('qa_open_item_allocations') && Schema::hasTable('qa_open_item_reversals'));
         if (!$settled) foreach (['qa_open_item_allocations','qa_open_item_reversals'] as $table)
             if (Schema::hasTable($table))
                 $this->require(!DB::table($table)->where('company_id',$company)->exists());
