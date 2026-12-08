@@ -161,11 +161,25 @@ final class SyntheticLedgerReportsTest extends TestCase
         $this->assertSame(2000,$refund['totalCents']);
         $this->assertSame(8000,$refund['refundDueCents']);
         $this->assertSame(0,$refund['payableCents']);
-        $this->assertDatabaseCount('qa_travel_claims',1);
+        $refundInput=array_replace($input,['reference'=>'SYN-TRIP-3','start'=>'2026-11-06',
+            'end'=>'2026-11-06','distanceMeters'=>0,'receipts'=>[],'advanceJournalId'=>$j2]);
+        $refundId=$s->submit($c,$u,$y,$refundInput,'submit',$refund['snapshot'])['claimId'];
+        $s->approve($c,$approver,$y,'2026-11-06',$refundId,$refund['snapshot']);
+        $expenseJ=$this->journal($c,$approver,$y,$p,5,'2026-11-07',[[$expense,20,0],[$advance,0,20]],false);
+        DB::table('journals')->where('id',$expenseJ)->update(['document_ref'=>'SYN-TRIP-3-CLAIM']);
+        app(PostJournal::class)->execute($expenseJ,$approver);
+        $this->assertSame(8000,$s->settlement($c,$approver,$y,'2026-11-07',$refundId,$bank)['remainingRefundCents']);
+        $refundJ=$this->journal($c,$approver,$y,$p,6,'2026-11-08',[[$bank,80,0],[$advance,0,80]],false);
+        DB::table('journals')->where('id',$refundJ)->update(['document_ref'=>'SYN-TRIP-3-REFUND']);
+        app(PostJournal::class)->execute($refundJ,$approver);
+        $returned=$s->settlement($c,$approver,$y,'2026-11-08',$refundId,$bank);
+        $this->assertSame('settlement_matched',$returned['status']);
+        $this->assertSame(0,$returned['remainingRefundCents']);
+        $this->assertDatabaseCount('qa_travel_claims',2);
         $this->assertDatabaseCount('qa_travel_receipts',2);
         $this->assertDatabaseCount('qa_travel_orders',2);
-        $this->assertDatabaseCount('journals',4);
-        $this->assertDatabaseCount('audit_logs',11);
+        $this->assertDatabaseCount('journals',6);
+        $this->assertDatabaseCount('audit_logs',15);
         config(['finai.synthetic_ledger_reports_enabled'=>false]);
         $this->denied(fn()=>$s->reconcile($c,$approver,$y,'2026-11-04',$id));
     }
