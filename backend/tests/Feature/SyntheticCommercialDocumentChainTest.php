@@ -1304,4 +1304,59 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         foreach (['inventory_balances','inventory_movements','inventory_reservations','journals'] as $table)
             $this->assertDatabaseCount($table,0);
     }
+
+    public function test_crm_source_bound_quote_and_existing_order_chain(): void
+    {
+        if (!\Illuminate\Support\Facades\Schema::hasTable('warehouses')) {
+            \Illuminate\Support\Facades\Schema::create('warehouses',function(\Illuminate\Database\Schema\Blueprint $t) {
+                $t->id();$t->unsignedBigInteger('company_id');$t->boolean('active')->default(true);
+            });
+        }
+        foreach (['2026_11_14_000023_create_business_units_and_commerce_inbox.php',
+            '2026_11_15_000024_create_synthetic_crm_opportunities.php'] as $m)
+            $this->artisan('migrate',['--path'=>'database/migrations/'.$m,'--force'=>true])->assertExitCode(0);
+        config(['finai.synthetic_crm_persistence_enabled'=>true]);
+        $c=Company::create(['name'=>'Synthetic CRM chain','active'=>true]);
+        $other=Company::create(['name'=>'Synthetic CRM foreign','active'=>true]);
+        $actor=$this->actor($c,'crm-chain-writer',['crm.read','crm.write','quotes.write','quotes.read','orders.write','orders.read']);
+        $outsider=$this->actor($other,'crm-chain-outsider',['crm.read','crm.write','quotes.write']);
+        $partner=$this->partner($c);$foreign=$this->partner($other);
+        DB::table('business_units')->insert(['company_id'=>$c->id,'code'=>'PE-01','name'=>'Synthetic business unit','active'=>true]);
+        DB::table('company_document_approval_policies')->insert(['company_id'=>$c->id,'default_mode'=>'direct','overrides'=>'{}','version'=>1]);
+        $crm=app(\App\Application\CRM\SyntheticCrmPipeline::class);
+        $chain=app(SyntheticCommercialDocumentChain::class);
+        $deal='SYN-CRM-HANDOFF-1';
+        $crm->register($c->id,$actor->id,['demoOnly'=>true,'dealId'=>$deal,'unitCode'=>'PE-01','initialStage'=>'qualification','valueCents'=>55000]);
+        $this->denied(fn()=>$chain->createFromCrm($c->id,$actor->id,$deal,1,$partner,'2026-11-10','2026-11-30',220));
+        $crm->advance($c->id,$actor->id,$deal,1,'discovery');
+        $crm->advance($c->id,$actor->id,$deal,2,'proposal');
+        $this->denied(fn()=>$chain->createFromCrm($c->id,$actor->id,$deal,2,$partner,'2026-11-10','2026-11-30',220));
+        $this->denied(fn()=>$chain->createFromCrm($c->id,$outsider->id,$deal,3,$partner,'2026-11-10','2026-11-30',220));
+        $this->denied(fn()=>$chain->createFromCrm($c->id,$actor->id,$deal,3,$foreign,'2026-11-10','2026-11-30',220));
+        $this->denied(fn()=>$chain->createDraft($c->id,$actor->id,'quote',$partner,'980000000001','2026-11-10','2026-11-30',
+            [['quantity'=>1,'unitCents'=>55000,'taxPermille'=>220]]));
+        $q=$chain->createFromCrm($c->id,$actor->id,$deal,3,$partner,'2026-11-10','2026-11-30',220);
+        $qid=$q['documentId'];
+        $this->denied(fn()=>$chain->createFromCrm($c->id,$actor->id,$deal,3,$partner,'2026-11-10','2026-11-30',220));
+        $detail=$chain->detail($c->id,$actor->id,'quote',$qid);
+        $this->assertSame(['net_amount'=>'550.00','tax_amount'=>'121.00','gross_amount'=>'671.00'],$detail['totals']);
+        $this->assertFalse($detail['editable']);
+        $this->denied(fn()=>$chain->editDraft($c->id,$actor->id,'quote',$qid,$q['snapshot'],'2026-11-10','2026-11-30',
+            [['quantity'=>1,'unitCents'=>1,'taxPermille'=>220]]));
+        $crm->advance($c->id,$actor->id,$deal,3,'negotiation');
+        $chain->release($c->id,$actor->id,'quote',$qid,$q['snapshot']);
+        $chain->simulateCustomerAcceptance($c->id,$actor->id,$qid);
+        $order=$chain->deriveDraft($c->id,$actor->id,'sales_order',$qid,'2026-11-11');
+        $chain->release($c->id,$actor->id,'sales_order',$order['documentId'],$order['snapshot']);
+        $delivery=$chain->deriveDraft($c->id,$actor->id,'delivery_note',$order['documentId'],'2026-11-12');
+        $chain->release($c->id,$actor->id,'delivery_note',$delivery['documentId'],$delivery['snapshot']);
+        $handoff=$chain->invoiceHandoff($c->id,$actor->id,$delivery['documentId']);
+        $this->assertSame('671.00',$handoff['totals']['gross_amount']);
+        $this->assertFalse($handoff['invoiceCreated']);
+        $this->assertDatabaseCount('quotes',1);
+        $this->assertDatabaseCount('issued_invoices',0);
+        $this->assertDatabaseCount('journals',0);
+        DB::table('synthetic_crm_opportunities')->where('company_id',$c->id)->where('deal_id',$deal)->update(['value_cents'=>55001]);
+        $this->denied(fn()=>$chain->invoiceHandoff($c->id,$actor->id,$delivery['documentId']));
+    }
 }
