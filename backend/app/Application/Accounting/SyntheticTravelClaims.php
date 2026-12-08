@@ -106,13 +106,13 @@ final class SyntheticTravelClaims
                     ->where('document_ref',$ref.'-ADV')->exists() &&
                 DB::table('journals')->where('company_id',$company)->where('document_ref',$ref.'-ADV')->count()===1);
             $by=array_column($j['lines'],null,'accountId');$l=$by[$advance]??null;
-            $this->require($l!==null && $l['debitCents']>0 && $l['creditCents']===0);
+            $this->require(count($by)===2 && $l!==null && $l['debitCents']>0 && $l['creditCents']===0);
             $advanced=$l['debitCents'];unset($by[$advance]);$offset=array_values($by)[0];
             $this->account($company,$offset['accountId'],'synthetic_bank');
             $this->require($offset['creditCents']===$advanced && $offset['debitCents']===0);
             foreach ($j['lines'] as $line) $this->clean($line);
             $advanceEvidence=$j;
-        }
+        } else $this->require(!DB::table('journals')->where('company_id',$company)->where('document_ref',$ref.'-ADV')->exists());
         // Excess advance stays on the advance account until independently refunded.
         $used=min($total,$advanced);$due=$total-$used;$refund=$advanced-$used;
         $lines=[$this->line($expense,$total)];
