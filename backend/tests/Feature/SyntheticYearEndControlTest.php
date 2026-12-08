@@ -59,7 +59,8 @@ final class SyntheticYearEndControlTest extends TestCase
             '2026_12_04_000002_create_qa_open_item_reversals.php'] as $m)
             $this->artisan('migrate',['--path'=>'tests/fixtures/settlement-migrations/'.$m,'--force'=>true])->assertExitCode(0);
         $c=Company::create(['name'=>'Synthetic ledger report 4','country_code'=>'SI','active'=>true])->id;
-        $u=$this->actor($c,'allocated-writer',['ledger.read','ledger.post','ledger.close_period']);
+        $u=$this->actor($c,'allocated-writer',['ledger.read','ledger.post','ledger.close_period','bank.read','bank.reconcile']);
+        $reader=$this->actor($c,'liquidity-limited',['ledger.read','ledger.post']);
         $years=[];$periods=[];
         foreach ([2026,2027] as $year) {
             $years[]=DB::table('fiscal_years')->insertGetId(['company_id'=>$c,'year'=>$year,
@@ -89,7 +90,7 @@ final class SyntheticYearEndControlTest extends TestCase
             app(PostJournal::class)->execute($j,$u);
             $item=DB::table('open_items')->insertGetId(['company_id'=>$c,'account_id'=>$a[$type],'partner_id'=>$party,
                 'source_journal_entry_id'=>$entry,'counterparty_ref'=>'SYN-PART-'.$seq,'reference'=>'SYN-OI-'.$seq,
-                'due_date'=>'2027-01-15','original_amount'=>$amount,'open_amount'=>$amount,'currency'=>'EUR','status'=>'open']);
+                'due_date'=>$seq===3?'2026-12-25':'2026-12-15','original_amount'=>$amount,'open_amount'=>$amount,'currency'=>'EUR','status'=>'open']);
             $items[]=$item;
             $pj=$this->journal($c,$u,$y,$p,$seq+10,'2026-12-20',
                 $ar?[[$a[$type],0,$paid],[$a['bank'],$paid,0]]:
@@ -101,6 +102,34 @@ final class SyntheticYearEndControlTest extends TestCase
             $plan=$settle->allocate($c,$u,$item,$payment,$paid*100,'SYN-SET-'.$seq,'preview');
             $settle->allocate($c,$u,$item,$payment,$paid*100,'SYN-SET-'.$seq,'apply',$plan['snapshot']);
         }
+        $liquidity=app(\App\Application\Accounting\SyntheticLiquidityControl::class);
+        $argsL=[$c,$u,$y,'2026-12-31',30,7500,$a['bank'],7000];
+        $l=$liquidity->preview(...$argsL);
+        $this->assertSame(10000,$l['bookedBankTotalCents']);
+        $this->assertSame(3000,$l['expectedReceiptsCents']);
+        $this->assertSame(3000,$l['duePayablesCents']);
+        $this->assertSame(10000,$l['forecastClosingCents']);
+        $this->assertSame(3000,$l['proposedPaymentTotalCents']);
+        $this->assertSame(7000,$l['bankAfterProposalsCents']);
+        $this->assertSame([$items[0]],array_column($l['overdueReminderPreviews'],'itemId'));
+        $this->assertSame(16,$l['overdueReminderPreviews'][0]['daysOverdue']);
+        $this->assertSame([$items[2]],array_column($l['duePaymentProposals'],'itemId'));
+        $this->assertFalse($l['paymentAllowed']);
+        $this->assertFalse($l['sendAllowed']);
+        $this->assertSame($l,$liquidity->preview(...$argsL));
+        $conservative=$liquidity->preview($c,$u,$y,'2026-12-31',30,5000,$a['bank'],8000);
+        $this->assertSame(9000,$conservative['forecastClosingCents']);
+        $this->assertSame(0,$conservative['proposedPaymentTotalCents']);
+        $this->assertSame(10000,$conservative['bankAfterProposalsCents']);
+        $future=$liquidity->preview($c,$u,$y,'2026-12-20',14,10000,$a['bank'],7000);
+        $this->assertSame(['2026-12-20','2026-12-25'],array_column($future['forecast'],'date'));
+        $this->assertSame([14000,11000],array_column($future['forecast'],'forecastClosingCents'));
+        $this->assertSame([],$future['duePaymentProposals']);
+        $this->denied(fn()=>$liquidity->preview($c,$reader,$y,'2026-12-31',30,7500,$a['bank'],7000));
+        $this->denied(fn()=>$liquidity->preview($c,$u,$y,'2026-12-19',30,7500,$a['bank'],7000));
+        $this->denied(fn()=>$liquidity->preview($c,$u,$y,'2026-12-31',30,7500,$a['equity'],7000));
+        $this->assertDatabaseCount('journals',6);
+        $this->assertDatabaseCount('audit_logs',9);
         DB::table('accounting_periods')->where('id',$p)->update(['status'=>'closed']);
         DB::table('fiscal_years')->where('id',$y)->update(['status'=>'closed']);
         $s=app(SyntheticYearEndControl::class);$args=[$c,$u,$y,$next,$a['equity']];
@@ -118,6 +147,7 @@ final class SyntheticYearEndControlTest extends TestCase
         $row=DB::table('qa_open_item_allocations')->where('reference','SYN-SET-1')->first();
         DB::table('qa_open_item_allocations')->where('id',$row->id)->update(['cents'=>5900]);
         $this->denied(fn()=>$s->previewWithSettlements(...$args));
+        $this->denied(fn()=>$liquidity->preview(...$argsL));
         DB::table('qa_open_item_allocations')->where('id',$row->id)->update(['cents'=>6000]);
         $id=$this->journal($c,$u,$next,$np,30,'2027-01-01',[
             [$a['receivable'],40,0],[$a['bank'],100,0],[$a['payable'],0,30],[$a['equity'],0,110]],'SYN-GL-OPEN-'.$y);
