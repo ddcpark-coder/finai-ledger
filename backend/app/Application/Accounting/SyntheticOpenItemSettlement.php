@@ -251,6 +251,68 @@ final class SyntheticOpenItemSettlement
         });
     }
 
+    /** Complete bounded settlement evidence for one QA closing cut-off. No reversals or unallocated payments. */
+    public function yearEndEvidence(int $company,int $actor,array $itemIds,array $paymentIds,string $start,string $end): array
+    {
+        $this->date($start);$this->date($end);
+        $this->require(DB::connection()->getDatabaseName()===':memory:' && $start<=$end);
+        foreach ([$itemIds,$paymentIds] as $ids) {
+            $this->require(array_is_list($ids) && count($ids)<=100 && count(array_unique($ids,SORT_REGULAR))===count($ids));
+            foreach ($ids as $id) $this->require(is_int($id) && $id>0);
+        }
+        return $this->transaction($company,$actor,function() use($company,$itemIds,$paymentIds,$start,$end) {
+            $this->require(!DB::table('qa_open_item_reversals')->where('company_id',$company)->exists());
+            $items=[];$payments=[];$remaining=[];$used=[];
+            foreach ($itemIds as $id) {
+                $i=$this->item($company,$id);
+                $this->require($i['source']['postingDate']>=$start && $i['source']['postingDate']<=$end);
+                $items[$id]=$i;$remaining[$id]=$i['originalCents'];
+            }
+            foreach ($paymentIds as $id) {
+                $p=$this->entry($company,$id,'payment');
+                $this->require($p['postingDate']>=$start && $p['postingDate']<=$end);
+                $payments[$id]=$p;$used[$id]=0;
+            }
+            $rows=DB::table('qa_open_item_allocations')->where('company_id',$company)->orderBy('id')->limit(201)->get();
+            $this->require($rows->count()<=200);
+            $evidence=[];
+            foreach ($rows as $a) {
+                $iid=(int)$a->open_item_id;$pid=(int)$a->payment_entry_id;
+                $i=$items[$iid]??null;$p=$payments[$pid]??null;
+                $this->require($i!==null && $p!==null && $i['source']['accountId']===$p['accountId'] &&
+                    $i['source']['counterparty']===$p['counterparty'] && $i['source']['direction']===$p['direction'] &&
+                    $p['postingDate']>=$i['source']['postingDate']);
+                $plan=json_decode($a->plan,true,32,JSON_THROW_ON_ERROR);
+                $this->require(is_array($plan) && $this->hash($plan)===$a->snapshot &&
+                    ($plan['companyId']??null)===$company && ($plan['reference']??null)===$a->reference &&
+                    ($plan['item']??null)===$i && ($plan['payment']??null)===$p &&
+                    ($plan['amountCents']??null)===(int)$a->cents && (int)$a->cents>0);
+                $date=$this->date($plan['effectiveDate']??$p['postingDate']);
+                $this->require($date>=$p['postingDate'] && $date<=$end);
+                $year=$plan['yearId']??$p['yearId'];$period=$plan['periodId']??$p['periodId'];
+                $cal=DB::table('accounting_periods as ap')->join('fiscal_years as fy','fy.id','=','ap.fiscal_year_id')
+                    ->where('fy.company_id',$company)->where('fy.id',$year)->where('ap.id',$period)
+                    ->where('ap.starts_on','<=',$date)->where('ap.ends_on','>=',$date)->exists();
+                $this->require($cal);
+                $remaining[$iid]-=(int)$a->cents;$used[$pid]+=(int)$a->cents;
+                $this->require($remaining[$iid]>=0 && $used[$pid]<=$p['amountCents']);
+                $evidence[]=['allocationId'=>(int)$a->id,'itemId'=>$iid,'paymentEntryId'=>$pid,'effectiveDate'=>$date,
+                    'cents'=>(int)$a->cents,'snapshot'=>$a->snapshot];
+            }
+            foreach ($items as $id=>$i) {
+                $h=$this->history($company,'open_item_id',$id,$i,'item');
+                $this->require($remaining[$id]===$h['remaining'] && ($h['latestDate']===null || $h['latestDate']<=$end));
+            }
+            foreach ($payments as $id=>$p) {
+                $h=$this->history($company,'payment_entry_id',$id,$p,'payment');
+                $this->require($used[$id]===$p['amountCents'] && $h['remaining']===0 &&
+                    $h['latestDate']!==null && $h['latestDate']<=$end);
+            }
+            return ['remainingByItem'=>$remaining,'payments'=>array_values($payments),'allocations'=>$evidence,
+                'syntheticOnly'=>true,'posted'=>false];
+        });
+    }
+
     /** Read-only payment reconciliation: explicit verified payment entry IDs, no bank connection. */
     public function paymentReconciliation(int $company,int $actor,array $ids): array
     {
