@@ -126,6 +126,52 @@ final class SyntheticLedgerReportsTest extends TestCase
         $this->denied(fn()=>$s->costCenters($c,$u,$y,'2026-02-01','2026-02-28'));
     }
 
+    public function test_cash_vouchers_and_declared_count_reconcile_to_ledger(): void
+    {
+        $c=Company::create(['name'=>'Synthetic ledger report 7','country_code'=>'SI','active'=>true])->id;
+        $u=$this->actor($c,'cash-writer',['ledger.read','ledger.post']);
+        $y=DB::table('fiscal_years')->insertGetId(['company_id'=>$c,'year'=>2026,'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31','status'=>'open']);
+        $p=DB::table('accounting_periods')->insertGetId(['fiscal_year_id'=>$y,'period_no'=>1,'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31','status'=>'open']);
+        $a=[];
+        foreach (['cash','equity','revenue','expense'] as $i=>$type) {
+            $code=(string)(5000+$i);
+            $a[$type]=DB::table('accounts')->insertGetId(['company_id'=>$c,'code'=>$code,
+                'name'=>'Synthetic account '.$code,'type'=>'synthetic_'.$type]);
+        }
+        foreach ([[1,'2026-01-10',200,'equity','IN'],[2,'2026-02-05',75,'revenue','IN'],
+            [3,'2026-02-06',30,'expense','OUT']] as [$seq,$date,$amount,$type,$direction]) {
+            $in=$direction==='IN';
+            $j=$this->journal($c,$u,$y,$p,$seq,$date,$in?
+                [[$a['cash'],$amount,0],[$a[$type],0,$amount]]:
+                [[$a['cash'],0,$amount],[$a[$type],$amount,0]],false);
+            DB::table('journals')->where('id',$j)->update(['document_ref'=>'SYN-CASH-'.$direction.'-'.$seq]);
+            app(PostJournal::class)->execute($j,$u);
+        }
+        $s=app(\App\Application\Accounting\SyntheticCashRegister::class);
+        $args=[$c,$u,$y,'2026-02-01','2026-02-28',$a['cash']];
+        $r=$s->preview(...[...$args,[10000=>2,2000=>2,500=>1]]);
+        $this->assertSame(20000,$r['openingCents']);
+        $this->assertSame(7500,$r['receiptsCents']);
+        $this->assertSame(3000,$r['disbursementsCents']);
+        $this->assertSame(24500,$r['closingCents']);
+        $this->assertSame([27500,24500],array_column($r['vouchers'],'runningBalanceCents'));
+        $this->assertTrue($r['countMatches']);
+        $this->assertFalse($r['physicalCountVerified']);
+        $this->assertFalse($r['postingAllowed']);
+        $this->assertSame($r,$s->preview(...[...$args,[500=>1,2000=>2,10000=>2]]));
+        $short=$s->preview(...[...$args,[10000=>2,2000=>2,200=>2]]);
+        $this->assertSame(-100,$short['differenceCents']);
+        $this->assertFalse($short['countMatches']);
+        $this->denied(fn()=>$s->preview(...[...$args,[3=>1]]));
+        $this->denied(fn()=>$s->preview(...[...$args,[100=>-1]]));
+        DB::table('journals')->where('id',$j)->update(['document_ref'=>'SYN-CASH-IN-3']);
+        $this->denied(fn()=>$s->preview(...[...$args,[]]));
+        DB::table('journals')->where('id',$j)->update(['document_ref'=>'SYN-CASH-OUT-3']);
+        $this->assertSame($r,$s->preview(...[...$args,[10000=>2,2000=>2,500=>1]]));
+        $this->assertDatabaseCount('journals',3);
+        $this->assertDatabaseCount('audit_logs',3);
+    }
+
     public function test_period_report_and_reversal_preserve_historical_turnover(): void
     {
         $c=Company::create(['name'=>'Synthetic ledger report 1','country_code'=>'SI','active'=>true])->id;
