@@ -3,6 +3,7 @@
 import {useEffect,useMemo,useRef,useState} from "react";
 import {createSyntheticCrmClient,syntheticCrmAvailable} from "./syntheticCrmClient.mjs";
 import SharedDemoBusinessPulse from "./SharedDemoBusinessPulse";
+import CrmCommercialQaPanel from "../crm/CrmCommercialQaPanel";
 import {useSharedDemoCompany} from "./useSharedDemoCompany";
 import {changeDemoCompany,resetDemoCompanyDomain,readDemoCompany} from "./sharedDemoCompany.mjs";
 import {
@@ -120,9 +121,9 @@ export default function CrmNext11Panel({companyId}){
   }finally{if(mounted.current)setBusy(false)}
  };
  const units=useMemo(()=>demoBusinessUnits(companyId),[companyId]);
- const selected=deals.find(d=>d.id===selectedId)??deals[0];
  const effectiveUnit=units.some(u=>u.id===unitId)?unitId:"all";
  const filtered=deals.filter(d=>effectiveUnit==="all"||d.unitId===effectiveUnit);
+ const selected=filtered.find(d=>d.id===selectedId)??filtered[0];
  const summary=demoCrmSummary(filtered,companyId);
  const next=selected?DEMO_PIPELINE_STAGES[
     DEMO_PIPELINE_STAGES.indexOf(selected.stage)+1
@@ -251,6 +252,7 @@ export default function CrmNext11Panel({companyId}){
     <button type="button" className="secondary" onClick={createActivity}
       style={{fontSize:10}}>Dodaj demo opomnik</button>
   </div>}
+  {localAvailable&&connected&&!syncConflict&&selected&&<CrmCommercialQaPanel key={companyId+":"+selected.id+":"+selected.version} companyId={companyId} deal={selected} disabled={busy}/>}
   {activities.length>0&&<div style={{fontSize:10,marginTop:10}}>
     <b>Testne aktivnosti: {activities.length}</b>
     {activities.map(a=><p key={a.id} style={{margin:"5px 0",color:"var(--muted)"}}>

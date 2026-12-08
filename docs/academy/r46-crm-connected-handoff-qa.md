@@ -1,0 +1,9 @@
+# Paket 08/20 – varovani testni API in CRM prikaz
+
+Dve poti v obstoječi first-party auth:web / verified / MFA / throttle skupini, z aktivnim podjetjem in obveznimi obstoječimi dovoljenji storitev. POST quote-from-opportunity sprejme samo sedem polj (brez zneskov); GET invoices/{invoiceId}/settlement vrne bralno sled dokumentov in preostanek. Oba zahtevata local/testing, obstoječe zastavice in SQLite :memory:. Odziv private/no-store. Vmesnik je v obstoječem CRM lijaku, samo pri izrecno povezani lokalni seji brez konflikta, isti loopback origin /api, CSRF, brez preusmeritev in samodejnih ponovitev. Izbor omejen na filtrirane priložnosti, komponenta se ponastavi pri zamenjavi podjetja, priložnosti ali različice.
+
+POMEMBNO: običajni Laravel HTTP proces z SQLite :memory: ne ohrani baze med zahtevami. Ta koda omogoča namenski test z vnaprej pripravljenimi podatki v istem procesu (kot HTTP Feature test), ne dokazane trajne interaktivne brskalniške seje. Ni nove migracije, file-backed režima, dejanske stranke, pošiljanja, plačila ali knjiženja. Brskalniški E2E in varen trajen testni režim ostajata odprta. Kontrola celotne dobavnice, ne delne. Partner in račun sta izrecno izbrana po testnem ID. Ni splošnega registra zgodovine vseh strank. Ciljni HTTP in JS testi, pred merge obvezni CI.
+
+## Merjenje napredka
+
+7/20 pomeni izključno sprejete sintetične pakete (35 % po številu, ne po obsegu). Paket 08: R43 koledar/aktivnosti, R44 izvor ponudbe, R45 izdan račun in poravnava so CI-sprejeti; R46 API in UI povezava je kandidat. Ostajata trajna izolirana CRM evidenca ter integrirani sprejem. Napredek aktivnega paketa poročati po merilih sprejema, ne po izmišljenem odstotku. Ocena 35–55 ciklov iz predhodne presoje je zastarela orientacija in zahteva nov pregled po paketnem sprejemu. Komercialna pripravljenost ni potrjena.

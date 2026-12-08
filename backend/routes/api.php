@@ -166,6 +166,11 @@ Route::middleware(['auth:web','verified',RequirePrivilegedTwoFactor::class,'thro
         [\App\Http\Controllers\Api\SyntheticJournalPreviewController::class, 'show'])
         ->whereNumber('companyId')->whereNumber('journalId');
 
+    // R46: in-memory QA only, existing first-party session/MFA middleware.
+    Route::post('/companies/{companyId}/demo/crm/quote-from-opportunity',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'quoteFromCrm'])->whereNumber('companyId');
+    Route::get('/companies/{companyId}/demo/crm/invoices/{invoiceId}/settlement',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'crmInvoiceSettlement'])->whereNumber('companyId')->whereNumber('invoiceId');
     // NEXT12: explicitly enabled local/testing synthetic CRM only; no public ERP writes.
     Route::get('/companies/{companyId}/demo/crm/opportunities',
         [SyntheticCrmPipelineController::class, 'index'])->whereNumber('companyId');
