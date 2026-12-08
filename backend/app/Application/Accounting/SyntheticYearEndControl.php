@@ -31,15 +31,22 @@ final class SyntheticYearEndControl
     }
 
     /** Unsettled, original full-value items only. No allocations or new subledger writes. */
-    private function subledger(int $company,array $r,array $accounts,object $raw): array
+    private function subledger(int $company,int $actor,array $r,array $accounts,object $raw,bool $settled): array
     {
-        foreach (['qa_open_item_allocations','qa_open_item_reversals'] as $table)
+        if (!$settled) foreach (['qa_open_item_allocations','qa_open_item_reversals'] as $table)
             if (Schema::hasTable($table))
                 $this->require(!DB::table($table)->where('company_id',$company)->exists());
-        $entries=[];
+        $entries=[];$payments=[];
         foreach ($r['journalHistory'] as $j) foreach ($j['lines'] as $l) {
             $id=$l['accountId'];
             if (!$raw[$id]->requires_open_item) continue;
+            if ($settled && str_starts_with($j['number'],'SYN-PAY-')) {
+                $this->require(in_array($accounts[$id]['type'],['synthetic_receivable','synthetic_payable'],true) &&
+                    $j['sourceStatus']==='posted' && $j['reversalOfId']===null && $l['partnerId']!==null &&
+                    $l['openItemRef']===null && is_string($l['counterpartyRef']) &&
+                    (bool)preg_match('/^SYN-PART-[1-9][0-9]{0,11}$/D',$l['counterpartyRef']));
+                $payments[$l['entryId']]=$l;continue;
+            }
             $this->require(in_array($accounts[$id]['type'],['synthetic_receivable','synthetic_payable'],true) &&
                 $j['sourceStatus']==='posted' && $j['reversalOfId']===null && $l['partnerId']!==null &&
                 is_string($l['counterpartyRef']) && (bool)preg_match('/^SYN-PART-[1-9][0-9]{0,11}$/D',$l['counterpartyRef']) &&
@@ -48,7 +55,9 @@ final class SyntheticYearEndControl
         }
         $items=DB::table('open_items')->where('company_id',$company)->orderBy('id')->limit(101)->get();
         $this->require($items->count()<=100 && $items->count()===count($entries));
-        $rows=[];$totals=[];$seen=[];
+        $settlement=$settled?app(SyntheticOpenItemSettlement::class)->yearEndEvidence($company,$actor,
+            $items->pluck('id')->map(fn($id)=>(int)$id)->all(),array_keys($payments),$r['start'],$r['end']):null;
+        $rows=[];$totals=[];$seen=[];$parties=[];
         foreach ($items as $item) {
             $entry=(int)$item->source_journal_entry_id;$l=$entries[$entry]??null;
             $this->require($l!==null && !isset($seen[$entry]) &&
@@ -72,28 +81,35 @@ final class SyntheticYearEndControl
             $this->require($amount>0 && $amount===BalanceCalculator::toCents($item->open_amount) &&
                 $net===($receivable?$amount:-$amount));
             $seen[$entry]=true;$id=$l['accountId'];
+            $parties[$item->counterparty_ref]=$l['partnerId'];
+            $remaining=$settled?$settlement['remainingByItem'][(int)$item->id]:$amount;
+            $net=$receivable?$remaining:-$remaining;
             $totals[$id]=($totals[$id]??0)+$net;
             $rows[]=['openItemId'=>(int)$item->id,'sourceEntryId'=>$entry,'sourceJournalId'=>$l['journalId'],
                 'accountId'=>$id,'accountCode'=>$accounts[$id]['code'],'partnerId'=>$l['partnerId'],
                 'counterpartyRef'=>$item->counterparty_ref,'reference'=>$item->reference,
                 'sourcePostingDate'=>$l['postingDate'],'dueDate'=>$due,'direction'=>$receivable?'receivable':'payable',
-                'openCents'=>$amount,'netCents'=>$net];
+                'openCents'=>$remaining,'netCents'=>$net];
+            if ($settled) $rows[count($rows)-1]+=['originalCents'=>$amount,'settledCents'=>$amount-$remaining,
+                'status'=>$remaining===0?'closed':($remaining===$amount?'open':'partial')];
         }
+        foreach ($payments as $l) $this->require(($parties[$l['counterpartyRef']]??null)===$l['partnerId']);
         foreach ($accounts as $id=>$a) if ($raw[$id]->requires_open_item)
             $this->require(($totals[$id]??0)===$a['closingDebitCents']-$a['closingCreditCents']);
         ksort($totals,SORT_NUMERIC);
         return ['items'=>$rows,'netByAccount'=>$totals,'receivableCents'=>array_sum(array_column(array_filter($rows,
             fn($x)=>$x['direction']==='receivable'),'openCents')),
             'payableCents'=>array_sum(array_column(array_filter($rows,fn($x)=>$x['direction']==='payable'),'openCents')),
-            'existingItemIdsRetained'=>true,'createsNewItems'=>false,'unsettledOnly'=>true];
+            'existingItemIdsRetained'=>true,'createsNewItems'=>false,'unsettledOnly'=>!$settled]
+            +($settled?['settlementEvidence'=>$settlement]:[]);
     }
 
-    private function control(int $company,int $actor,int $sourceId,int $targetId,int $retainedId,?int $openingId,bool $withItems=false): array
+    private function control(int $company,int $actor,int $sourceId,int $targetId,int $retainedId,?int $openingId,bool $withItems=false,bool $settled=false): array
     {
         $this->require(app()->environment('local','testing') && config('finai.synthetic_ledger_reports_enabled',false) &&
             config('database.default')==='sqlite' && DB::connection()->getDriverName()==='sqlite' &&
             DB::connection()->getDatabaseName()===':memory:' && $sourceId!==$targetId);
-        return DB::transaction(function() use($company,$actor,$sourceId,$targetId,$retainedId,$openingId,$withItems) {
+        return DB::transaction(function() use($company,$actor,$sourceId,$targetId,$retainedId,$openingId,$withItems,$settled) {
             $source=DB::table('fiscal_years')->where('company_id',$company)->where('id',$sourceId)->first();
             $target=DB::table('fiscal_years')->where('company_id',$company)->where('id',$targetId)->first();
             $this->require($source!==null && $target!==null && in_array($source->status,['open','closed'],true) &&
@@ -123,7 +139,7 @@ final class SyntheticYearEndControl
             $retained=$accounts[$retainedId]??null;
             $this->require($retained!==null && $retained['group']==='equity' && $retained['type']==='synthetic_equity');
             $raw=DB::table('accounts')->where('company_id',$company)->get()->keyBy('id');
-            $subledger=$withItems?$this->subledger($company,$r,$accounts,$raw):null;
+            $subledger=$withItems?$this->subledger($company,$actor,$r,$accounts,$raw,$settled):null;
             foreach ($r['journalHistory'] as $journal) {
                 $this->require(!str_starts_with($journal['number'],'SYN-GL-REV-') || $journal['reversalOfId']!==null);
                 // Reject the explicit QA closing marker; this contract expects pre-closing nominal balances.
@@ -203,6 +219,18 @@ final class SyntheticYearEndControl
     public function preview(int $company,int $actor,int $sourceId,int $targetId,int $retainedId): array
     {
         return $this->control($company,$actor,$sourceId,$targetId,$retainedId,null);
+    }
+
+    public function previewWithSettlements(int $company,int $actor,int $sourceId,int $targetId,int $retainedId): array
+    {
+        return $this->control($company,$actor,$sourceId,$targetId,$retainedId,null,true,true);
+    }
+
+    public function verifyOpeningWithSettlements(int $company,int $actor,int $sourceId,int $targetId,int $retainedId,int $openingId,string $expected): array
+    {
+        $r=$this->control($company,$actor,$sourceId,$targetId,$retainedId,$openingId,true,true);
+        $this->require(hash_equals($r['plan']['snapshot'],$expected));
+        return $r+['fixtureSubledgerMatched'=>true];
     }
 
     public function previewWithOpenItems(int $company,int $actor,int $sourceId,int $targetId,int $retainedId): array
