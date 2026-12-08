@@ -391,3 +391,9 @@ PR #306 foundation 48019152091 and artifact 48019152177 PASS; merged 94ee5eaf01a
 
 ## Package 04 candidate — unified finance control demo
 Interactive liquidity, reserve-aware payment proposals, overdue reminders, denomination cash count and labelled CSV; existing company-specific forecast retained. Independent local synthetic scenario, not API-connected or persistent, visual acceptance pending. Targeted Node tests and build CI pending. No new hosted migrations, real data or actual bank actions. Remaining cycle estimate after candidate acceptance: 35–55 grouped cycles to full stable synthetic 1.0, 16 larger packages plus incomplete dependencies in 01–04; no commercial GO estimate. See docs/FINAI_RELEASE_1_0_CYCLE_ESTIMATE_2026-12-08.md. Next package 05 fixed assets. Dot #280 stays unmerged. No operator action.
+
+## Package 04 — verified finance UI release 2026-12-08
+PR #307 bank QA 48020863623, finance UI 48020863814 and isolated CI 48020863684 PASS; merged ee583b7696578bd80bf970d895de75cea04d4637. Web push 48025035951 publish job 147336179398 actual FINAI_DEPLOY_PROMOTE, FINAI_LIVE_SMOKE, FINAI_HIPERM_PUBLISH=PASS. No operator action; visual acceptance and API linkage remain open.
+
+## Package 05 candidate — fixed asset registration, depreciation, inventory and write-off
+Source-bound persisted QA-only registration with unique acquisition entry and dedicated gross/contra accounts, actor-bound snapshot and audit, straight-line monthly schedule and canonical ledger reconciliation, declared inventory discrepancies and balanced zero-proceeds write-off proposal. Test-only in-memory migration, no actual posting/disposal, real data or hosted schema changes. Targeted integration test pending CI. No official tax treatment, cross-year balance transfer, upgrades, asset sale or UI yet. Next reconcile actual synthetic disposal and extend lifecycle; then package 06. Dot #280 stays unmerged. No manual action.
