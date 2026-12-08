@@ -222,6 +222,48 @@ final class SyntheticTravelClaims
         });
     }
 
+    /** Verify full, independently posted bank settlement; no payment execution. */
+    public function settlement(int $company,int $actor,int $year,string $end,int $id,int $bank): array
+    {
+        return DB::transaction(function() use($company,$actor,$year,$end,$id,$bank) {
+            $matched=$this->reconcile($company,$actor,$year,$end,$id);
+            [$row,$p,$r]=$this->load($company,$actor,$year,$end,$id);
+            $this->member($company,$actor,'bank.read');
+            $this->account($company,$bank,'synthetic_bank');
+            $this->require($matched['status']==='journal_matched');
+            $journals=array_column($r['journalHistory'],null,'journalId');
+            $claim=$journals[$matched['journalId']];
+            $due=$p['payableCents'];$refund=$p['refundDueCents'];
+            $ref=$row->reference;
+            $matches=DB::table('journals')->where('company_id',$company)
+                ->whereIn('document_ref',[$ref.'-PAY',$ref.'-REFUND'])->limit(2)->get();
+            $this->require($matches->count()<=1);
+            $settledId=null;$status=$due>0?'awaiting_payment':($refund>0?'awaiting_refund':'balanced');
+            if ($matches->count()===1) {
+                $m=$matches[0];$j=$journals[(int)$m->id]??null;
+                $this->require(($due>0 && $m->document_ref===$ref.'-PAY') ||
+                    ($refund>0 && $m->document_ref===$ref.'-REFUND'));
+                $this->require($j!==null && $j['sourceStatus']==='posted' && $j['reversalOfId']===null &&
+                    $j['postingDate']>=$claim['postingDate'] && count($j['lines'])===2);
+                $expected=$due>0?[$this->line($p['input']['payableAccountId'],$due),$this->line($bank,-$due)]:
+                    [$this->line($bank,$refund),$this->line($p['input']['advanceAccountId'],-$refund)];
+                $actual=[];
+                foreach ($j['lines'] as $l) {
+                    $this->clean($l);$this->require(!isset($actual[$l['accountId']]));
+                    $actual[$l['accountId']]=$this->line($l['accountId'],$l['debitCents']-$l['creditCents']);
+                }
+                foreach ($expected as $l) $this->require(($actual[$l['accountId']]??null)===$l);
+                $settledId=$j['journalId'];$status='settlement_matched';
+            }
+            $body=['companyId'=>$company,'actorId'=>$actor,'claimId'=>$id,'claimJournalId'=>$matched['journalId'],
+                'settlementJournalId'=>$settledId,'status'=>$status,'bankAccountId'=>$bank,
+                'remainingPayableCents'=>$settledId===null?$due:0,'remainingRefundCents'=>$settledId===null?$refund:0,
+                'claimSnapshot'=>$row->snapshot,'ledgerSnapshot'=>$r['snapshot'],'syntheticOnly'=>true,
+                'bankStatementVerified'=>false,'paymentAllowed'=>false,'postingAllowed'=>false];
+            return $body+['snapshot'=>$this->hash($body)];
+        });
+    }
+
     public function reconcile(int $company,int $actor,int $year,string $end,int $id): array
     {
         return DB::transaction(function() use($company,$actor,$year,$end,$id) {
