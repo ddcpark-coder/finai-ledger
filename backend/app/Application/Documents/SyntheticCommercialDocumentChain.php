@@ -102,8 +102,7 @@ final class SyntheticCommercialDocumentChain
     {
         $this->enabled();
         $this->denyUnless(config('finai.synthetic_crm_persistence_enabled',false) &&
-            config('database.default')==='sqlite' && DB::connection()->getDriverName()==='sqlite' &&
-            DB::connection()->getDatabaseName()===':memory:');
+            \App\Application\CRM\CrmQaDatabase::allowed());
     }
     private function crmReference(int $id): string
     {
