@@ -43,7 +43,8 @@ final class SyntheticLiquidityControl
                     ->where('m.user_id',$actor)->where('m.status','active')->where('p.key',$permission)->exists());
             // Current first-year evidence only: no unverified prior carry-forward or later finalized posting.
             $this->require(!DB::table('journals')->where('company_id',$company)->where('status','!=','draft')
-                ->where(fn($q)=>$q->where('fiscal_year_id','!=',$yearId)->orWhere('posting_date','>',$asOf))->exists());
+                ->where(fn($q)=>$q->where('fiscal_year_id','!=',$yearId)->orWhere('posting_date','>',$asOf)
+                    ->orWhere('document_ref','like','SYN-GL-OPEN-%'))->exists());
             $accounts=array_column($r['trialBalance'],null,'accountId');
             $raw=DB::table('accounts')->where('company_id',$company)->get()->keyBy('id');
             $bank=[];$bankTotal=0;$control=[];$entries=[];$payments=[];
