@@ -1,6 +1,7 @@
 "use client";
 import LedgerReportsDemo from "./accounting/LedgerReportsDemo";
 import FixedAssetsDemo from "./accounting/FixedAssetsDemo";
+import TravelDemo from "./accounting/TravelDemo";
 import {useEffect,useMemo,useState} from "react";
 import dynamic from "next/dynamic";
 import {defaultNavigation as nav,modules} from "./modules/moduleRegistry";
@@ -322,6 +323,7 @@ function AccountingCorePanel({context,companyId}){
 
    {tab==="Glavna knjiga"&&<LedgerReportsDemo key={companyId}/> }
    {tab==="Osnovna sredstva"&&<FixedAssetsDemo key={companyId} view={context?.level3??"Register"}/>}
+   {tab==="Potni nalogi"&&<TravelDemo key={companyId} view={context?.level3??"Nalogi"}/>}
    {tab==="Kontni načrt"&&<article className="accCard">
      <div className="accHead"><h3>Demo kontni načrt</h3><button className="primary" type="button" disabled>Dodaj konto · v pripravi</button></div>
      <div className="accBody">{demoAccounts.map(a=><div className="accountRow" key={a[0]}><b>{a[0]}</b><span>{a[1]}</span><span className="roleBadge">{a[2]}</span></div>)}</div>

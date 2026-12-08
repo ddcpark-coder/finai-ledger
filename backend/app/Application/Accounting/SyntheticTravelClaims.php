@@ -143,6 +143,28 @@ final class SyntheticTravelClaims
             ->where('metadata',json_encode(['snapshot'=>$hash],JSON_THROW_ON_ERROR))->count()===1;
     }
 
+    private function linkMetadata(object $order,array $p,string $hash): array
+    {
+        $op=json_decode($order->plan,true,32,JSON_THROW_ON_ERROR);
+        return ['orderId'=>(int)$order->id,'orderSnapshot'=>$order->snapshot,'decisionDate'=>$order->decision_date,
+            'deciderId'=>(int)$order->decider_id,'claimSnapshot'=>$hash,'totalCents'=>$p['totalCents'],
+            'budgetCents'=>$op['input']['budgetCents'],'syntheticOnly'=>true,'postingAllowed'=>false];
+    }
+
+    private function linkAudit(int $company,object $order,array $p,string $hash,int $claimId,bool $write=false): void
+    {
+        $meta=$this->hash($this->linkMetadata($order,$p,$hash));
+        $data=['company_id'=>$company,'actor_user_id'=>$p['claimantId'],'event_type'=>'synthetic_travel_order.claim_linked',
+            'entity_type'=>'synthetic_travel_order','entity_id'=>$order->reference,
+            'metadata'=>json_encode(['snapshot'=>$meta],JSON_THROW_ON_ERROR)];
+        if ($write) {
+            $this->require($order->claim_id===null &&
+                DB::table('qa_travel_orders')->where('id',$order->id)->where('company_id',$company)
+                    ->whereNull('claim_id')->update(['claim_id'=>$claimId,'updated_at'=>now()])===1);
+            DB::table('audit_logs')->insert($data+['created_at'=>now()]);
+        } else $this->require((int)$order->claim_id===$claimId && DB::table('audit_logs')->where($data)->count()===1);
+    }
+
     public function submit(int $company,int $claimant,int $year,array $input,string $action='preview',?string $expected=null): array
     {
         $this->require(is_string($input['end']??null) && in_array($action,['preview','submit'],true) &&
@@ -151,6 +173,7 @@ final class SyntheticTravelClaims
             $r=$this->report($company,$claimant,$year,$input['end']);
             $this->member($company,$claimant,'projects.time');
             $p=$this->plan($company,$claimant,$year,$r,$input);$hash=$this->hash($p);$ref=$p['input']['reference'];
+            $order=null;
             // A known order cannot be bypassed by calling the standalone claim service.
             if (Schema::hasTable('qa_travel_orders')) {
                 $order=DB::table('qa_travel_orders')->where('company_id',$company)->where('reference',$ref)->first();
@@ -177,6 +200,7 @@ final class SyntheticTravelClaims
                     $existing->status==='submitted' && $existing->approver_id===null &&
                     $this->auditExists($company,$claimant,'synthetic_travel.submitted',$ref,$hash));
                 $this->receiptsMatch($company,(int)$existing->id,$p);
+                if ($order!==null) $this->linkAudit($company,$order,$p,$hash,(int)$existing->id);
                 return $p+['claimId'=>(int)$existing->id,'snapshot'=>$hash,'replayed'=>true];
             }
             $this->require(DB::table('qa_travel_claims')->where('company_id',$company)->count()<100 &&
@@ -185,6 +209,7 @@ final class SyntheticTravelClaims
                 $this->require(!DB::table('qa_travel_claims')->where('advance_journal_id',$p['input']['advanceJournalId'])->exists());
             foreach ($p['input']['receipts'] as $l)
                 $this->require(!DB::table('qa_travel_receipts')->where('company_id',$company)->where('reference',$l['reference'])->exists());
+            if ($order!==null) $this->require($order->claim_id===null);
             if ($action==='preview') return $p+['snapshot'=>$hash];
             $this->require(hash_equals($hash,$expected));
             $id=DB::table('qa_travel_claims')->insertGetId(['company_id'=>$company,'claimant_id'=>$claimant,
@@ -192,6 +217,7 @@ final class SyntheticTravelClaims
                 'plan'=>json_encode($p,JSON_THROW_ON_ERROR),'created_at'=>now(),'updated_at'=>now()]);
             foreach ($p['input']['receipts'] as $l) DB::table('qa_travel_receipts')->insert(['company_id'=>$company,'claim_id'=>$id,'reference'=>$l['reference']]);
             $this->audit($company,$claimant,'synthetic_travel.submitted',$ref,$hash);
+            if ($order!==null) $this->linkAudit($company,$order,$p,$hash,$id,true);
             return $p+['claimId'=>$id,'snapshot'=>$hash,'replayed'=>false];
         });
     }
@@ -217,6 +243,21 @@ final class SyntheticTravelClaims
         $this->require($this->plan($company,(int)$row->claimant_id,$year,$source,$p['input'])===$p &&
             $this->auditExists($company,(int)$row->claimant_id,'synthetic_travel.submitted',$row->reference,$row->snapshot));
         $this->receiptsMatch($company,$id,$p);
+        if (Schema::hasTable('qa_travel_orders')) {
+            $order=DB::table('qa_travel_orders')->where('company_id',$company)->where('reference',$row->reference)->first();
+            if ($order!==null) {
+                $op=json_decode($order->plan,true,32,JSON_THROW_ON_ERROR);
+                $this->require(is_array($op) && $this->hash($op)===$order->snapshot && $order->status==='approved' &&
+                    (int)$order->claimant_id===(int)$row->claimant_id && $op['companyId']===$company &&
+                    $op['yearId']===$year && $order->decider_id!==null && (int)$order->decider_id!==(int)$row->claimant_id &&
+                    $order->decision_date!==null &&
+                    DB::table('audit_logs')->where('company_id',$company)->where('actor_user_id',$order->decider_id)
+                        ->where('entity_type','synthetic_travel_order')->where('entity_id',$row->reference)
+                        ->where('event_type','synthetic_travel_order.decided')->where('metadata',json_encode([
+                            'snapshot'=>$order->snapshot,'decision'=>'approved','decisionDate'=>$order->decision_date],JSON_THROW_ON_ERROR))->count()===1);
+                $this->linkAudit($company,$order,$p,$row->snapshot,$id);
+            }
+        }
         return [$row,$p,$r];
     }
 

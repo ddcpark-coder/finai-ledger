@@ -165,8 +165,8 @@ final class SyntheticTravelOrders
                 return $body+['snapshot'=>$hash,'claimId'=>$claim['claimId'],'replayed'=>true];
             }
             $claim=$this->claims->submit($company,$actor,$year,$input,'submit',$claim['snapshot']);
-            DB::table('qa_travel_orders')->where('id',$id)->where('company_id',$company)->update(['claim_id'=>$claim['claimId'],'updated_at'=>now()]);
-            $this->audit($company,$actor,'synthetic_travel_order.claim_linked',$row->reference,['snapshot'=>$hash],true);
+            $this->require((int)DB::table('qa_travel_orders')->where('id',$id)->where('company_id',$company)->value('claim_id')===$claim['claimId'] &&
+                $this->audit($company,$actor,'synthetic_travel_order.claim_linked',$row->reference,['snapshot'=>$hash]));
             return $body+['snapshot'=>$hash,'claimId'=>$claim['claimId'],'replayed'=>false];
         });
     }

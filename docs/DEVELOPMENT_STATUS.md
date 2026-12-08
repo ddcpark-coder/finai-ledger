@@ -415,3 +415,9 @@ PR #310 foundation 48034870750 and artifact 48034870855 PASS; merged be7eb9a47a1
 
 ## Package 06 candidate — pre-trip orders and full settlement control
 Isolated synthetic order request, independent approve/reject, approved distance/budget/date constraints, linked claim via order service and exact bank settlement evidence for full reimbursement or excess advance refund. Legacy standalone claims remain, approved-reference direct submission checks constraints but does not automatically link order; unify before production. Declared dates and rates only, no real attachments, bank action, actual journal posting or hosted migration. Targeted integration tests pending CI. Next travel UI and package 07 HR/payroll. Dot #280 stays unmerged. No manual action.
+
+## Package 06 — verified travel order and settlement release 2026-12-08
+PR #311 foundation 48035912310 and artifact 48035912108 PASS; merged a5a25a6c5794e3b0ee6e1fec69c6d114a3d4d958. Push 48037287974 promotion job 147377474708 actual FINAI_API_STAGE/PROMOTE=PASS. No operator action.
+
+## Package 06 candidate — linked claim and travel demo workspace
+Canonical atomic known-order linkage for direct and order-service submission, linked audit and read/replay validation. Local travel order, claim and settlement UI with exact-cent scenario and sequenced simulated transitions. Existing standalone QA claims without order remain supported. Targeted integration and JS tests plus shared navigation/build regression pending CI. No actual payment, hosted migration, real data, validated rates or connected UI. Next package 07 HR/time/absence/payroll control. Planning estimate remains 35–55 grouped cycles to stable synthetic 1.0, reassess after package 07; not a commercial GO estimate. Dot #280 stays unmerged. No manual action.
