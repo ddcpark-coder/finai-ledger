@@ -921,7 +921,7 @@ final class SyntheticOpenItemSettlement
     public function crmInvoiceSettlement(int $company,int $actor,int $invoiceId,string $asOf): array
     {
         $this->date($asOf);
-        $this->require(DB::connection()->getDatabaseName()===':memory:' && $invoiceId>0 && $invoiceId<=999999999999);
+        $this->require(\App\Application\CRM\CrmQaDatabase::allowed() && $invoiceId>0 && $invoiceId<=999999999999);
         return $this->transaction($company,$actor,function() use($company,$actor,$invoiceId,$asOf) {
             $invoice=app(\App\Application\IssuedInvoices\SyntheticPolicyInvoiceIssue::class)->crmIssuedProof($company,$invoiceId,$actor);
             $source=$invoice['source'];$this->require($asOf>=$invoice['issueDate'] && !$source['partial']);
