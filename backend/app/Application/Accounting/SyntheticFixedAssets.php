@@ -1,0 +1,204 @@
+<?php
+
+namespace App\Application\Accounting;
+
+use DomainException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+/** Source-bound QA register; no hosted schema or actual depreciation posting. */
+final class SyntheticFixedAssets
+{
+    public function __construct(private readonly SyntheticLedgerReports $reports) {}
+
+    private function require(bool $ok): void
+    {
+        if (!$ok) throw new DomainException('Invalid or unsupported synthetic fixed asset evidence.');
+    }
+
+    private function hash(array $body): string
+    {
+        return hash('sha256',json_encode($body,JSON_THROW_ON_ERROR));
+    }
+
+    private function date(string $s): \DateTimeImmutable
+    {
+        $this->require((bool)preg_match('/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/D',$s) &&
+            checkdate((int)substr($s,5,2),(int)substr($s,8,2),(int)substr($s,0,4)));
+        return new \DateTimeImmutable($s,new \DateTimeZone('UTC'));
+    }
+
+    private function report(int $company,int $actor,int $year,string $end): array
+    {
+        $scope=$this->reports->preview($company,$actor,$year,$end,$end);
+        $r=$this->reports->preview($company,$actor,$year,$scope['fiscalYearStart'],$end);
+        $this->require($r['allYearEvidenceSnapshot']===$scope['allYearEvidenceSnapshot'] &&
+            Schema::hasTable('qa_fixed_assets') && $r['excludedDrafts']===0);
+        return $r;
+    }
+
+    private function clean(array $line): void
+    {
+        foreach (['costCenterId','taxCodeId','partnerId','counterpartyRef','openItemRef'] as $k)
+            $this->require($line[$k]===null);
+    }
+
+    private function plan(int $company,int $year,array $r,int $source,string $reference,int $contra,int $expense,
+        int $months,int $residual): array
+    {
+        $this->require((bool)preg_match('/^SYN-FA-[1-9][0-9]{0,11}$/D',$reference) &&
+            $months>=1 && $months<=120 && $residual>=0);
+        $accounts=array_column($r['trialBalance'],null,'accountId');
+        $j=null;$entry=null;
+        foreach ($r['journalHistory'] as $candidate) foreach ($candidate['lines'] as $l)
+            if ($l['entryId']===$source) {$this->require($j===null);$j=$candidate;$entry=$l;}
+        $this->require($j!==null && $j['sourceStatus']==='posted' && $j['reversalOfId']===null &&
+            count($j['lines'])===2 && $entry['debitCents']>0 && $entry['creditCents']===0);
+        $gross=$entry['debitCents'];$asset=$entry['accountId'];
+        $this->require($gross<=100_000_000_000 && $residual<$gross &&
+            count(array_unique([$asset,$contra,$expense]))===3);
+        foreach ([$asset=>'synthetic_asset',$contra=>'synthetic_asset',$expense=>'synthetic_expense'] as $id=>$type) {
+            $this->require(($accounts[$id]['type']??null)===$type &&
+                DB::table('accounts')->where('company_id',$company)->where('id',$id)->where('active',true)
+                    ->where('postable',true)->where('requires_open_item',false)->exists());
+        }
+        $offset=array_values(array_filter($j['lines'],fn($l)=>$l['entryId']!==$source))[0];
+        $this->require($accounts[$offset['accountId']]['type']==='synthetic_bank' &&
+            $offset['creditCents']===$gross && $offset['debitCents']===0);
+        foreach ($j['lines'] as $line) $this->clean($line);
+        $this->require(DB::table('journals')->where('company_id',$company)->where('id',$j['journalId'])
+            ->where('document_ref',$reference)->count()===1 &&
+            DB::table('journals')->where('company_id',$company)->where('document_ref',$reference)->count()===1);
+        // Chosen synthetic convention: activation on acquisition day, straight-line from next calendar month.
+        $start=$this->date($j['postingDate'])->modify('first day of next month');
+        $schedule=[];$allocated=0;$base=$gross-$residual;
+        for ($i=1;$i<=$months;$i++) {
+            $period=$start->modify('+'.($i-1).' months');
+            $cumulative=intdiv($base*$i+intdiv($months,2),$months);
+            $part=$cumulative-$allocated;$allocated=$cumulative;
+            $schedule[]=['month'=>$period->format('Y-m'),'postingDate'=>$period->modify('last day of this month')->format('Y-m-d'),
+                'reference'=>$reference.'-DEP-'.$period->format('Ym'),'amountCents'=>$part,
+                'accumulatedCents'=>$allocated,'bookValueCents'=>$gross-$allocated,
+                'lines'=>$part===0?[]:[
+                    ['accountId'=>$expense,'debitCents'=>$part,'creditCents'=>0],
+                    ['accountId'=>$contra,'debitCents'=>0,'creditCents'=>$part],
+                ]];
+        }
+        $this->require($allocated===$base);
+        return ['companyId'=>$company,'yearId'=>$year,'reference'=>$reference,'sourceEntryId'=>$source,
+            'sourceJournal'=>$j,'assetAccountId'=>$asset,'contraAccountId'=>$contra,'expenseAccountId'=>$expense,
+            'acquisitionDate'=>$j['postingDate'],'grossCents'=>$gross,'residualCents'=>$residual,'usefulLifeMonths'=>$months,
+            'schedule'=>$schedule,'syntheticOnly'=>true,'taxTreatmentVerified'=>false,'postingAllowed'=>false];
+    }
+
+    private function reconcile(int $company,array $r,array $p): array
+    {
+        $asset=$p['assetAccountId'];$contra=$p['contraAccountId'];
+        $expected=array_column($p['schedule'],null,'reference');
+        $posted=[];$actual=0;$gross=0;
+        foreach ($r['journalHistory'] as $j) {
+            $relevant=array_values(array_filter($j['lines'],fn($l)=>in_array($l['accountId'],[$asset,$contra],true)));
+            if ($relevant===[]) continue;
+            $this->require(count($relevant)===1);
+            if ($j['journalId']===$p['sourceJournal']['journalId']) {
+                $this->require($j===$p['sourceJournal']);$gross+=$p['grossCents'];continue;
+            }
+            $ref=DB::table('journals')->where('company_id',$company)->where('id',$j['journalId'])->value('document_ref');
+            $due=$expected[$ref]??null;
+            $this->require($due!==null && $due['amountCents']>0 && !isset($posted[$ref]) &&
+                DB::table('journals')->where('company_id',$company)->where('document_ref',$ref)->count()===1 &&
+                $j['sourceStatus']==='posted' && $j['reversalOfId']===null && $j['postingDate']===$due['postingDate'] &&
+                count($j['lines'])===2);
+            $actualLines=[];
+            foreach ($j['lines'] as $l) {
+                $this->clean($l);
+                $actualLines[$l['accountId']]=['accountId'=>$l['accountId'],'debitCents'=>$l['debitCents'],'creditCents'=>$l['creditCents']];
+            }
+            $this->require(count($actualLines)===2);
+            foreach ($due['lines'] as $l) $this->require(($actualLines[$l['accountId']]??null)===$l);
+            $posted[$ref]=$j['journalId'];$actual+=$due['amountCents'];
+        }
+        $accounts=array_column($r['trialBalance'],null,'accountId');
+        $this->require($gross===$p['grossCents'] &&
+            $accounts[$asset]['closingDebitCents']-$accounts[$asset]['closingCreditCents']===$gross &&
+            $accounts[$contra]['closingCreditCents']-$accounts[$contra]['closingDebitCents']===$actual);
+        $dueTotal=0;$rows=[];
+        foreach ($p['schedule'] as $month) {
+            if ($month['postingDate']>$r['end']) continue;
+            $dueTotal+=$month['amountCents'];
+            $rows[]=$month+['journalId'=>$posted[$month['reference']]??null,
+                'state'=>$month['amountCents']===0?'zero':(isset($posted[$month['reference']])?'posted':'missing')];
+        }
+        return ['grossCents'=>$gross,'postedDepreciationCents'=>$actual,'scheduledDepreciationCents'=>$dueTotal,
+            'missingDepreciationCents'=>$dueTotal-$actual,'bookValueCents'=>$gross-$actual,
+            'scheduleCompleteThroughDate'=>$dueTotal===$actual,'months'=>$rows];
+    }
+
+    public function register(int $company,int $actor,int $year,string $end,int $source,string $reference,
+        int $contra,int $expense,int $months,int $residual,string $action='preview',?string $expected=null): array
+    {
+        $this->require(in_array($action,['preview','apply'],true) && ($action==='preview'?$expected===null:
+            is_string($expected) && (bool)preg_match('/^[a-f0-9]{64}$/D',$expected)));
+        return DB::transaction(function() use($company,$actor,$year,$end,$source,$reference,$contra,$expense,$months,$residual,$action,$expected) {
+            $r=$this->report($company,$actor,$year,$end);
+            LedgerPostingGuard::requireWriter($company,$actor);
+            $p=$this->plan($company,$year,$r,$source,$reference,$contra,$expense,$months,$residual);
+            $hash=$this->hash($p);
+            $existing=DB::table('qa_fixed_assets')->where('company_id',$company)->where('reference',$reference)->first();
+            if ($existing!==null) {
+                $this->require($action==='apply' && (int)$existing->actor_id===$actor &&
+                    (int)$existing->source_entry_id===$source && (int)$existing->asset_account_id===$p['assetAccountId'] &&
+                    (int)$existing->contra_account_id===$contra && $existing->snapshot===$hash &&
+                    json_decode($existing->plan,true,64,JSON_THROW_ON_ERROR)===$p && hash_equals($hash,$expected));
+                $this->reconcile($company,$r,$p);
+                return $p+['snapshot'=>$hash,'assetId'=>(int)$existing->id,'replayed'=>true];
+            }
+            $ids=[$p['assetAccountId'],$contra];
+            $this->require(!DB::table('qa_fixed_assets')->where(fn($q)=>$q->where('source_entry_id',$source)
+                ->orWhereIn('asset_account_id',$ids)->orWhereIn('contra_account_id',$ids))->exists() &&
+                DB::table('qa_fixed_assets')->where('company_id',$company)->count()<100);
+            $state=$this->reconcile($company,$r,$p);
+            $this->require($state['postedDepreciationCents']===0);
+            if ($action==='preview') return $p+['snapshot'=>$hash];
+            $this->require(hash_equals($hash,$expected));
+            $id=DB::table('qa_fixed_assets')->insertGetId(['company_id'=>$company,'source_entry_id'=>$source,
+                'asset_account_id'=>$p['assetAccountId'],'contra_account_id'=>$contra,'actor_id'=>$actor,'reference'=>$reference,
+                'snapshot'=>$hash,'plan'=>json_encode($p,JSON_THROW_ON_ERROR),'created_at'=>now(),'updated_at'=>now()]);
+            DB::table('audit_logs')->insert(['company_id'=>$company,'actor_user_id'=>$actor,'event_type'=>'synthetic_fixed_asset.registered',
+                'entity_type'=>'synthetic_fixed_asset','entity_id'=>$reference,'metadata'=>json_encode(['snapshot'=>$hash],JSON_THROW_ON_ERROR),'created_at'=>now()]);
+            return $p+['snapshot'=>$hash,'assetId'=>$id,'replayed'=>false];
+        });
+    }
+
+    public function overview(int $company,int $actor,int $year,string $end): array
+    {
+        return DB::transaction(function() use($company,$actor,$year,$end) {
+            $r=$this->report($company,$actor,$year,$end);
+            $assets=DB::table('qa_fixed_assets')->where('company_id',$company)->orderBy('reference')->limit(101)->get();
+            $this->require($assets->count()<=100);
+            $rows=[];$used=[];
+            foreach ($assets as $asset) {
+                $p=json_decode($asset->plan,true,64,JSON_THROW_ON_ERROR);
+                $this->require(is_array($p) && $this->hash($p)===$asset->snapshot && $p['yearId']===$year);
+                $fresh=$this->plan($company,$year,$r,(int)$asset->source_entry_id,$asset->reference,
+                    (int)$asset->contra_account_id,$p['expenseAccountId'],$p['usefulLifeMonths'],$p['residualCents']);
+                $this->require($fresh===$p && (int)$asset->asset_account_id===$p['assetAccountId']);
+                foreach ([$p['assetAccountId'],$p['contraAccountId']] as $id) {
+                    $this->require(!isset($used[$id]));$used[$id]=true;
+                }
+                $this->require(DB::table('audit_logs')->where('company_id',$company)->where('actor_user_id',$asset->actor_id)
+                    ->where('event_type','synthetic_fixed_asset.registered')->where('entity_type','synthetic_fixed_asset')
+                    ->where('entity_id',$asset->reference)->where('metadata',json_encode(['snapshot'=>$asset->snapshot],JSON_THROW_ON_ERROR))->count()===1);
+                $rows[]=['assetId'=>(int)$asset->id,'reference'=>$asset->reference,'acquisitionDate'=>$p['acquisitionDate'],
+                    'assetAccountId'=>$p['assetAccountId'],'contraAccountId'=>$p['contraAccountId'],
+                    'registrationSnapshot'=>$asset->snapshot]+$this->reconcile($company,$r,$p);
+            }
+            $totals=[];
+            foreach (['grossCents','postedDepreciationCents','scheduledDepreciationCents','missingDepreciationCents','bookValueCents'] as $k)
+                $totals[$k]=array_sum(array_column($rows,$k));
+            $body=['companyId'=>$company,'yearId'=>$year,'end'=>$end,'assets'=>$rows,'totals'=>$totals,
+                'ledgerSnapshot'=>$r['snapshot'],'registeredAssetsOnly'=>true,'syntheticOnly'=>true,'postingAllowed'=>false];
+            return $body+['snapshot'=>$this->hash($body)];
+        });
+    }
+}
