@@ -117,6 +117,30 @@ final class SyntheticYearEndControlTest extends TestCase
         $this->assertFalse($l['paymentAllowed']);
         $this->assertFalse($l['sendAllowed']);
         $this->assertSame($l,$liquidity->preview(...$argsL));
+        $sepa=app(\App\Application\Accounting\SyntheticSepaBatch::class);
+        $argsS=[$c,$u,$y,'2026-12-31',$a['bank'],7000,'SYN-SEPA-1'];
+        $batch=$sepa->preview(...$argsS);
+        $this->assertSame(1,$batch['paymentCount']);
+        $this->assertSame(3000,$batch['totalCents']);
+        $this->assertSame($items[2],$batch['items'][0]['itemId']);
+        $this->assertSame('SYN-PART-3',$batch['items'][0]['recipientToken']);
+        $this->assertFalse($batch['paymentAllowed']);
+        $this->assertFalse($batch['officialSchemaValidated']);
+        $xml=$sepa->exportQaXml(...[...$argsS,$batch['snapshot']]);
+        $doc=new \DOMDocument();
+        $this->assertTrue($doc->loadXML($xml,LIBXML_NONET));
+        $this->assertSame('urn:finai:qa:sepa-control:1',$doc->documentElement->namespaceURI);
+        $this->assertSame('NOT_FOR_SUBMISSION',$doc->documentElement->localName);
+        $this->assertSame('30.00',$doc->getElementsByTagNameNS('urn:finai:qa:sepa-control:1','ControlSumEUR')->item(0)->textContent);
+        $this->assertSame('30.00',$doc->getElementsByTagNameNS('urn:finai:qa:sepa-control:1','AmountEUR')->item(0)->textContent);
+        $this->assertSame($xml,$sepa->exportQaXml(...[...$argsS,$batch['snapshot']]));
+        $this->denied(fn()=>$sepa->exportQaXml(...[...$argsS,str_repeat('0',64)]));
+        $blocked=[$c,$u,$y,'2026-12-31',$a['bank'],8000,'SYN-SEPA-1'];
+        $empty=$sepa->preview(...$blocked);
+        $this->assertSame(0,$empty['paymentCount']);
+        $this->denied(fn()=>$sepa->exportQaXml(...[...$blocked,$empty['snapshot']]));
+        $this->denied(fn()=>$sepa->preview($c,$reader,$y,'2026-12-31',$a['bank'],7000,'SYN-SEPA-1'));
+
         $conservative=$liquidity->preview($c,$u,$y,'2026-12-31',30,5000,$a['bank'],8000);
         $this->assertSame(9000,$conservative['forecastClosingCents']);
         $this->assertSame(0,$conservative['proposedPaymentTotalCents']);
@@ -148,6 +172,7 @@ final class SyntheticYearEndControlTest extends TestCase
         DB::table('qa_open_item_allocations')->where('id',$row->id)->update(['cents'=>5900]);
         $this->denied(fn()=>$s->previewWithSettlements(...$args));
         $this->denied(fn()=>$liquidity->preview(...$argsL));
+        $this->denied(fn()=>$sepa->exportQaXml(...[...$argsS,$batch['snapshot']]));
         DB::table('qa_open_item_allocations')->where('id',$row->id)->update(['cents'=>6000]);
         $id=$this->journal($c,$u,$next,$np,30,'2027-01-01',[
             [$a['receivable'],40,0],[$a['bank'],100,0],[$a['payable'],0,30],[$a['equity'],0,110]],'SYN-GL-OPEN-'.$y);
