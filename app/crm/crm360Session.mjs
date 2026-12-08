@@ -40,6 +40,27 @@ function emailForDemo(value){
   throw new RangeError("Dovoljeni so samo izmišljeni naslovi @example.test.");
  return text;
 }
+function demoDate(value){
+ if(typeof value!=="string"||!/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(value))
+  throw new RangeError("Neveljaven sintetični datum.");
+ const d=new Date(value+"T00:00:00Z");
+ if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==value)
+  throw new RangeError("Neveljaven koledarski datum.");
+ return value;
+}
+export function crmActivityAgenda(snapshot,companyId,asOf){
+ company(companyId);checkState(snapshot);
+ if(snapshot.companyId!==companyId)throw new RangeError("Tuje CRM podjetje.");
+ demoDate(asOf);
+ const buckets={overdue:[],today:[],upcoming:[],unscheduled:[],completed:[]};
+ for(const a of snapshot.activities){
+  const key=a.status==="completed"?"completed":a.dueDate==null?"unscheduled":
+   a.dueDate<asOf?"overdue":a.dueDate===asOf?"today":"upcoming";
+  buckets[key].push(a);
+ }
+ for(const rows of Object.values(buckets))rows.sort((a,b)=>(a.dueDate??"9999").localeCompare(b.dueDate??"9999")||a.id.localeCompare(b.id));
+ return freeze(buckets);
+}
 function nextId(collection,prefix){
  if(collection.length>=40)throw new RangeError("Dosežena omejitev CRM demo zapisov.");
  return prefix+String(collection.length+1).padStart(3,"0");
@@ -72,6 +93,15 @@ function checkState(snapshot){
    if(type!=="contacts")checkRef(snapshot,record.dealId,record.contactId);
   }
  }
+ for(const a of snapshot.activities){
+  if(!KINDS.has(a.kind)||!["open","completed"].includes(a.status)||
+   !Number.isSafeInteger(a.version)||a.version<1||
+   (a.status==="open"&&a.completedDate!==null)||
+   (a.status==="completed"&&a.completedDate===null))
+   throw new RangeError("Neveljavna CRM aktivnost.");
+  if(a.dueDate!==null)demoDate(a.dueDate);
+  if(a.completedDate!==null)demoDate(a.completedDate);
+ }
  for(const quote of snapshot.quotes){
   if(!["draft","approved"].includes(quote.status)||
    !Number.isSafeInteger(quote.valueCents)||quote.valueCents<1||
@@ -88,7 +118,7 @@ function checkState(snapshot){
  }
  for(const event of snapshot.events){
   if(event.companyId!==cid||!["contact.add","contact.edit","activity.add",
-   "quote.create","quote.approve","order.create"].includes(event.action))
+   "activity.reschedule","activity.complete","quote.create","quote.approve","order.create"].includes(event.action))
    throw new RangeError("Tuj CRM 360 dogodek.");
  }
  return snapshot;
@@ -165,12 +195,26 @@ export function applyCrm360(snapshot,companyId,action){
   const {customer}=checkRef(snapshot,action.dealId,action.contactId);
   if(!KINDS.has(action.kind))throw new RangeError("Neveljavna vrsta CRM aktivnosti.");
   const subject=checkText(action.subject,110);
+  const dueDate=action.dueDate==null?null:demoDate(action.dueDate);
   resource={
    id:nextId(snapshot.activities,"SYN-C360-ACT-"+companyId+"-"),
    companyId,dealId:action.dealId,customerId:customer,
-   contactId:action.contactId,kind:action.kind,subject,status:"open"
+   contactId:action.contactId,kind:action.kind,subject,status:"open",dueDate,completedDate:null,version:1
   };
   patch={activities:[...snapshot.activities,resource]};
+ }else if(type==="activity.reschedule"||type==="activity.complete"){
+  const a=snapshot.activities.find(x=>x.id===action.activityId);
+  if(!a||a.companyId!==companyId||a.version!==action.expectedVersion||a.status!=="open")
+   throw new RangeError("Aktivnost je zaključena, tuja ali spremenjena.");
+  if(type==="activity.reschedule"){
+   const dueDate=action.dueDate===null?null:demoDate(action.dueDate);
+   if(a.dueDate===dueDate)return snapshot;
+   resource={...a,dueDate,version:a.version+1};
+  }else{
+   if(action.confirmed!==true)throw new RangeError("Potrebna je potrditev zaključka.");
+   resource={...a,status:"completed",completedDate:demoDate(action.completedDate),version:a.version+1};
+  }
+  patch={activities:snapshot.activities.map(x=>x.id===a.id?resource:x)};
  }else if(type==="quote.create"){
   const {customer}=checkRef(snapshot,action.dealId,action.contactId);
   if(snapshot.quotes.some(x=>x.dealId===action.dealId))
