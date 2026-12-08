@@ -28,9 +28,7 @@ final class SyntheticCommercialController
     {
         $actor=$this->actor($request,$company);
         abort_unless(config('finai.synthetic_crm_persistence_enabled',false) &&
-            config('database.default')==='sqlite' &&
-            \Illuminate\Support\Facades\DB::connection()->getDriverName()==='sqlite' &&
-            \Illuminate\Support\Facades\DB::connection()->getDatabaseName()===':memory:',404);
+            \App\Application\CRM\CrmQaDatabase::allowed(),404);
         return $actor;
     }
     public function quoteFromCrm(Request $request,int $companyId,SyntheticCommercialDocumentChain $s): JsonResponse
