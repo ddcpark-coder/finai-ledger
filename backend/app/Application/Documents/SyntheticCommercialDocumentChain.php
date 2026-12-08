@@ -752,6 +752,32 @@ final class SyntheticCommercialDocumentChain
     /** DMS source proof: existing read permission plus write permission for archival. */
     public function archiveSourceProof(int $company,int $actor,string $kind,int $id,bool $write): array
     {
+        if (in_array($kind,['quote_released','quote_accepted','proforma_invoice'],true)) {
+            return $this->transaction($company,$actor,$write?['quotes.read','quotes.write']:['quotes.read'],function() use($company,$kind,$id,$write) {
+                $base=$kind==='proforma_invoice'?$kind:'quote';
+                $state=$kind==='quote_accepted'?'synthetic_accepted':'synthetic_released';
+                $event=$kind==='quote_accepted'?'customer_acceptance_simulated':'released';
+                $current=DB::table('quotes')->where('company_id',$company)->where('id',$id)->value('status');
+                if ($kind==='quote_released' && $current==='synthetic_accepted') {
+                    // Historic released evidence may be read, never generated retrospectively.
+                    $this->denyUnless(!$write);
+                    [$row,$lines,$items]=$this->source($company,'quote',$id,'synthetic_accepted','customer_acceptance_simulated');
+                    $release=$this->latest($company,'quote',$id,'released');
+                    $accept=$this->latest($company,'quote',$id,'customer_acceptance_simulated');
+                    $meta=$release?json_decode($release->metadata,true,16,JSON_THROW_ON_ERROR):[];
+                    $fingerprint=$meta['fingerprint']??null;
+                    $this->denyUnless($release!==null && $accept!==null && (int)$release->id<(int)$accept->id &&
+                        ($meta['policyVersion']??null)===DocumentApprovalPolicy::forCompany($company)['version'] &&
+                        is_string($fingerprint) && preg_match('/^[a-f0-9]{64}$/D',$fingerprint)===1);
+                    return ['companyId'=>$company,'kind'=>$kind,'documentId'=>$id,'items'=>$items,
+                        'sourceFingerprint'=>$fingerprint,'syntheticOnly'=>true,'historicalOnly'=>true];
+                }
+                [$row,$lines,$items]=$this->source($company,$base,$id,$state,$event);
+                $this->verifyDerived($company,$base,$row,$lines,$items);
+                return ['companyId'=>$company,'kind'=>$kind,'documentId'=>$id,'items'=>$items,
+                    'sourceFingerprint'=>$this->releaseFingerprint($company,$base,$row,$lines),'syntheticOnly'=>true];
+            });
+        }
         $this->denyUnless(in_array($kind,['purchase_order','sales_order','delivery_note'],true));
         $read=$kind==='purchase_order'?'procurement.read':'orders.read';
         $permissions=$write?[$read,$this->mapping($kind)[4]]:[$read];
@@ -768,7 +794,7 @@ final class SyntheticCommercialDocumentChain
     /** Internal invoice verification; returns no additional data to an HTTP caller. */
     public function invoiceSourceProof(int $company,int $actor,int $delivery,string $permission): array
     {
-        $this->denyUnless(in_array($permission,['invoices.write','invoices.approve'],true));
+        $this->denyUnless(in_array($permission,['invoices.write','invoices.approve','invoices.read'],true));
         return $this->transaction($company,$actor,[$permission],fn()=>$this->handoffLocked($company,$delivery));
     }
 
