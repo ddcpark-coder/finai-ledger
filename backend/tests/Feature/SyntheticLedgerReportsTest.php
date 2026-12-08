@@ -82,6 +82,10 @@ final class SyntheticLedgerReportsTest extends TestCase
         $this->assertSame([3000,3000,3000],array_column($r['schedule'],'amountCents'));
         $this->assertSame(['2026-02-28','2026-03-31','2026-04-30'],array_column($r['schedule'],'postingDate'));
         $this->assertSame([7000,4000,1000],array_column($r['schedule'],'bookValueCents'));
+        $round=$s->register($c,$u,$y,'2026-01-31',$entry,'SYN-FA-1',$contra,$expense,3,0);
+        $this->assertSame([3333,3334,3333],array_column($round['schedule'],'amountCents'));
+        $this->assertSame(0,$round['schedule'][2]['bookValueCents']);
+        $this->denied(fn()=>$s->register(...[...$args,'apply',$round['snapshot']]));
         $this->assertDatabaseCount('qa_fixed_assets',0);
         $this->denied(fn()=>$s->register(...[...$args,'apply',str_repeat('0',64)]));
         $this->denied(fn()=>$s->register($c,$reader,$y,'2026-01-31',$entry,'SYN-FA-1',$contra,$expense,3,1000));
