@@ -530,7 +530,7 @@ final class SyntheticPolicyInvoiceIssue
                 throw new \DomainException('Issued CRM proof changed.');
             return ['companyId'=>$companyId,'invoiceId'=>$invoiceId,'invoiceNumber'=>$invoice->number,
                 'issueDate'=>(string)$invoice->issue_date,'dueDate'=>(string)$invoice->due_date,
-                'partnerId'=>(int)$invoice->partner_id,'source'=>$source,'issuedFingerprint'=>$p['issuedFingerprint'],
+                'partnerId'=>(int)$invoice->partner_id,'issuedBy'=>(int)$invoice->issued_by,'source'=>$source,'issuedFingerprint'=>$p['issuedFingerprint'],
                 'linkedFingerprint'=>$linked,'syntheticOnly'=>true,'sent'=>false,'posted'=>false];
         },1);
     }
