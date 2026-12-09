@@ -989,4 +989,142 @@ final class SyntheticOpenItemSettlement
             return $body+['snapshot'=>$this->hash($body)];
         });
     }
+
+    /**
+     * Isolated purchase payable workflow. Explicit preparation and registration; never posts
+     * a journal or initiates payment. Reuse existing allocation ledger for settlement.
+     */
+    public function purchasePayable(int $company,int $actor,int $orderId,int $invoiceId,string $asOf,
+        string $action='preview',?string $expected=null): array
+    {
+        $this->date($asOf);
+        $this->require(\App\Application\CRM\CrmQaDatabase::allowed() && $invoiceId>0 && $invoiceId<=9999999999 &&
+            in_array($action,['preview','prepare','register'],true) &&
+            ($action==='preview'?$expected===null:is_string($expected)));
+        return $this->transaction($company,$actor,function() use($company,$actor,$orderId,$invoiceId,$asOf,$action,$expected) {
+            $match=app(\App\Application\Procurement\SyntheticPurchaseInvoiceMatch::class)->match($company,$actor,$orderId,$invoiceId);
+            $this->require($match['status']==='matched' && is_int($match['matchId']) && $match['grossCents']>0);
+            $invoice=DB::table('incoming_invoices')->where('company_id',$company)->where('id',$invoiceId)->first();
+            $date=$this->date($invoice->issue_date);$due=$this->date($invoice->due_date);
+            $this->require($asOf>=$date);
+            $suffix='96'.str_pad((string)$invoiceId,10,'0',STR_PAD_LEFT);
+            $reference='SYN-OI-'.$suffix;$number='SYN-INV-'.$suffix;$docRef='SYN-PUR-MATCH-'.$match['matchId'];
+            $party='SYN-PART-'.$match['partnerId'];
+            $gross=$match['grossCents'];$net=$match['netCents'];$tax=$match['taxCents'];
+            $this->require($net>0 && $net+$tax===$gross);
+            $periods=DB::table('accounting_periods as p')->join('fiscal_years as y','y.id','=','p.fiscal_year_id')
+                ->where('y.company_id',$company)->where('p.starts_on','<=',$date)->where('p.ends_on','>=',$date)
+                ->where('y.starts_on','<=',$date)->where('y.ends_on','>=',$date)->limit(2)
+                ->get(['p.id','p.fiscal_year_id']);
+            $this->require($periods->count()===1);
+            $period=$periods->first();
+            $types=[['synthetic_inventory',$net,0],['synthetic_payable',0,$gross]];
+            if ($tax>0) array_splice($types,1,0,[['synthetic_vat_input',$tax,0]]);
+            $expectedLines=[];
+            foreach ($types as [$type,$debit,$credit]) {
+                $accounts=DB::table('accounts')->where('company_id',$company)->where('type',$type)
+                    ->where('active',true)->where('postable',true)->where('requires_open_item',$type==='synthetic_payable')
+                    ->limit(2)->get();
+                $this->require($accounts->count()===1);
+                $a=$accounts->first();
+                $this->require(preg_match('/^[0-9]{3,8}$/D',$a->code)===1 && $a->name==='Synthetic account '.$a->code);
+                $expectedLines[]=['accountId'=>(int)$a->id,'debitCents'=>$debit,'creditCents'=>$credit,
+                    'counterparty'=>$type==='synthetic_payable'?$party:null,'openItemRef'=>$type==='synthetic_payable'?$reference:null];
+            }
+            $plan=['companyId'=>$company,'orderId'=>$orderId,'invoiceId'=>$invoiceId,'matchId'=>$match['matchId'],
+                'matchSnapshot'=>$match['snapshot'],'partnerId'=>$match['partnerId'],'date'=>$date,'dueDate'=>$due,
+                'yearId'=>(int)$period->fiscal_year_id,'periodId'=>(int)$period->id,'number'=>$number,'documentRef'=>$docRef,
+                'reference'=>$reference,'lines'=>$expectedLines,'grossCents'=>$gross];
+            $planHash=$this->hash($plan);
+            $journals=DB::table('journals')->where('company_id',$company)
+                ->where(fn($q)=>$q->where('document_ref',$docRef)->orWhere('number',$number))->limit(2)->get();
+            $items=DB::table('open_items')->where('company_id',$company)->where('reference',$reference)->limit(2)->get();
+            $this->require($journals->count()<=1 && $items->count()<=1);
+            $journalId=$itemId=$journalHash=null;$remaining=$gross;$status='awaiting_journal';$history=[];$entryId=null;
+            if ($journals->isNotEmpty()) {
+                $j=$journals->first();$journalId=(int)$j->id;
+                $this->require($j->number===$number && $j->document_ref===$docRef && $j->posting_date===$date &&
+                    $j->description==='Synthetic isolated journal' && (int)$j->fiscal_year_id===$plan['yearId'] &&
+                    (int)$j->accounting_period_id===$plan['periodId'] && $j->reversal_of_id===null &&
+                    !DB::table('journals')->where('reversal_of_id',$journalId)->exists());
+                $created=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_purchase_payable')
+                    ->where('entity_id',(string)$journalId)->where('event_type','synthetic_purchase.journal_prepared')->limit(2)->get();
+                $this->require($created->count()===1 && (int)$created->first()->actor_user_id===(int)$j->created_by &&
+                    json_decode($created->first()->metadata,true,16,JSON_THROW_ON_ERROR)===['planSnapshot'=>$planHash]);
+                $lines=LedgerPostingGuard::journalEntries($company,$journalId);
+                $this->require(count($lines)===count($expectedLines));
+                foreach ($lines as $i=>$l) {
+                    $e=$expectedLines[$i];
+                    $this->require((int)$l->line_no===$i+1 && (int)$l->account_id===$e['accountId'] &&
+                        $this->cents($l->debit)===$e['debitCents'] && $this->cents($l->credit)===$e['creditCents'] &&
+                        $l->counterparty_ref===$e['counterparty'] && $l->open_item_ref===$e['openItemRef'] &&
+                        $l->tax_code_id===null && $l->cost_center_id===null && $l->description===null);
+                    if ($e['openItemRef']!==null) $entryId=(int)$l->id;
+                }
+                $this->require($entryId!==null && DB::table('journal_entries as e')->join('journals as j','j.id','=','e.journal_id')
+                    ->where('j.company_id',$company)->where('e.open_item_ref',$reference)->count()===1);
+                $journalHash=$this->hash([(array)$j,$lines,(int)$created->first()->id]);
+                if ($j->status==='draft') {
+                    $this->require($j->posted_by===null && $j->posted_at===null && $items->isEmpty());
+                    $status='draft_prepared';
+                } else {
+                    $this->require($j->status==='posted' && $j->posted_by!==null && $j->posted_at!==null &&
+                        (int)$j->posted_by!==(int)$j->created_by);
+                    $audit=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','journal')
+                        ->where('entity_id',(string)$journalId)->where('event_type','journal.posted')->limit(2)->get();
+                    $this->require($audit->count()===1 && (int)$audit->first()->actor_user_id===(int)$j->posted_by &&
+                        json_decode($audit->first()->metadata,true,16,JSON_THROW_ON_ERROR)===['number'=>$number,'period_id'=>$plan['periodId']]);
+                    $journalHash=$this->hash([$journalHash,(int)$audit->first()->id]);
+                    $status='awaiting_open_item';
+                    if ($items->isNotEmpty()) {
+                        $itemId=(int)$items->first()->id;$item=$this->item($company,$itemId);
+                        $this->require($item['source']['id']===$entryId && $item['source']['direction']==='payable' &&
+                            $item['originalCents']===$gross && $item['dueDate']===$due);
+                        $events=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_purchase_payable')
+                            ->where('entity_id',(string)$itemId)->where('event_type','synthetic_purchase.item_registered')->limit(2)->get();
+                        $this->require($events->count()===1 && json_decode($events->first()->metadata,true,16,JSON_THROW_ON_ERROR)===
+                            ['planSnapshot'=>$planHash,'journalSnapshot'=>$journalHash,'itemSnapshot'=>$item['snapshot']]);
+                        $h=$this->history($company,'open_item_id',$itemId,$item,'item');
+                        $this->require($h['latestDate']===null || $h['latestDate']<=$asOf);
+                        $remaining=$h['remaining'];$history=$h['snapshots'];
+                        $status=$remaining===0?'settled':($remaining===$gross?'open':'partial');
+                    }
+                }
+            } else $this->require($items->isEmpty());
+            $body=['plan'=>$plan,'planSnapshot'=>$planHash,'asOf'=>$asOf,'status'=>$status,'journalId'=>$journalId,
+                'openItemId'=>$itemId,'journalSnapshot'=>$journalHash,'grossCents'=>$gross,'allocatedCents'=>$gross-$remaining,
+                'remainingCents'=>$remaining,'allocationSnapshots'=>$history,'syntheticOnly'=>true,'currentStateOnly'=>true,
+                'bankConfirmed'=>false,'postingAllowed'=>false,'paymentAllowed'=>false];
+            $snapshot=$this->hash($body);
+            if ($action==='preview') return $body+['snapshot'=>$snapshot];
+            $this->require(hash_equals($snapshot,$expected));
+            if ($action==='prepare') {
+                $this->require($status==='awaiting_journal');
+                LedgerPostingGuard::openPeriod($company,$plan['yearId'],$plan['periodId']);
+                $jid=DB::table('journals')->insertGetId(['company_id'=>$company,'fiscal_year_id'=>$plan['yearId'],
+                    'accounting_period_id'=>$plan['periodId'],'number'=>$number,'document_ref'=>$docRef,'posting_date'=>$date,
+                    'description'=>'Synthetic isolated journal','status'=>'draft','created_by'=>$actor,'created_at'=>now(),'updated_at'=>now()]);
+                $money=static fn(int $n): string=>intdiv($n,100).'.'.str_pad((string)($n%100),2,'0',STR_PAD_LEFT);
+                foreach ($expectedLines as $i=>$l) DB::table('journal_entries')->insert(['journal_id'=>$jid,'line_no'=>$i+1,
+                    'account_id'=>$l['accountId'],'debit'=>$money($l['debitCents']),'credit'=>$money($l['creditCents']),
+                    'counterparty_ref'=>$l['counterparty'],'open_item_ref'=>$l['openItemRef'],'created_at'=>now(),'updated_at'=>now()]);
+                DB::table('audit_logs')->insert(['company_id'=>$company,'actor_user_id'=>$actor,'entity_type'=>'synthetic_purchase_payable',
+                    'entity_id'=>(string)$jid,'event_type'=>'synthetic_purchase.journal_prepared','metadata'=>json_encode(['planSnapshot'=>$planHash]),
+                    'created_at'=>now()]);
+            } else {
+                $this->require($status==='awaiting_open_item');
+                $e=$this->entry($company,$entryId,'source');
+                $this->require($e['direction']==='payable' && $e['amountCents']===$gross);
+                $money=intdiv($gross,100).'.'.str_pad((string)($gross%100),2,'0',STR_PAD_LEFT);
+                $iid=DB::table('open_items')->insertGetId(['company_id'=>$company,'account_id'=>$e['accountId'],
+                    'source_journal_entry_id'=>$entryId,'counterparty_ref'=>$party,'reference'=>$reference,'due_date'=>$due,
+                    'original_amount'=>$money,'open_amount'=>$money,'currency'=>'EUR','status'=>'open','created_at'=>now(),'updated_at'=>now()]);
+                $item=$this->item($company,$iid);
+                DB::table('audit_logs')->insert(['company_id'=>$company,'actor_user_id'=>$actor,'entity_type'=>'synthetic_purchase_payable',
+                    'entity_id'=>(string)$iid,'event_type'=>'synthetic_purchase.item_registered',
+                    'metadata'=>json_encode(['planSnapshot'=>$planHash,'journalSnapshot'=>$journalHash,'itemSnapshot'=>$item['snapshot']]),'created_at'=>now()]);
+            }
+            return $this->purchasePayable($company,$actor,$orderId,$invoiceId,$asOf);
+        });
+    }
 }
