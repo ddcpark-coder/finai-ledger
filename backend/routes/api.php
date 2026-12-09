@@ -166,6 +166,11 @@ Route::middleware(['auth:web','verified',RequirePrivilegedTwoFactor::class,'thro
         [\App\Http\Controllers\Api\SyntheticJournalPreviewController::class, 'show'])
         ->whereNumber('companyId')->whereNumber('journalId');
 
+    // R61: adjustment workflow does not provide a posting or payment API.
+    Route::match(['get','post'],'/companies/{companyId}/demo/archive-evidence/adjustment_document/{documentId}/workflow',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'adjustmentWorkflow'])
+        ->whereNumber('companyId')->whereNumber('documentId');
+
     // R60: source-bound synthetic control documents only, no generic upload or sending.
     Route::match(['get','post'],'/companies/{companyId}/demo/archive-evidence/{kind}/{documentId}',
         [\App\Http\Controllers\Api\SyntheticCommercialController::class,'archiveEvidence'])
