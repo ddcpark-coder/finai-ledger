@@ -780,10 +780,17 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
             ['incoming_invoice_id'=>$invoice,'line_no'=>2,'description'=>'Synthetic purchase invoice line','quantity'=>5,
                 'unit_price'=>8,'net_amount'=>40,'tax_rate'=>9.5,'tax_amount'=>3.80,'gross_amount'=>43.80],
         ]);
+        $shared=json_decode(file_get_contents(base_path('../tests/fixtures/r60-purchase-case.json')),true,32,JSON_THROW_ON_ERROR);
+        $this->assertSame('finai.purchase.qa.v1',$shared['schema']);
+        $this->assertTrue($shared['syntheticOnly']);
+        $this->assertSame('EUR',$shared['currency']);
+        $cases=array_column($shared['stages'],null,'id');
+        $this->assertSame($shared['lines'],app(SyntheticCommercialDocumentChain::class)
+            ->inventoryBatchSourceProof($c,$actor,'purchase_order',$id)['items']);
         $match=app(\App\Application\Procurement\SyntheticPurchaseInvoiceMatch::class);
         $partial=$match->match($c,$actor,$id,$invoice);
-        $this->assertSame('awaiting_receipts',$partial['status']);
-        $this->assertSame([4,2],array_column($partial['lines'],'receivedQuantity'));
+        $this->assertSame($cases['partial_receipt']['expectedStatus'],$partial['status']);
+        $this->assertSame($cases['partial_receipt']['received'],array_column($partial['lines'],'receivedQuantity'));
         $this->denied(fn()=>$match->match($c,$actor,$id,$invoice,'apply',$partial['snapshot']));
         $over=$a;$over[4]='2';$over[6]=[7,3];
         $this->denied(fn()=>$s->qaDocumentBatch(...[...$over,'preview']));
@@ -797,12 +804,12 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->denied(fn()=>$match->match($c,$actor,$id,$invoice,'apply',$partial['snapshot']));
         DB::table('incoming_invoice_lines')->where('incoming_invoice_id',$invoice)->where('line_no',1)->update(['quantity'=>5,'unit_price'=>25]);
         $variance=$match->match($c,$actor,$id,$invoice);
-        $this->assertSame('variance',$variance['status']);
+        $this->assertSame($cases['same_total_variance']['expectedStatus'],$variance['status']);
         $this->assertSame(0,$variance['grossVarianceCents']);
         $this->denied(fn()=>$match->match($c,$actor,$id,$invoice,'apply',$variance['snapshot']));
         DB::table('incoming_invoice_lines')->where('incoming_invoice_id',$invoice)->where('line_no',1)->update(['quantity'=>10,'unit_price'=>12.50]);
         $ready=$match->match($c,$actor,$id,$invoice);
-        $this->assertSame('matched',$ready['status']);$this->assertSame(19630,$ready['grossCents']);
+        $this->assertSame($cases['matched']['expectedStatus'],$ready['status']);$this->assertSame($shared['expectedGrossCents'],$ready['grossCents']);
         $reader=$this->actor($company,'purchase-match-reader',['procurement.read','inventory.read','invoices.read']);
         $other=Company::create(['name'=>'Synthetic purchase foreign','active'=>true]);
         $outsider=$this->actor($other,'purchase-match-outsider',['procurement.read','procurement.write','inventory.read','invoices.read']);
@@ -919,7 +926,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
             $settlement->allocate($c,$who,$item,$pl,$amount,$ref,'apply',$allocation['snapshot']);
             $state=$settlement->purchasePayable($c,$who,$id,$invoice,$asOf);
             $this->assertSame($idx===0?'partial':'settled',$state['status']);
-            $this->assertSame($idx===0?9630:0,$state['remainingCents']);
+            $this->assertSame($cases[$idx===0?'partial_payment':'settled']['expectedRemainingCents'],$state['remainingCents']);
             $this->assertFalse($state['bankConfirmed']);$this->assertFalse($state['paymentAllowed']);
         }
         $this->denied(fn()=>$settlement->purchasePayable($c,$who,$id,$invoice,'2026-11-24'));
