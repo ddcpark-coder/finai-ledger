@@ -2087,7 +2087,10 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
                     $settlement->reverseAllocation($c,$reviewer->id,'SYN-SET-6201','SYN-REV-6201','2026-11-15',$fy,$period,'apply',$reversal['snapshot']);
                     $p=$settlement->applyReceivableCorrection($c,$documentWriter->id,$item,$eventId);
                 }
-                $applied=$settlement->applyReceivableCorrection($c,$documentWriter->id,$item,$eventId,'apply',$p['snapshot']);
+                $correctionUrl='/api/companies/'.$c.'/demo/archive-evidence/adjustment_document/'.$eventId.'/receivable/'.$item;
+                $this->getJson($correctionUrl)->assertOk()->assertJsonPath('data.snapshot',$p['snapshot']);
+                $this->postJson($correctionUrl,['snapshot'=>$p['snapshot'],'confirmed'=>true,'amount'=>1])->assertUnprocessable();
+                $applied=$this->postJson($correctionUrl,['snapshot'=>$p['snapshot'],'confirmed'=>true])->assertOk()->json('data');
                 $this->assertTrue($applied['applied']);
                 $this->assertSame($index===1?33557:0,$applied['remainingAfterCents']);
                 $this->assertSame($applied['remainingAfterCents'],$settlement->ageing($c,$reviewer->id,[$item],$date)['rows'][0]['remainingCents']);
