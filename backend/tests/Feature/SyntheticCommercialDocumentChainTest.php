@@ -1748,11 +1748,34 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame(67111,$schedule['result']['perOccurrenceGrossCents']);
         $this->assertFalse($schedule['result']['schedulerEnabled']);
         $this->denied(fn()=>$plans->plan($c,$a,'issued_invoice',$iid,'SYN-PLAN-7',$recurring));
-        $this->assertDatabaseCount('issued_invoices',1);
+        DB::table('invoice_sequences')->insert(['company_id'=>$c,'key'=>'sales_invoice','year'=>2027,'prefix'=>'SYN-OUT-','next_number'=>1,'padding'=>4]);
+        // A separate QA sequence year must not collide with the source invoice's number.
+        DB::table('invoice_sequences')->where('company_id',$c)->where('year',2027)->update(['next_number'=>100]);
+        $this->denied(fn()=>$invoices->createRecurringDraft($c,$reader->id,$iid,'SYN-PLAN-6',1,$schedule['snapshot']));
+        $this->denied(fn()=>$invoices->createRecurringDraft($c,$outsider->id,$iid,'SYN-PLAN-6',1,$schedule['snapshot']));
+        $this->denied(fn()=>$invoices->createRecurringDraft($c,$a,$iid,'SYN-PLAN-6',4,$schedule['snapshot']));
+        $this->denied(fn()=>$invoices->createRecurringDraft($c,$a,$iid,'SYN-PLAN-6',1,str_repeat('0',64)));
+        $occ=$plans->recurringOccurrence($c,$a,$iid,'SYN-PLAN-6',1,false);
+        $this->denied(fn()=>$invoices->createDraft($c,$a,$partner,$occ['reference'],'2027-01-31','2027-02-18',$items));
+        $rd=$invoices->createRecurringDraft($c,$a,$iid,'SYN-PLAN-6',1,$schedule['snapshot']);
+        $rid=$rd['invoiceId'];
+        $this->assertTrue($rd['recurringSource']);
+        $this->assertDatabaseHas('issued_invoices',['id'=>$rid,'partner_id'=>$partner,'issue_date'=>'2027-01-31','due_date'=>'2027-02-18','status'=>'draft','gross_amount'=>671.11,'number'=>null]);
+        $this->denied(fn()=>$invoices->createRecurringDraft($c,$a,$iid,'SYN-PLAN-6',1,$schedule['snapshot']));
+        $this->denied(fn()=>$invoices->editDraft($c,$rid,$a,$rd['snapshot'],$partner,'2027-01-31','2027-02-18',$items));
+        $issued=$invoices->issue($c,$rid,$a,$rd['snapshot']);
+        $this->assertSame('issued',$issued['status']);
+        $this->assertFalse($issued['sent']);
+        $this->assertFalse($issued['posted']);
+        $this->denied(fn()=>$invoices->simulateDelivery($c,$rid,$a));
+        $secondDraft=$invoices->createRecurringDraft($c,$a,$iid,'SYN-PLAN-6',2,$schedule['snapshot']);
+        $this->assertDatabaseHas('issued_invoices',['id'=>$secondDraft['invoiceId'],'issue_date'=>'2027-02-28','due_date'=>'2027-03-18','status'=>'draft']);
+        $this->assertDatabaseCount('issued_invoices',3);
         $this->assertDatabaseCount('journals',0);
         $this->assertDatabaseCount('invoice_deliveries',0);
         $this->assertSame(4,DB::table('audit_logs')->where('event_type','synthetic_commercial.plan_saved')->count());
         DB::table('delivery_note_lines')->where('delivery_note_id',$d['documentId'])->where('line_no',1)->update(['quantity'=>4]);
         $this->denied(fn()=>$plans->plan($c,$a,'issued_invoice',$iid,'SYN-PLAN-6',$recurring));
+        $this->denied(fn()=>$invoices->issue($c,$secondDraft['invoiceId'],$a,$secondDraft['snapshot']));
     }
 }
