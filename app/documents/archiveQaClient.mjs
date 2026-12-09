@@ -31,6 +31,17 @@ function workflowProof(d,c,n){
   e.expectedLines.reduce((a,l)=>a+l.debitCents,0)===e.amountCents&&e.expectedLines.reduce((a,l)=>a+l.creditCents,0)===e.amountCents);
  return d;
 }
+function correctionProof(d,c,n,item,applied){
+ const t=d?.target;
+ const cents=v=>Number.isSafeInteger(v)&&v>=0;
+ need(t?.companyId===c&&t.eventId===n&&t.itemId===item&&id(t.invoiceId)&&id(t.adjustmentJournalId)&&id(t.adjustmentEntryId)&&
+  ["credit","return"].includes(t.adjustmentKind)&&t.syntheticOnly===true&&t.bankConfirmed===false&&t.paymentAllowed===false&&t.postingAllowed===false&&
+  hash(t.itemSnapshot)&&hash(t.invoiceSourceFingerprint)&&hash(t.originalJournalFingerprint)&&hash(t.adjustmentFingerprint)&&
+  cents(t.amountCents)&&t.amountCents>0&&cents(d.remainingBeforeCents)&&cents(d.remainingAfterCents)&&
+  d.remainingBeforeCents-t.amountCents===d.remainingAfterCents&&Array.isArray(d.priorSnapshots)&&d.priorSnapshots.every(hash)&&
+  d.applied===applied&&hash(d.snapshot));
+ return d;
+}
 export function createArchiveQaClient({base=DMS_QA_BASE,origin=typeof location==="undefined"?"":location.origin,
  fetcher=globalThis.fetch,cookie=()=>typeof document==="undefined"?"":document.cookie,cryptoProvider=globalThis.crypto}={}){
  need(archiveQaAvailable(base,origin));
@@ -64,6 +75,16 @@ export function createArchiveQaClient({base=DMS_QA_BASE,origin=typeof location==
    need(d.kind===p.kind&&d.evidence.planSnapshot===p.evidence.planSnapshot&&d.evidence.status==="draft_prepared"&&
     d.policy.version===p.policy.version&&d.requiresApproval===p.requiresApproval&&
     (action==="prepare"?!d.approved:d.approved&&d.preparedSnapshot===p.preparedSnapshot&&d.evidence.journalId===p.evidence.journalId));
+   return d;
+  },
+  async correction(c,n,item){
+   need(id(item));return correctionProof((await (await req(c,"adjustment_document",n,"/receivable/"+item)).json()).data,c,n,item,false);
+  },
+  async confirmCorrection(c,n,item,p){
+   need(id(item));correctionProof(p,c,n,item,false);
+   const d=correctionProof((await (await req(c,"adjustment_document",n,"/receivable/"+item,{snapshot:p.snapshot,confirmed:true})).json()).data,c,n,item,true);
+   need(d.snapshot===p.snapshot&&d.target.adjustmentFingerprint===p.target.adjustmentFingerprint&&
+    d.remainingBeforeCents===p.remainingBeforeCents&&d.remainingAfterCents===p.remainingAfterCents&&d.target.amountCents===p.target.amountCents);
    return d;
   },
   async pdf(c,k,n,p){
