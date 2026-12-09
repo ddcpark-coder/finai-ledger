@@ -1857,7 +1857,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $reader=$this->actor($company,'plan-reader',['quotes.read','invoices.read']);
         $outsider=$this->actor($other,'plan-outsider',['quotes.read','quotes.write','invoices.read','invoices.write']);
         $c=$company->id;$a=$writer->id;$partner=$this->partner($company);
-        DB::table('company_document_approval_policies')->insert(['company_id'=>$c,'default_mode'=>'direct','overrides'=>'{"credit_note":"approval_required"}','version'=>1]);
+        DB::table('company_document_approval_policies')->insert(['company_id'=>$c,'default_mode'=>'direct','overrides'=>'{"credit_note":"approval_required","receipt_note":"approval_required"}','version'=>1]);
         DB::table('invoice_sequences')->insert(['company_id'=>$c,'key'=>'sales_invoice','year'=>2026,'prefix'=>'SYN-OUT-','next_number'=>1,'padding'=>4]);
         $s=app(SyntheticCommercialDocumentChain::class);
         $invoices=app(\App\Application\IssuedInvoices\SyntheticPolicyInvoiceIssue::class);
@@ -1994,6 +1994,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         config(['finai.synthetic_warehouse_transfer_enabled'=>true,'finai.synthetic_persistent_valuation_enabled'=>true]);
         $stockWriter=$this->actor($company,'return-stock-writer',['inventory.read','inventory.write','orders.read','invoices.read','invoices.write','ledger.post']);
         $stockReader=$this->actor($company,'return-stock-reader',['inventory.read','orders.read','invoices.read','ledger.post']);
+        $stockApprover=$this->actor($company,'return-stock-approver',['inventory.read','inventory.approve','inventory.write','orders.read','invoices.read','invoices.write','ledger.post']);
         $stock=app(\App\Application\Inventory\SyntheticWarehouseTransfer::class);
         $unit=DB::table('units_of_measure')->insertGetId(['company_id'=>$c,'code'=>'SYN-KOS','name'=>'Synthetic unit']);
         $products=[];
@@ -2006,6 +2007,8 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         foreach ([[3,123],[2,1234567]] as $idx=>[$qty,$cost]) {
             $args=[$c,$stockWriter->id,$products[$idx],'receipt',$wh,$loc,$qty*10000,$cost,null,null,'SYN-VAL-640'.($idx+1)];
             $opening=$stock->qaPreview(...$args);
+            $approveArgs=$args;$approveArgs[1]=$stockApprover->id;
+            $stock->qaApprove(...[...$approveArgs,$opening['snapshot']]);
             $stock->qaApply(...[...$args,$opening['snapshot']]);
         }
         $issueArgs=[$c,$stockWriter->id,'delivery_note',$d['documentId'],'1',$map,[3,2]];
@@ -2183,6 +2186,12 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
                     $this->denied(fn()=>$stock->qaReturnReceipt($c,$stockReader->id,$eventId,'apply',$previewReturn['snapshot']));
                     $this->denied(fn()=>$stock->qaReturnReceipt($c,$outsider->id,$eventId));
                     $this->denied(fn()=>$stock->qaReturnReceipt($c,$stockWriter->id,$eventId,'apply',str_repeat('0',64)));
+                    $this->assertTrue($previewReturn['requiresApproval']);
+                    $this->denied(fn()=>$stock->qaReturnReceipt($c,$stockWriter->id,$eventId,'apply',$previewReturn['snapshot']));
+                    $this->denied(fn()=>$stock->qaReturnReceipt($c,$stockWriter->id,$eventId,'approve',$previewReturn['snapshot']));
+                    $approvedReturn=$stock->qaReturnReceipt($c,$stockApprover->id,$eventId,'approve',$previewReturn['snapshot']);
+                    $this->assertSame('approved',$approvedReturn['status']);
+                    $this->denied(fn()=>$stock->qaReturnReceipt($c,$stockApprover->id,$eventId,'apply',$previewReturn['snapshot']));
                     $result=$stock->qaReturnReceipt($c,$stockWriter->id,$eventId,'apply',$previewReturn['snapshot']);
                     $this->assertTrue($result['qaLedgerChanged']);
                     $this->assertTrue($stock->qaReturnReceipt($c,$stockWriter->id,$eventId,'apply',$previewReturn['snapshot'])['replayed']);
