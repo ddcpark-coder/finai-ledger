@@ -59,6 +59,9 @@ final class SyntheticOpenItemSettlement
             (bool)preg_match($kind==='source'?'/^SYN-INV-[0-9]{1,12}$/D':'/^SYN-PAY-[0-9]{1,12}$/D',$j->number) &&
             !DB::table('journals')->where('reversal_of_id',$j->id)->exists());
         if ($kind==='payment') $this->require(!str_starts_with((string)$j->document_ref,'SYN-ADJ-PLAN-') &&
+            !str_starts_with((string)$j->document_ref,'SYN-ADV-CLR-') &&
+            !DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_advance_clearing')
+                ->where('entity_id',(string)$j->id)->where('event_type','synthetic_advance.clearing_prepared')->exists() &&
             !DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_adjustment_workflow')
                 ->where('entity_id',(string)$j->id)->where('event_type','synthetic_adjustment.prepared')->exists());
         $account=DB::table('accounts')->where('id',$e->account_id)->where('company_id',$company)->where('active',true)
