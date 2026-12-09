@@ -166,6 +166,16 @@ Route::middleware(['auth:web','verified',RequirePrivilegedTwoFactor::class,'thro
         [\App\Http\Controllers\Api\SyntheticJournalPreviewController::class, 'show'])
         ->whereNumber('companyId')->whereNumber('journalId');
 
+    // R60: source-bound synthetic control documents only, no generic upload or sending.
+    Route::match(['get','post'],'/companies/{companyId}/demo/archive-evidence/{kind}/{documentId}',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'archiveEvidence'])
+        ->whereNumber('companyId')->whereNumber('documentId')
+        ->whereIn('kind',['quote_released','quote_accepted','proforma_invoice','sales_order','purchase_order','delivery_note','issued_invoice','adjustment_document']);
+    Route::get('/companies/{companyId}/demo/archive-evidence/{kind}/{documentId}/pdf',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'archiveEvidencePdf'])
+        ->whereNumber('companyId')->whereNumber('documentId')
+        ->whereIn('kind',['quote_released','quote_accepted','proforma_invoice','sales_order','purchase_order','delivery_note','issued_invoice','adjustment_document']);
+
     // R58: explicit synthetic review only, no posting/payment route.
     Route::match(['get','post'],'/companies/{companyId}/demo/purchase-orders/{orderId}/invoices/{invoiceId}/match',
         [\App\Http\Controllers\Api\SyntheticCommercialController::class,'purchaseMatch'])
