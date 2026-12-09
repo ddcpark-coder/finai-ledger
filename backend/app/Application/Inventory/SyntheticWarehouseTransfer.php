@@ -1807,4 +1807,59 @@ final class SyntheticWarehouseTransfer
             return $p+['status'=>'simulated','stockChanged'=>false];
         });
     }
+
+    /** Read previously applied, source-bound purchase batches without moving stock. */
+    public function qaPurchaseReceiptEvidence(int $company,int $actor,int $orderId): array
+    {
+        $this->qaGuard();
+        $this->require(\App\Application\CRM\CrmQaDatabase::allowed());
+        return $this->transaction($company,$actor,'inventory.read',function() use($company,$actor,$orderId) {
+            $source=app(SyntheticCommercialDocumentChain::class)->inventoryBatchSourceProof($company,$actor,'purchase_order',$orderId);
+            $this->require(!$this->qaOperation($company,'SYN-VAL-PO-'.$orderId));
+            $prefix='SYN-VAL-BP-'.$orderId.'-';
+            $rows=DB::table('qa_valuation_operations')->where('company_id',$company)->where('reference','like',$prefix.'%')
+                ->orderBy('id')->limit(101)->get();
+            $this->require($rows->count()<=100);
+            $received=array_fill(0,count($source['items']),0);$mapping=null;$batches=[];
+            foreach ($rows as $row) {
+                $p=json_decode($row->plan,true,32,JSON_THROW_ON_ERROR);
+                $input=$p['input']??null;
+                $this->require(is_array($input) && ($input['reference']??null)===$row->reference &&
+                    preg_match('/^'.preg_quote($prefix,'/').'[0-9]{1,12}$/D',$row->reference)===1);
+                $this->qaStored($row,$company,$input,$row->snapshot);
+                // Only applied batches contribute. Pending/cancelled history requires separate review.
+                $this->require($row->status==='applied' && $row->applied_by!==null &&
+                    ($input['source']??null)===$source && ($p['previouslyReceived']??null)===$received &&
+                    is_array($input['mapping']??null) && array_is_list($input['mapping']) &&
+                    count($input['mapping'])===count($received) && is_array($input['quantities']??null) &&
+                    array_is_list($input['quantities']) && count($input['quantities'])===count($received));
+                $mapping??=$input['mapping'];$this->require($mapping===$input['mapping']);
+                $remaining=[];$lineNo=0;$seen=[];$any=false;
+                foreach ($input['quantities'] as $i=>$q) {
+                    $item=$source['items'][$i];$m=$mapping[$i];
+                    $this->require(is_int($q) && $q>=0 && $q+$received[$i]<=$item['quantity'] &&
+                        is_array($m) && count($m)===3 && is_int($m['product']??null) &&
+                        is_int($m['warehouse']??null) && is_int($m['location']??null) && !isset($seen[$m['product']]));
+                    $seen[$m['product']]=true;$this->productionPiece($company,$m['product']);
+                    $this->location($company,$m['warehouse'],$m['location']);
+                    $received[$i]+=$q;$remaining[]=$item['quantity']-$received[$i];
+                    if ($q===0) continue;
+                    $any=true;$line=$p['lines'][$lineNo++]??null;
+                    $this->require(is_array($line) && ($line['lineNo']??null)===$i+1 &&
+                        ($line['product']??null)===$m['product'] && is_array($line['before']??null) &&
+                        is_array($line['after']??null) && ($line['movementValue']??null)===$q*$item['unitCents']*1000000);
+                    $before=$line['before'];$after=$line['after'];
+                    $this->require(($before['warehouseId']??null)===$m['warehouse'] && ($before['locationId']??null)===$m['location'] &&
+                        ($after['quantity']??null)===($before['quantity']??-1)+$q*10000 &&
+                        ($after['value']??null)===($before['value']??-1)+$line['movementValue']);
+                }
+                $this->require($any && $lineNo===count($p['lines']) && ($p['remaining']??null)===$remaining);
+                $batches[]=['reference'=>$row->reference,'snapshot'=>$row->snapshot,'quantities'=>$input['quantities']];
+            }
+            $body=['companyId'=>$company,'orderId'=>$orderId,'source'=>$source,'received'=>$received,
+                'remaining'=>array_map(fn($i,$q)=>$i['quantity']-$q,$source['items'],$received),
+                'batches'=>$batches,'syntheticOnly'=>true,'stockChanged'=>false];
+            return $body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
+        });
+    }
 }
