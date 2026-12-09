@@ -141,7 +141,15 @@ final class SyntheticAdvanceClearingTest extends TestCase
         $this->assertSame([0,30000],array_column($p['target']['lines'],'creditCents'));
         $this->denied(fn()=>$settlement->advanceClearing($c,$reader->id,$item,$event,'prepare',$p['snapshot']));
         $this->denied(fn()=>$settlement->advanceClearing($c,$a,$item,$event,'prepare',str_repeat('0',64)));
-        $prepared=$settlement->advanceClearing($c,$a,$item,$event,'prepare',$p['snapshot']);
+        config(['sanctum.stateful'=>['localhost']]);
+        $this->withHeader('Origin','http://localhost');
+        $url='/api/companies/'.$c.'/demo/archive-evidence/adjustment_document/'.$event.'/advance-clearing/'.$item;
+        $this->actingAs($writer,'web')->withSession(['active_company_id'=>$other->id]);
+        $this->getJson($url)->assertForbidden();
+        $this->withSession(['active_company_id'=>$c]);
+        $this->getJson($url)->assertOk()->assertJsonPath('data.snapshot',$p['snapshot']);
+        $this->postJson($url,['snapshot'=>$p['snapshot'],'confirmed'=>true,'amount'=>1])->assertUnprocessable();
+        $prepared=$this->postJson($url,['snapshot'=>$p['snapshot'],'confirmed'=>true])->assertOk()->json('data');
         $jid=$prepared['journalId'];
         $this->assertSame('draft_prepared',$prepared['status']);
         $this->assertSame(67111,$settlement->ageing($c,$reader->id,[$item],'2026-11-30')['rows'][0]['remainingCents']);
