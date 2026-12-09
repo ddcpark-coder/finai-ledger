@@ -1778,6 +1778,9 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->denied(fn()=>$plans->journalEvidence($c,$a,'proforma_invoice',$pid,'SYN-PLAN-1'));
         $reviewer=$this->actor($company,'plan-ledger-reviewer',['quotes.read','invoices.read','ledger.post']);
         $poster=$this->actor($company,'plan-ledger-poster',['ledger.post']);
+        config(['finai.synthetic_document_vault_enabled'=>true]);
+        $documentWriter=$this->actor($company,'adjustment-document-writer',['quotes.read','quotes.write','invoices.read','invoices.write','ledger.post']);
+        $vault=app(\App\Application\Documents\SyntheticDocumentVault::class);
         $fy=DB::table('fiscal_years')->insertGetId(['company_id'=>$c,'year'=>2026,'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31','status'=>'open']);
         $period=DB::table('accounting_periods')->insertGetId(['fiscal_year_id'=>$fy,'period_no'=>11,'starts_on'=>'2026-11-01','ends_on'=>'2026-11-30','status'=>'open']);
         $accounts=[];
@@ -1793,6 +1796,8 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
             $evidence=$plans->journalEvidence($c,$reviewer->id,$sourceKind,$sourceId,$ref);
             $this->assertSame('awaiting_journal',$evidence['status']);
             $this->assertSame($amount,$evidence['amountCents']);
+            $eventId=(int)substr($evidence['documentRef'],strlen('SYN-ADJ-PLAN-'));
+            $this->denied(fn()=>$vault->previewCommercialArchive($c,$reviewer->id,'adjustment_document',$eventId));
             $independent=match($index) {
                 0=>[['synthetic_bank',30000,0,null],['synthetic_customer_advance',0,30000,'SYN-PART-'.$partner]],
                 1=>[['synthetic_revenue',27503,0,null],['synthetic_vat_output',6051,0,null],['synthetic_receivable',0,33554,'SYN-PART-'.$partner]],
@@ -1815,8 +1820,34 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
             $this->assertFalse($matched['taxFiled']);
             $this->assertFalse($matched['paymentAllowed']);
             $this->assertSame($matched,$plans->journalEvidence($c,$reviewer->id,$sourceKind,$sourceId,$ref));
+            $preview=$vault->previewCommercialArchive($c,$reviewer->id,'adjustment_document',$eventId);
+            $this->assertSame($index===0?$amount:-$amount,$preview['adjustment']['grossCents']);
+            $this->assertSame($jid,$preview['adjustment']['journalId']);
+            $this->assertFalse($preview['adjustment']['invoiceCreated']);
+            $this->assertNull($preview['archiveId']);
+            $this->denied(fn()=>$vault->archiveCommercial($c,$reviewer->id,'adjustment_document',$eventId,$preview['snapshot']));
+            $this->denied(fn()=>$vault->archiveCommercial($c,$documentWriter->id,'adjustment_document',$eventId,str_repeat('0',64)));
+            $archive=$vault->archiveCommercial($c,$documentWriter->id,'adjustment_document',$eventId,$preview['snapshot']);
+            $this->assertFalse($archive['replayed']);
+            $this->assertTrue($vault->archiveCommercial($c,$documentWriter->id,'adjustment_document',$eventId,$preview['snapshot'])['replayed']);
+            $pdf=$vault->readCommercialArchive($c,$reviewer->id,'adjustment_document',$eventId);
+            $this->assertStringContainsString('NOT A FISCAL DOCUMENT',$pdf);
+            $this->assertStringContainsString('Gross cents: '.($index===0?$amount:-$amount),$pdf);
+            $this->assertSame($archive['sha256'],hash('sha256',$pdf));
+            $this->assertStringNotContainsString('%PDF-',DB::table('synthetic_documents')->where('id',$archive['archiveId'])->value('encrypted_payload'));
+            try {
+                $vault->read($reviewer->id,$c,$archive['archiveId']);
+                $this->fail('Generic vault bypass.');
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {$this->assertSame(404,$e->getStatusCode());}
+            try {
+                $vault->readCommercialArchive($c,$outsider->id,'adjustment_document',$eventId);
+                $this->fail('Foreign adjustment archive access.');
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {$this->assertSame(403,$e->getStatusCode());}
+            $this->denied(fn()=>$vault->readCommercialArchive($c,$poster->id,'adjustment_document',$eventId));
+
             DB::table('journal_entries')->where('journal_id',$jid)->where('line_no',1)->update(['counterparty_ref'=>'SYN-PART-999']);
             $this->denied(fn()=>$plans->journalEvidence($c,$reviewer->id,$sourceKind,$sourceId,$ref));
+            $this->denied(fn()=>$vault->readCommercialArchive($c,$reviewer->id,'adjustment_document',$eventId));
             DB::table('journal_entries')->where('journal_id',$jid)->where('line_no',1)->update(['counterparty_ref'=>null]);
             $this->assertSame($matched,$plans->journalEvidence($c,$reviewer->id,$sourceKind,$sourceId,$ref));
             DB::table('journals')->where('id',$jid)->update(['posted_by'=>$a]);
@@ -1824,6 +1855,8 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
             DB::table('journals')->where('id',$jid)->update(['posted_by'=>$poster->id]);
         }
         $this->assertDatabaseCount('journals',3);
+        $this->assertDatabaseCount('synthetic_documents',3);
+        $this->assertSame([],$vault->listMetadata($reviewer->id,$c));
         $this->assertDatabaseCount('issued_invoices',3);
         $this->assertDatabaseCount('open_items',0);
         $this->denied(fn()=>$plans->journalEvidence($c,$outsider->id,'issued_invoice',$iid,'SYN-PLAN-3'));

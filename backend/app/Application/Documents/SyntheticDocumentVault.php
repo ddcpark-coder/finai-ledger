@@ -116,6 +116,28 @@ final class SyntheticDocumentVault
             $net+=$n;$tax+=intdiv($n*$item['taxPermille']+500,1000);
         }
         $lines[]='Net cents: '.$net.' / Tax cents: '.$tax.' / Gross cents: '.($net+$tax);
+        return $this->renderEvidencePdf($lines);
+    }
+
+    private function adjustmentPdf(array $source): string
+    {
+        $lines=['FINAI SYNTHETIC QA - NOT A FISCAL DOCUMENT',
+            'Type: '.$source['adjustmentKind'].' / Evidence ID: '.$source['documentId'],
+            'Company: '.$source['companyId'].' / Partner: '.$source['partnerId'],
+            'Source: '.$source['sourceKind'].' / ID '.$source['sourceId'],
+            'Plan: '.$source['reference'].' / Date: '.$source['date'],
+            'Journal ID: '.$source['journalId'],
+            'Plan hash: '.$source['planSnapshot'],
+            'Journal hash: '.$source['journalFingerprint'],
+            'Gross cents: '.$source['grossCents'],
+            'Net cents: '.($source['netCents']??'not calculated').' / Tax cents: '.($source['taxCents']??'not calculated'),
+            'Correction line count: '.count($source['lines']),
+            'No bank confirmation, tax filing, stock movement or actual invoice.'];
+        return $this->renderEvidencePdf($lines);
+    }
+
+    private function renderEvidencePdf(array $lines): string
+    {
         $stream="BT /F1 10 Tf 36 790 Td 16 TL\n";
         foreach ($lines as $i=>$line) {
             $stream.=($i===0?'':"T*\n").'('.$line.") Tj\n";
@@ -139,13 +161,16 @@ final class SyntheticDocumentVault
 
     private function archiveState(int $company,int $actor,string $kind,int $id,bool $write): array
     {
-        $source=$kind==='issued_invoice'?
-            app(\App\Application\IssuedInvoices\SyntheticPolicyInvoiceIssue::class)->archiveSourceProof($company,$actor,$id,$write):
-            app(SyntheticCommercialDocumentChain::class)->archiveSourceProof($company,$actor,$kind,$id,$write);
+        $source=match($kind) {
+            'issued_invoice'=>app(\App\Application\IssuedInvoices\SyntheticPolicyInvoiceIssue::class)->archiveSourceProof($company,$actor,$id,$write),
+            'adjustment_document'=>app(SyntheticCommercialAdjustmentPlans::class)->adjustmentDocumentProof($company,$actor,$id,$write),
+            default=>app(SyntheticCommercialDocumentChain::class)->archiveSourceProof($company,$actor,$kind,$id,$write),
+        };
         $name='synthetic-archive-'.$kind.'-'.$id.'.pdf';
-        $pdf=$this->archivePdf($source);
+        $pdf=$kind==='adjustment_document'?$this->adjustmentPdf($source):$this->archivePdf($source);
         $body=['companyId'=>$company,'kind'=>$kind,'documentId'=>$id,'sourceFingerprint'=>$source['sourceFingerprint'],
             'name'=>$name,'sha256'=>hash('sha256',$pdf),'sizeBytes'=>strlen($pdf),'syntheticOnly'=>true,'sent'=>false];
+        if ($kind==='adjustment_document') $body['adjustment']=$source;
         return [$body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))],$pdf];
     }
 
