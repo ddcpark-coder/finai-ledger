@@ -1990,8 +1990,8 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $bankPreview=$settlement->importBankStatement($c,$bankWriter->id,$bank,'SYN-BST-6301',$csv,'preview');
         $settlement->importBankStatement($c,$bankWriter->id,$bank,'SYN-BST-6301',$csv,'apply',$bankPreview['snapshot']);
         $this->artisan('migrate',['--path'=>'database/migrations/2026_11_03_000016_create_inventory_tables.php','--force'=>true])->assertExitCode(0);
-        $this->artisan('migrate',['--path'=>'tests/fixtures/valuation-migrations/2026_12_02_000001_create_qa_valuation_tables.php','--force'=>true])->assertExitCode(0);
         config(['finai.synthetic_warehouse_transfer_enabled'=>true,'finai.synthetic_persistent_valuation_enabled'=>true]);
+        $this->artisan('migrate',['--path'=>'tests/fixtures/valuation-migrations/2026_12_02_000001_create_qa_valuation_tables.php','--force'=>true])->assertExitCode(0);
         $stockWriter=$this->actor($company,'return-stock-writer',['inventory.read','inventory.write','orders.read','invoices.read','invoices.write','ledger.post']);
         $stockReader=$this->actor($company,'return-stock-reader',['inventory.read','orders.read','invoices.read','ledger.post']);
         $stockApprover=$this->actor($company,'return-stock-approver',['inventory.read','inventory.approve','inventory.write','orders.read','invoices.read','invoices.write','ledger.post']);
