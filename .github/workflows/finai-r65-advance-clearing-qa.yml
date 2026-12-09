@@ -1,0 +1,21 @@
+name: FinAI R65 advance clearing client QA
+on:
+  pull_request:
+    paths:
+      - "app/documents/archiveQaClient.mjs"
+      - "app/documents/ArchiveQaPanel.jsx"
+      - "tests/r65AdvanceClearing.test.mjs"
+      - ".github/workflows/finai-r65-advance-clearing-qa.yml"
+permissions:
+  contents: read
+jobs:
+  clearing-client:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test tests/r65AdvanceClearing.test.mjs
