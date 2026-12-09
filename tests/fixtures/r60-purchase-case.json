@@ -1,0 +1,135 @@
+{
+  "schema": "finai.purchase.qa.v1",
+  "syntheticOnly": true,
+  "currency": "EUR",
+  "lines": [
+    {
+      "quantity": 10,
+      "unitCents": 1250,
+      "taxPermille": 220
+    },
+    {
+      "quantity": 5,
+      "unitCents": 800,
+      "taxPermille": 95
+    }
+  ],
+  "stages": [
+    {
+      "id": "partial_receipt",
+      "received": [
+        4,
+        2
+      ],
+      "invoice": [
+        {
+          "quantity": 10,
+          "unitCents": 1250,
+          "taxPermille": 220
+        },
+        {
+          "quantity": 5,
+          "unitCents": 800,
+          "taxPermille": 95
+        }
+      ],
+      "confirmed": false,
+      "allocatedCents": 0,
+      "expectedStatus": "awaiting_receipts",
+      "expectedRemainingCents": null
+    },
+    {
+      "id": "same_total_variance",
+      "received": [
+        10,
+        5
+      ],
+      "invoice": [
+        {
+          "quantity": 5,
+          "unitCents": 2500,
+          "taxPermille": 220
+        },
+        {
+          "quantity": 5,
+          "unitCents": 800,
+          "taxPermille": 95
+        }
+      ],
+      "confirmed": false,
+      "allocatedCents": 0,
+      "expectedStatus": "variance",
+      "expectedRemainingCents": null
+    },
+    {
+      "id": "matched",
+      "received": [
+        10,
+        5
+      ],
+      "invoice": [
+        {
+          "quantity": 10,
+          "unitCents": 1250,
+          "taxPermille": 220
+        },
+        {
+          "quantity": 5,
+          "unitCents": 800,
+          "taxPermille": 95
+        }
+      ],
+      "confirmed": true,
+      "allocatedCents": 0,
+      "expectedStatus": "matched",
+      "expectedRemainingCents": 19630
+    },
+    {
+      "id": "partial_payment",
+      "received": [
+        10,
+        5
+      ],
+      "invoice": [
+        {
+          "quantity": 10,
+          "unitCents": 1250,
+          "taxPermille": 220
+        },
+        {
+          "quantity": 5,
+          "unitCents": 800,
+          "taxPermille": 95
+        }
+      ],
+      "confirmed": true,
+      "allocatedCents": 10000,
+      "expectedStatus": "matched",
+      "expectedRemainingCents": 9630
+    },
+    {
+      "id": "settled",
+      "received": [
+        10,
+        5
+      ],
+      "invoice": [
+        {
+          "quantity": 10,
+          "unitCents": 1250,
+          "taxPermille": 220
+        },
+        {
+          "quantity": 5,
+          "unitCents": 800,
+          "taxPermille": 95
+        }
+      ],
+      "confirmed": true,
+      "allocatedCents": 19630,
+      "expectedStatus": "matched",
+      "expectedRemainingCents": 0
+    }
+  ],
+  "expectedGrossCents": 19630
+}
