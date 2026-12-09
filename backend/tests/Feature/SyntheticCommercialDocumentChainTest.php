@@ -1774,6 +1774,54 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertDatabaseCount('journals',0);
         $this->assertDatabaseCount('invoice_deliveries',0);
         $this->assertSame(4,DB::table('audit_logs')->where('event_type','synthetic_commercial.plan_saved')->count());
+        config(['finai.synthetic_open_item_settlement_enabled'=>true]);
+        $this->denied(fn()=>$plans->journalEvidence($c,$a,'proforma_invoice',$pid,'SYN-PLAN-1'));
+        $reviewer=$this->actor($company,'plan-ledger-reviewer',['quotes.read','invoices.read','ledger.post']);
+        $poster=$this->actor($company,'plan-ledger-poster',['ledger.post']);
+        $fy=DB::table('fiscal_years')->insertGetId(['company_id'=>$c,'year'=>2026,'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31','status'=>'open']);
+        $period=DB::table('accounting_periods')->insertGetId(['fiscal_year_id'=>$fy,'period_no'=>11,'starts_on'=>'2026-11-01','ends_on'=>'2026-11-30','status'=>'open']);
+        $accounts=[];
+        foreach (['synthetic_bank','synthetic_customer_advance','synthetic_revenue','synthetic_vat_output','synthetic_receivable'] as $k=>$type) {
+            $code=(string)(5400+$k);
+            $accounts[$type]=DB::table('accounts')->insertGetId(['company_id'=>$c,'code'=>$code,'name'=>'Synthetic account '.$code,'type'=>$type]);
+        }
+        foreach ([
+            ['proforma_invoice',$pid,'SYN-PLAN-1','2026-11-12',30000],
+            ['issued_invoice',$iid,'SYN-PLAN-3','2026-11-15',33554],
+            ['issued_invoice',$iid,'SYN-PLAN-4','2026-11-16',33557],
+        ] as $index=>[$sourceKind,$sourceId,$ref,$date,$amount]) {
+            $evidence=$plans->journalEvidence($c,$reviewer->id,$sourceKind,$sourceId,$ref);
+            $this->assertSame('awaiting_journal',$evidence['status']);
+            $this->assertSame($amount,$evidence['amountCents']);
+            $jid=DB::table('journals')->insertGetId(['company_id'=>$c,'fiscal_year_id'=>$fy,'accounting_period_id'=>$period,
+                'number'=>'SYN-ADJ-'.($index+541),'document_ref'=>$evidence['documentRef'],'posting_date'=>$date,
+                'description'=>'Synthetic isolated journal','status'=>'draft','created_by'=>$poster->id]);
+            foreach ($evidence['expectedLines'] as $n=>$line) {
+                DB::table('journal_entries')->insert(['journal_id'=>$jid,'line_no'=>$n+1,'account_id'=>$accounts[$line['accountType']],
+                    'debit'=>$line['debitCents']/100,'credit'=>$line['creditCents']/100,'counterparty_ref'=>$line['counterparty']]);
+            }
+            $this->denied(fn()=>$plans->journalEvidence($c,$reviewer->id,$sourceKind,$sourceId,$ref));
+            app(\App\Application\Accounting\PostJournal::class)->execute($jid,$poster->id);
+            $matched=$plans->journalEvidence($c,$reviewer->id,$sourceKind,$sourceId,$ref);
+            $this->assertSame('matched_synthetic_journal',$matched['status']);
+            $this->assertSame($jid,$matched['journalId']);
+            $this->assertFalse($matched['bankConfirmed']);
+            $this->assertFalse($matched['taxFiled']);
+            $this->assertFalse($matched['paymentAllowed']);
+            $this->assertSame($matched,$plans->journalEvidence($c,$reviewer->id,$sourceKind,$sourceId,$ref));
+            DB::table('journal_entries')->where('journal_id',$jid)->where('line_no',1)->update(['counterparty_ref'=>'SYN-PART-999']);
+            $this->denied(fn()=>$plans->journalEvidence($c,$reviewer->id,$sourceKind,$sourceId,$ref));
+            DB::table('journal_entries')->where('journal_id',$jid)->where('line_no',1)->update(['counterparty_ref'=>null]);
+            $this->assertSame($matched,$plans->journalEvidence($c,$reviewer->id,$sourceKind,$sourceId,$ref));
+            DB::table('journals')->where('id',$jid)->update(['posted_by'=>$a]);
+            $this->denied(fn()=>$plans->journalEvidence($c,$reviewer->id,$sourceKind,$sourceId,$ref));
+            DB::table('journals')->where('id',$jid)->update(['posted_by'=>$poster->id]);
+        }
+        $this->assertDatabaseCount('journals',3);
+        $this->assertDatabaseCount('issued_invoices',3);
+        $this->assertDatabaseCount('open_items',0);
+        $this->denied(fn()=>$plans->journalEvidence($c,$outsider->id,'issued_invoice',$iid,'SYN-PLAN-3'));
+        $this->denied(fn()=>$plans->journalEvidence($c,$reviewer->id,'issued_invoice',$iid,'SYN-PLAN-6'));
         DB::table('delivery_note_lines')->where('delivery_note_id',$d['documentId'])->where('line_no',1)->update(['quantity'=>4]);
         $this->denied(fn()=>$plans->plan($c,$a,'issued_invoice',$iid,'SYN-PLAN-6',$recurring));
         $this->denied(fn()=>$invoices->issue($c,$secondDraft['invoiceId'],$a,$secondDraft['snapshot']));
