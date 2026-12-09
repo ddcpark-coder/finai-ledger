@@ -1,4 +1,5 @@
 "use client";
+import OfflinePurchaseReview from "../procurement/OfflinePurchaseReview";
 
 import {useEffect,useRef,useState} from "react";
 import Link from "next/link";
@@ -535,6 +536,7 @@ export default function FieldDemo(){
     po izklopu omrežja in ponovnem odprtju aplikacije. Diagnostično
     poročilo ne vsebuje podpisov, lokalnih gesel ali identifikatorjev dokazil.</p>
   </section>
+  <OfflinePurchaseReview/>
   <BusinessBriefCompact key={companyId} companyId={companyId} mode="mobile"/>
   <p className="small">Ni dejanskega prevzema, kvalificiranega podpisa, avtomatske sinhronizacije, bančnih ali računovodskih knjižb. Brskalnik lahko lokalne podatke izbriše; to ni produkcijska hramba.</p>
   <Link href="/">Nazaj v FinAI</Link>
