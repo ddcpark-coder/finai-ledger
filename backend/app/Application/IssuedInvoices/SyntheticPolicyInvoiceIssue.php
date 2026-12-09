@@ -639,4 +639,19 @@ final class SyntheticPolicyInvoiceIssue
                 $this->snapshot($company,$id,$actor,'invoices.write');
         },1);
     }
+
+    /** Verified delivery identity for a stock return, never a caller-selected product mapping. */
+    public function returnDeliveryProof(int $company,int $actor,int $invoiceId): array
+    {
+        return DB::transaction(function() use($company,$actor,$invoiceId) {
+            $invoice=$this->archiveSourceProof($company,$actor,$invoiceId,false);
+            $link=$this->sourceLink($company,$invoiceId);
+            $meta=json_decode($link->metadata,true,16,JSON_THROW_ON_ERROR);
+            $delivery=app(SyntheticCommercialDocumentChain::class)
+                ->invoiceSourceProof($company,$actor,$meta['deliveryNoteId'],'invoices.read');
+            if ($delivery['partial'] || $delivery['items']!==$invoice['items'])
+                throw new \DomainException('Only complete source deliveries are supported for return QA.');
+            return ['invoice'=>$invoice,'delivery'=>$delivery];
+        },1);
+    }
 }
