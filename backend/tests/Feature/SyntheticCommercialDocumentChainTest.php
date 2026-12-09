@@ -1716,17 +1716,25 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $d=$s->deriveDraft($c,$a,'delivery_note',$o['documentId'],'2026-11-12');
         $s->release($c,$a,'delivery_note',$d['documentId'],$d['snapshot']);
         $archives=[];
+        config(['sanctum.stateful'=>['localhost']]);
+        $this->withHeader('Origin','http://localhost');
+        $this->actingAs($writer,'web')->withSession(['active_company_id'=>$c]);
         foreach (['purchase_order'=>$p,'sales_order'=>$o,'delivery_note'=>$d] as $kind=>$source) {
             $id=$source['documentId'];
             $preview=$vault->previewCommercialArchive($c,$reader->id,$kind,$id);
             $this->assertNull($preview['archiveId']);
             $this->denied(fn()=>$vault->archiveCommercial($c,$reader->id,$kind,$id,$preview['snapshot']));
             $this->denied(fn()=>$vault->archiveCommercial($c,$a,$kind,$id,str_repeat('0',64)));
-            $result=$vault->archiveCommercial($c,$a,$kind,$id,$preview['snapshot']);
+            $url='/api/companies/'.$c.'/demo/archive-evidence/'.$kind.'/'.$id;
+            $this->getJson($url)->assertOk()->assertJsonPath('data.snapshot',$preview['snapshot']);
+            $this->getJson($url.'/pdf')->assertStatus(409);
+            $this->postJson($url,['snapshot'=>$preview['snapshot'],'confirmed'=>true,'amount'=>1])->assertUnprocessable();
+            $result=$this->postJson($url,['snapshot'=>$preview['snapshot'],'confirmed'=>true])->assertOk()->json('data');
             $this->assertFalse($result['replayed']);
             $this->assertTrue($vault->archiveCommercial($c,$a,$kind,$id,$preview['snapshot'])['replayed']);
             $this->assertSame($result['archiveId'],$vault->previewCommercialArchive($c,$reader->id,$kind,$id)['archiveId']);
-            $pdf=$vault->readCommercialArchive($c,$reader->id,$kind,$id);
+            $pdf=$this->get($url.'/pdf')->assertOk()->assertHeader('Content-Type','application/pdf')
+                ->assertHeader('X-Content-Type-Options','nosniff')->getContent();
             $this->assertStringStartsWith('%PDF-1.4',$pdf);
             $this->assertStringContainsString('Gross cents: 67100',$pdf);
             $this->assertSame($result['sha256'],hash('sha256',$pdf));
@@ -1746,6 +1754,11 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
             } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {$this->assertSame(422,$e->getStatusCode());}
             $archives[$kind]=$result;
         }
+        $this->withSession(['active_company_id'=>$other->id])->getJson($url)->assertForbidden();
+        $this->withSession(['active_company_id'=>$c]);
+        config(['finai.synthetic_document_vault_enabled'=>false]);
+        $this->getJson($url)->assertNotFound();
+        config(['finai.synthetic_document_vault_enabled'=>true]);
         $this->assertSame([],$vault->listMetadata($reader->id,$c));
         $this->assertDatabaseCount('synthetic_documents',3);
         DB::table('delivery_note_lines')->where('delivery_note_id',$d['documentId'])->update(['quantity'=>3]);
