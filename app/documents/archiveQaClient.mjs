@@ -42,6 +42,21 @@ function correctionProof(d,c,n,item,applied){
   d.applied===applied&&hash(d.snapshot));
  return d;
 }
+function advanceClearingProof(d,c,n,item){
+ const t=d?.target;
+ const cents=v=>Number.isSafeInteger(v)&&v>=0;
+ need(t?.companyId===c&&t.eventId===n&&t.itemId===item&&[t.invoiceId,t.proformaId,t.quoteId,t.advanceJournalId,t.yearId,t.periodId].every(id)&&
+  [t.itemSnapshot,t.invoiceFingerprint,t.invoiceJournalFingerprint,t.proformaFingerprint,t.receiptSnapshot,d.snapshot].every(hash)&&
+  t.syntheticOnly===true&&t.bankConfirmed===false&&t.taxFiled===false&&t.paymentAllowed===false&&
+  cents(t.amountCents)&&t.amountCents>0&&[d.remainingBeforeCents,d.remainingAfterCents,d.currentRemainingCents].every(cents)&&
+  d.remainingBeforeCents-t.amountCents===d.remainingAfterCents&&Array.isArray(d.priorSnapshots)&&d.priorSnapshots.every(hash)&&
+  ["preview","draft_prepared","applied"].includes(d.status)&&(d.status==="preview"?d.journalId===null:id(d.journalId))&&
+  (d.status==="applied"?d.currentRemainingCents<=d.remainingAfterCents:d.currentRemainingCents===d.remainingBeforeCents)&&
+  Array.isArray(t.lines)&&t.lines.length===2&&t.lines.every(l=>id(l.accountId)&&typeof l.counterparty==="string"&&/^SYN-PART-[0-9]{1,12}$/.test(l.counterparty))&&
+  t.lines[0].accountId!==t.lines[1].accountId&&t.lines[0].counterparty===t.lines[1].counterparty&&
+  t.lines[0].debitCents===t.amountCents&&t.lines[0].creditCents===0&&t.lines[1].creditCents===t.amountCents&&t.lines[1].debitCents===0);
+ return d;
+}
 function advanceProof(d,c,n,account,reference){
  const t=d?.target,p=t?.taxProjection;
  const cents=v=>Number.isSafeInteger(v)&&v>=0;
@@ -98,6 +113,15 @@ export function createArchiveQaClient({base=DMS_QA_BASE,origin=typeof location==
    need(d.snapshot===p.snapshot&&d.target.adjustmentFingerprint===p.target.adjustmentFingerprint&&
     d.remainingBeforeCents===p.remainingBeforeCents&&d.remainingAfterCents===p.remainingAfterCents&&d.target.amountCents===p.target.amountCents);
    return d;
+  },
+  async advanceClearing(c,n,item){
+   need(id(item));return advanceClearingProof((await (await req(c,"adjustment_document",n,"/advance-clearing/"+item)).json()).data,c,n,item);
+  },
+  async prepareAdvanceClearing(c,n,item,p){
+   need(id(item));advanceClearingProof(p,c,n,item);need(p.status==="preview");
+   const d=advanceClearingProof((await (await req(c,"adjustment_document",n,"/advance-clearing/"+item,{snapshot:p.snapshot,confirmed:true})).json()).data,c,n,item);
+   need(d.status==="draft_prepared"&&d.snapshot===p.snapshot&&d.remainingBeforeCents===p.remainingBeforeCents&&
+    d.remainingAfterCents===p.remainingAfterCents&&JSON.stringify(d.target)===JSON.stringify(p.target));return d;
   },
   async advance(c,n,account,reference){
    need(id(account)&&typeof reference==="string"&&/^SYN-BTX-[0-9]{1,12}$/.test(reference));
