@@ -148,4 +148,30 @@ final class SyntheticCommercialAdjustmentPlans
             return $result+['replayed'=>false];
         },1);
     }
+
+    /** Recompute a saved recurrence, never materialize an unsaved preview. */
+    public function recurringOccurrence(int $company,int $actor,int $sourceId,string $reference,int $index,bool $write): array
+    {
+        $this->require(CrmQaDatabase::allowed() && config('finai.synthetic_commercial_adjustment_plans_enabled',false) &&
+            $sourceId>0 && $sourceId<=99999999 && $index>=1 && $index<=12);
+        return DB::transaction(function() use($company,$actor,$sourceId,$reference,$index,$write) {
+            $source=$this->source($company,$actor,'issued_invoice',$sourceId,$write);
+            [,,,$refs]=$this->history($company,$source);
+            $plan=$refs[$reference]??null;
+            $this->require(is_array($plan) && ($plan['input']['kind']??null)==='recurring' &&
+                isset($plan['result']['dates'][$index-1]));
+            $date=$plan['result']['dates'][$index-1];
+            $row=DB::table('issued_invoices')->where('company_id',$company)->where('id',$sourceId)->first();
+            $due=(string)$row->due_date;$this->validDate($due);
+            $this->require($due>=$source['date']);
+            $term=(new \DateTimeImmutable($source['date']))->diff(new \DateTimeImmutable($due))->days;
+            $this->require(is_int($term) && $term<=365);
+            $nextDue=(new \DateTimeImmutable($date))->modify('+'.$term.' days')->format('Y-m-d');
+            $this->validDate($nextDue);
+            return ['sourceInvoiceId'=>$sourceId,'planReference'=>$reference,'planSnapshot'=>$plan['snapshot'],
+                'sourceFingerprint'=>$source['sourceFingerprint'],'occurrence'=>$index,
+                'reference'=>'SYN-OUT-97'.str_pad((string)$sourceId,8,'0',STR_PAD_LEFT).str_pad((string)$index,2,'0',STR_PAD_LEFT),
+                'partnerId'=>$source['partnerId'],'issueDate'=>$date,'dueDate'=>$nextDue,'items'=>$source['items']];
+        },1);
+    }
 }
