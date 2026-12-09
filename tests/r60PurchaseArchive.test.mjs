@@ -108,3 +108,27 @@ test("advance evidence checks fixed bank identity and exact synthetic tax projec
   data={...before,target:{...target,...change}};await assert.rejects(api.advance(1,2,6,"SYN-BTX-6301"));
  }
 });
+
+test("stock return must restore exact original value and require approval",async()=>{
+ const source={eventId:2,invoiceId:3,deliveryId:4,issueSnapshot:snapshot,adjustmentFingerprint:snapshot,deliveryFingerprint:snapshot,
+  quantities:[2],original:[{lineNo:1,mapping:{product:5,warehouse:6,location:7},issuedUnits:30000,issuedValue:3690000}]};
+ const before={companyId:1,input:{reference:"SYN-VAL-RET-4-2",source},status:"preview",requiresApproval:true,
+  previousQuantities:[0],cumulativeQuantities:[2],priorSnapshots:[],syntheticOnly:true,stockChanged:false,posted:false,
+  qaLedgerChanged:false,replayed:false,snapshot,lines:[{lineNo:1,product:5,quantity:2,
+   before:{warehouseId:6,locationId:7,quantity:0,value:0,version:2},after:{quantity:20000,value:2460000},movementValue:2460000}]};
+ let data=before;const calls=[];
+ const api=createArchiveQaClient({origin,base,cookie:()=>"XSRF-TOKEN=x",fetcher:async(url,options)=>{calls.push({url,options});return response(data)}});
+ const preview=await api.stockReturn(1,2);
+ await assert.rejects(api.confirmStockReturn(1,2,"apply",preview));
+ assert.equal(calls.length,1);
+ data={...before,status:"approved"};
+ const approved=await api.confirmStockReturn(1,2,"approve",preview);
+ assert.deepEqual(JSON.parse(calls[2].options.body),{action:"approve",snapshot,confirmed:true});
+ data={...approved,status:"applied",qaLedgerChanged:true};
+ assert.equal((await api.confirmStockReturn(1,2,"apply",approved)).status,"applied");
+ for(const invalid of [{stockChanged:true},{companyId:8},{cumulativeQuantities:[4]},
+  {lines:[{...before.lines[0],movementValue:2460001,after:{quantity:20000,value:2460001}}]},
+  {lines:[{...before.lines[0],product:9}]}]){
+  data={...before,...invalid};await assert.rejects(api.stockReturn(1,2));
+ }
+});
