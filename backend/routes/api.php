@@ -166,6 +166,11 @@ Route::middleware(['auth:web','verified',RequirePrivilegedTwoFactor::class,'thro
         [\App\Http\Controllers\Api\SyntheticJournalPreviewController::class, 'show'])
         ->whereNumber('companyId')->whereNumber('journalId');
 
+    // R62: correction capacity application, never bank payment or journal posting.
+    Route::match(['get','post'],'/companies/{companyId}/demo/archive-evidence/adjustment_document/{documentId}/receivable/{itemId}',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'correctionReceivable'])
+        ->whereNumber('companyId')->whereNumber('documentId')->whereNumber('itemId');
+
     // R61: adjustment workflow does not provide a posting or payment API.
     Route::match(['get','post'],'/companies/{companyId}/demo/archive-evidence/adjustment_document/{documentId}/workflow',
         [\App\Http\Controllers\Api\SyntheticCommercialController::class,'adjustmentWorkflow'])

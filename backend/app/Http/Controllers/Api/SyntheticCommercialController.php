@@ -266,4 +266,21 @@ final class SyntheticCommercialController
         abort_unless(count($request->all())===3,422);
         return $this->reply(fn()=>$plans->journalWorkflow($companyId,$actor,$documentId,$input['action'],$input['snapshot']));
     }
+
+    public function correctionReceivable(Request $request,int $companyId,int $documentId,int $itemId,
+        \App\Application\Accounting\SyntheticOpenItemSettlement $settlement): JsonResponse
+    {
+        $actor=$this->actor($request,$companyId);
+        abort_unless(\App\Application\CRM\CrmQaDatabase::allowed() &&
+            config('finai.synthetic_commercial_adjustment_plans_enabled',false) &&
+            config('finai.synthetic_open_item_settlement_enabled',false),404);
+        if ($request->isMethod('GET')) {
+            abort_unless(count($request->all())===0,422);
+            return $this->reply(fn()=>$settlement->applyReceivableCorrection($companyId,$actor,$itemId,$documentId));
+        }
+        $input=$request->validate(['snapshot'=>['required','string','regex:/^[a-f0-9]{64}$/D'],
+            'confirmed'=>['required','accepted']]);
+        abort_unless(count($request->all())===2,422);
+        return $this->reply(fn()=>$settlement->applyReceivableCorrection($companyId,$actor,$itemId,$documentId,'apply',$input['snapshot']));
+    }
 }

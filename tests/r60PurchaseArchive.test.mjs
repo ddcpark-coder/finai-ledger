@@ -70,3 +70,21 @@ test("adjustment workflow allows only explicit preparation or required approval 
   data={...before,...invalid};await assert.rejects(api.workflow(1,2));
  }
 });
+
+test("correction allocation has fixed original invoice, amount and remaining receivable",async()=>{
+ const target={companyId:1,itemId:5,eventId:2,invoiceId:9,adjustmentJournalId:10,adjustmentEntryId:11,adjustmentKind:"credit",
+  itemSnapshot:snapshot,invoiceSourceFingerprint:snapshot,originalJournalFingerprint:snapshot,adjustmentFingerprint:snapshot,
+  amountCents:33554,syntheticOnly:true,bankConfirmed:false,paymentAllowed:false,postingAllowed:false};
+ const preview={target,priorSnapshots:[],remainingBeforeCents:67111,remainingAfterCents:33557,snapshot,applied:false};
+ let data=preview;const calls=[];
+ const api=createArchiveQaClient({origin,base,cookie:()=>"XSRF-TOKEN=x",fetcher:async(url,options)=>{calls.push({url,options});return response(data)}});
+ const p=await api.correction(1,2,5);
+ await assert.rejects(api.confirmCorrection(1,2,6,p));
+ assert.equal(calls.length,1);
+ data={...preview,applied:true};
+ assert.equal((await api.confirmCorrection(1,2,5,p)).applied,true);
+ assert.deepEqual(JSON.parse(calls[2].options.body),{snapshot,confirmed:true});
+ for(const invalid of [{remainingAfterCents:1},{target:{...target,invoiceId:0}},{target:{...target,bankConfirmed:true}},{target:{...target,itemId:6}}]){
+  data={...preview,...invalid};await assert.rejects(api.correction(1,2,5));
+ }
+});
