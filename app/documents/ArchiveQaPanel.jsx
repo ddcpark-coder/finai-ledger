@@ -4,6 +4,7 @@ import {archiveQaAvailable,archiveKinds,createArchiveQaClient} from "./archiveQa
 export default function ArchiveQaPanel({companyId}){
  const [enabled,setEnabled]=useState(false),[kind,setKind]=useState("purchase_order"),[id,setId]=useState(""),[result,setResult]=useState(null),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false);
  const [itemId,setItemId]=useState("");
+ const [bankId,setBankId]=useState(""),[bankReference,setBankReference]=useState("");
  const mounted=useRef(false),pending=useRef(false);
  useEffect(()=>{mounted.current=true;setEnabled(archiveQaAvailable());return()=>{mounted.current=false}},[]);
  const clear=()=>{setResult(null);setNotice("")};
@@ -12,7 +13,11 @@ export default function ArchiveQaPanel({companyId}){
   pending.current=true;setBusy(true);setNotice("");const previous=result;setResult(null);
   try{
    const api=createArchiveQaClient(),args=[Number(companyId),kind,Number(id)];
-   if(["correction","confirmCorrection"].includes(action)){
+   if(["advance","confirmAdvance"].includes(action)){
+    const args=[Number(companyId),Number(id),Number(bankId),bankReference];
+    const next=action==="advance"?await api.advance(...args):await api.confirmAdvance(...args,previous);
+    if(mounted.current)setResult(next);
+   }else if(["correction","confirmCorrection"].includes(action)){
     const next=action==="correction"?await api.correction(Number(companyId),Number(id),Number(itemId)):await api.confirmCorrection(Number(companyId),Number(id),Number(itemId),previous);
     if(mounted.current)setResult(next);
    }else if(["workflow","prepare","approve"].includes(action)){
@@ -46,7 +51,19 @@ export default function ArchiveQaPanel({companyId}){
    <label>ID odprte terjatve<input style={field} type="number" min="1" step="1" value={itemId} disabled={busy} onChange={e=>{setItemId(e.target.value);clear()}}/></label>
    <button type="button" className="secondary" disabled={busy||!Number.isSafeInteger(Number(id))||Number(id)<1||!Number.isSafeInteger(Number(itemId))||Number(itemId)<1} onClick={()=>run("correction")}>Preveri povezavo korekcije s terjatvijo</button>
   </div>}
-  {result?.target&&<div role="status" style={{marginTop:12}}>
+  {kind==="adjustment_document"&&<div style={{marginTop:12}}>
+   <label>ID sintetičnega bančnega konta<input style={field} type="number" min="1" step="1" value={bankId} disabled={busy} onChange={e=>{setBankId(e.target.value);clear()}}/></label>
+   <label>Referenca testnega priliva<input style={field} value={bankReference} placeholder="SYN-BTX-…" disabled={busy} onChange={e=>{setBankReference(e.target.value);clear()}}/></label>
+   <button type="button" className="secondary" disabled={busy||!Number.isSafeInteger(Number(id))||Number(id)<1||!Number.isSafeInteger(Number(bankId))||Number(bankId)<1||!/^SYN-BTX-[0-9]{1,12}$/.test(bankReference)} onClick={()=>run("advance")}>Preveri avansni priliv</button>
+  </div>}
+  {result?.target?.taxProjection&&<div role="status" style={{marginTop:12}}>
+   <strong>{result.linked?"Testni priliv povezan":"Predogled povezave avansa"}</strong>
+   <p>Predračun #{result.target.proformaId} · {result.target.transactionReference}</p>
+   <p>Bruto {(result.target.taxProjection.grossCents/100).toLocaleString("sl-SI",{style:"currency",currency:"EUR"})} · kontrolna osnova {(result.target.taxProjection.netCents/100).toFixed(2)} EUR · kontrolni DDV {(result.target.taxProjection.taxCents/100).toFixed(2)} EUR</p>
+   {!result.linked&&<button type="button" className="primary" disabled={busy} onClick={()=>run("confirmAdvance")}>Potrdi testno povezavo</button>}
+   <p style={{fontSize:12,color:"var(--muted)"}}>Sorazmerna sintetična projekcija, ne davčna evidenca ali potrditev dejanskega bančnega plačila.</p>
+  </div>}
+  {result?.target&&!result.target.taxProjection&&<div role="status" style={{marginTop:12}}>
    <strong>{result.applied?"Korekcija povezana":"Predogled korekcije"}</strong>
    <p>Terjatev #{result.target.itemId} · račun #{result.target.invoiceId}</p>
    <p>Pred: {(result.remainingBeforeCents/100).toLocaleString("sl-SI",{style:"currency",currency:"EUR"})} · korekcija: {(result.target.amountCents/100).toLocaleString("sl-SI",{style:"currency",currency:"EUR"})} · po: {(result.remainingAfterCents/100).toLocaleString("sl-SI",{style:"currency",currency:"EUR"})}</p>
