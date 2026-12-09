@@ -45,3 +45,28 @@ test("DMS ambiguous mutation never retries",async()=>{
  const api=createArchiveQaClient({origin,base,cookie:()=>"XSRF-TOKEN=x",fetcher:async()=>++calls===1?response(null):({ok:false,status:409})});
  await assert.rejects(api.confirm(1,"purchase_order",2,proof));assert.equal(calls,2);
 });
+
+test("adjustment workflow allows only explicit preparation or required approval with stable source",async()=>{
+ const e={companyId:1,kind:"credit",documentRef:"SYN-ADJ-PLAN-2",planSnapshot:snapshot,snapshot,
+  syntheticOnly:true,bankConfirmed:false,taxFiled:false,stockMovementAllowed:false,paymentAllowed:false,postingAllowed:false,invoiceCreated:false,
+  amountCents:33554,status:"awaiting_journal",journalId:null,journalFingerprint:null,
+  expectedLines:[{accountType:"synthetic_revenue",debitCents:27503,creditCents:0},{accountType:"synthetic_vat_output",debitCents:6051,creditCents:0},{accountType:"synthetic_receivable",debitCents:0,creditCents:33554}]};
+ const before={companyId:1,eventId:2,kind:"credit",documentType:"credit_note",policy:{version:1},requiresApproval:true,approved:false,
+  evidence:e,preparedSnapshot:null,syntheticOnly:true,paymentAllowed:false,postingAllowed:false,snapshot};
+ const prepared={...before,preparedSnapshot:snapshot,evidence:{...e,status:"draft_prepared",journalId:7,journalFingerprint:snapshot}};
+ let data=before;const calls=[];
+ const api=createArchiveQaClient({origin,base,cookie:()=>"XSRF-TOKEN=x",fetcher:async(url,options)=>{calls.push({url,options});return response(data)}});
+ const preview=await api.workflow(1,2);
+ await assert.rejects(api.confirmWorkflow(1,2,"post",preview));
+ await assert.rejects(api.confirmWorkflow(1,2,"approve",preview));
+ assert.equal(calls.length,1);
+ data=prepared;
+ const p=await api.confirmWorkflow(1,2,"prepare",preview);
+ assert.deepEqual(JSON.parse(calls[2].options.body),{action:"prepare",snapshot,confirmed:true});
+ assert.equal(calls[2].options.headers.Accept,"application/json");
+ data={...prepared,approved:true};
+ await api.confirmWorkflow(1,2,"approve",p);
+ for(const invalid of [{companyId:9},{eventId:3},{postingAllowed:true},{evidence:{...e,amountCents:1}},{evidence:{...e,paymentAllowed:true}}]){
+  data={...before,...invalid};await assert.rejects(api.workflow(1,2));
+ }
+});
