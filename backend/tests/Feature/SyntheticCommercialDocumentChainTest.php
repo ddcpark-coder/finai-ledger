@@ -848,6 +848,68 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $out[4]='2';$this->denied(fn()=>$s->qaDocumentBatch(...[...$out,'preview']));
         foreach (['goods_receipts','inventory_balances','inventory_movements','inventory_reservations','journals'] as $table)
             $this->assertDatabaseCount($table,0);
+        config(['finai.synthetic_open_item_settlement_enabled'=>true]);
+        foreach (['2026_12_04_000001_create_qa_open_item_allocations.php',
+            '2026_12_04_000002_create_qa_open_item_reversals.php'] as $migration)
+            $this->artisan('migrate',['--path'=>'tests/fixtures/settlement-migrations/'.$migration,'--force'=>true])->assertExitCode(0);
+        $reviewer=$this->actor($company,'purchase-payable-reviewer',['procurement.read','inventory.read','invoices.read','ledger.post']);
+        $poster=$this->actor($company,'purchase-payable-poster',['ledger.post']);
+        $fy=DB::table('fiscal_years')->insertGetId(['company_id'=>$c,'year'=>2026,'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31','status'=>'open']);
+        $period=DB::table('accounting_periods')->insertGetId(['fiscal_year_id'=>$fy,'period_no'=>11,'starts_on'=>'2026-11-01','ends_on'=>'2026-11-30','status'=>'open']);
+        $accounts=[];
+        foreach (['synthetic_inventory','synthetic_vat_input','synthetic_payable','synthetic_bank'] as $k=>$type) {
+            $code=(string)(5700+$k);
+            $accounts[]=DB::table('accounts')->insertGetId(['company_id'=>$c,'code'=>$code,'name'=>'Synthetic account '.$code,
+                'type'=>$type,'requires_open_item'=>$type==='synthetic_payable']);
+        }
+        [$inventory,$vat,$payable,$bank]=$accounts;
+        $settlement=app(\App\Application\Accounting\SyntheticOpenItemSettlement::class);
+        $who=$reviewer->id;$asOf='2026-11-30';
+        $this->denied(fn()=>$settlement->purchasePayable($c,$reader->id,$id,$invoice,$asOf));
+        $this->denied(fn()=>$settlement->purchasePayable($c,$outsider->id,$id,$invoice,$asOf));
+        $preview=$settlement->purchasePayable($c,$who,$id,$invoice,$asOf);
+        $this->assertSame('awaiting_journal',$preview['status']);
+        $this->assertSame(19630,$preview['grossCents']);
+        $this->assertSame([16500,3130,0],array_column($preview['plan']['lines'],'debitCents'));
+        $this->assertSame([0,0,19630],array_column($preview['plan']['lines'],'creditCents'));
+        $this->denied(fn()=>$settlement->purchasePayable($c,$who,$id,$invoice,$asOf,'prepare',str_repeat('0',64)));
+        $prepared=$settlement->purchasePayable($c,$who,$id,$invoice,$asOf,'prepare',$preview['snapshot']);
+        $this->assertSame('draft_prepared',$prepared['status']);
+        $jid=$prepared['journalId'];
+        $this->denied(fn()=>$settlement->purchasePayable($c,$who,$id,$invoice,$asOf,'prepare',$preview['snapshot']));
+        $this->denied(fn()=>$settlement->purchasePayable($c,$who,$id,$invoice,$asOf,'register',$prepared['snapshot']));
+        app(\App\Application\Accounting\PostJournal::class)->execute($jid,$poster->id);
+        $posted=$settlement->purchasePayable($c,$who,$id,$invoice,$asOf);
+        $this->assertSame('awaiting_open_item',$posted['status']);
+        $this->denied(fn()=>$settlement->purchasePayable($c,$who,$id,$invoice,$asOf,'register',$prepared['snapshot']));
+        $opened=$settlement->purchasePayable($c,$who,$id,$invoice,$asOf,'register',$posted['snapshot']);
+        $this->assertSame('open',$opened['status']);$item=$opened['openItemId'];
+        $this->assertSame(19630,$opened['remainingCents']);
+        $this->denied(fn()=>$settlement->purchasePayable($c,$who,$id,$invoice,$asOf,'register',$posted['snapshot']));
+        foreach ([10000,9630] as $idx=>$amount) {
+            $pj=DB::table('journals')->insertGetId(['company_id'=>$c,'fiscal_year_id'=>$fy,'accounting_period_id'=>$period,
+                'number'=>'SYN-PAY-'.(570+$idx),'posting_date'=>'2026-11-25','description'=>'Synthetic isolated journal','status'=>'draft','created_by'=>$poster->id]);
+            $pl=DB::table('journal_entries')->insertGetId(['journal_id'=>$pj,'line_no'=>1,'account_id'=>$payable,
+                'debit'=>$amount/100,'credit'=>0,'counterparty_ref'=>'SYN-PART-'.$partner]);
+            DB::table('journal_entries')->insert(['journal_id'=>$pj,'line_no'=>2,'account_id'=>$bank,'debit'=>0,'credit'=>$amount/100]);
+            app(\App\Application\Accounting\PostJournal::class)->execute($pj,$poster->id);
+            $ref='SYN-SET-'.(570+$idx);
+            $allocation=$settlement->allocate($c,$who,$item,$pl,$amount,$ref,'preview');
+            $settlement->allocate($c,$who,$item,$pl,$amount,$ref,'apply',$allocation['snapshot']);
+            $state=$settlement->purchasePayable($c,$who,$id,$invoice,$asOf);
+            $this->assertSame($idx===0?'partial':'settled',$state['status']);
+            $this->assertSame($idx===0?9630:0,$state['remainingCents']);
+            $this->assertFalse($state['bankConfirmed']);$this->assertFalse($state['paymentAllowed']);
+        }
+        $this->denied(fn()=>$settlement->purchasePayable($c,$who,$id,$invoice,'2026-11-24'));
+        DB::table('journal_entries')->where('journal_id',$jid)->where('line_no',3)->update(['counterparty_ref'=>'SYN-PART-999']);
+        $this->denied(fn()=>$settlement->purchasePayable($c,$who,$id,$invoice,$asOf));
+        DB::table('journal_entries')->where('journal_id',$jid)->where('line_no',3)->update(['counterparty_ref'=>'SYN-PART-'.$partner]);
+        $this->assertSame($state,$settlement->purchasePayable($c,$who,$id,$invoice,$asOf));
+        $this->assertDatabaseCount('open_items',1);
+        $this->assertDatabaseCount('journals',3);
+        $this->assertDatabaseHas('incoming_invoices',['id'=>$invoice,'status'=>'synthetic_purchase_review','journal_id'=>null]);
+
     }
 
     public function test_order_reservation_protects_material_and_cancelled_batch_approval_can_be_replaced(): void

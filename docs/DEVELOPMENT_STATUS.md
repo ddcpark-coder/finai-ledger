@@ -445,3 +445,9 @@ PR #324 foundation 48171877615 and artifact 48171877576 PASS, merged b5ef414fc41
 
 ## Package 09 candidate — R52 source-bound adjustment plans
 Explicit snapshot-bound synthetic advance request, shared quantity credit/return capacity with cumulative cent rounding, monthly recurrence preview and audit-only persistence. Reuse existing verified commercial and issued-invoice source proofs. No new fiscal document, payment, stock movement, scheduler or VAT posting; these remain open, so third criterion not yet complete. Targeted integration test pending CI. See docs/academy/r52-commercial-adjustment-plans-qa.md.
+
+## Package 09 — R52–R56 accepted bounded QA increments
+PR #326 5/5 CI, merged a893c0d8858fc5b3753179acbf0bb0a0764f15e9; #327 2/2 CI, merged 83d5e3e88be54e2d2dc4c83f9c0efb24855371f1; #328 2/2 CI, merged bb0a4a8603b6df64bd2ea300ca442b876e1b51b8; #329 2/2 CI, merged 6f358c3d053d55250e4abf1907cae8cc17205a63; #330 2/2 CI, merged cb1f6fb5fb6985aae7414d3bf5057b5f736e2384. Adjustment plans, recurring issue, journal evidence, encrypted adjustment slips and per-line procurement match accepted only in bounded synthetic scope. Third criterion remains incomplete, two of five package criteria accepted.
+
+## Package 09 candidate — R57 purchase payable and settlement
+Explicit preparation of balanced synthetic draft after confirmed three-way match, independently posted journal proof, open item registration and current allocation status. Reuses existing tables and fixture-only allocation migrations. No new hosted migrations, API/UI or bank actions. Separate poster checked at evidence stage, not by generic posting service. Fourth criterion candidate pending exact-head CI. See docs/academy/r57-purchase-payable-settlement-qa.md.
