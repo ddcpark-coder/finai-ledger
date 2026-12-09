@@ -1,5 +1,6 @@
 "use client";
 import BusinessChainPanel from "../business/BusinessChainPanel";
+import ArchiveQaPanel from "./ArchiveQaPanel";
 import AdaptivePaneGrid from "../components/AdaptivePaneGrid";
 import {useEffect,useRef,useState} from "react";
 import {deliverySample,finalizeDemoDelivery,verifyDemoDelivery} from "./demoDeliveryProof.mjs";
@@ -286,6 +287,7 @@ export default function DocumentsWorkspace({context,companyId}){
     </div>
    </aside>:<aside className="docCard delivery"><h3>{activeSelected?.title??"—"}</h3><small>{activeSelected?.type??"Dokument"} · {activeSelected?.status??"—"}</small><div className="deliverySec"><h4>Dokumentni pogled</h4><p style={{fontSize:10,color:"var(--muted)"}}>Izbrano: {section} / {subView}. Ko je ustrezen dokument na voljo, ga izberi s seznama. Podpisovanje je dostopno samo pri dobavnicah za podpis.</p></div></aside>}
   </AdaptivePaneGrid>
+  <ArchiveQaPanel key={companyId} companyId={companyId}/>
   <DeliveryPrintPreview printable={printable} onClose={()=>setPrintable(null)}/>
  </section>
 }

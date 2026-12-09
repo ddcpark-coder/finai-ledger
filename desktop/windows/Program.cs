@@ -119,6 +119,12 @@ internal static class Program
             catch (Exception) { return 20; } // Never log local decrypted bytes.
         }
 
+        if (args.Length == 1 && args[0] == "--purchase-review-self-test")
+        {
+            try { return PurchaseReviewQa.SelfTest() ? 0 : 151; }
+            catch (Exception) { return 152; }
+        }
+
         ApplicationConfiguration.Initialize();
         Application.Run(new MainWindow());
         return 0;

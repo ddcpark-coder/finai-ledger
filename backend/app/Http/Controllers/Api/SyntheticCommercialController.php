@@ -220,4 +220,33 @@ final class SyntheticCommercialController
         return $this->reply(fn()=>$s->purchasePayable($companyId,$actor,$orderId,$invoiceId,$input['asOf'],
             $input['action'],$input['snapshot']));
     }
+
+    public function archiveEvidence(Request $request,int $companyId,string $kind,int $documentId,
+        \App\Application\Documents\SyntheticDocumentVault $vault): JsonResponse
+    {
+        $actor=$this->actor($request,$companyId);
+        abort_unless(\App\Application\CRM\CrmQaDatabase::allowed() &&
+            config('finai.synthetic_document_vault_enabled',false),404);
+        if ($request->isMethod('GET')) {
+            abort_unless(count($request->all())===0,422);
+            return $this->reply(fn()=>$vault->previewCommercialArchive($companyId,$actor,$kind,$documentId));
+        }
+        $input=$request->validate(['snapshot'=>['required','string','regex:/^[a-f0-9]{64}$/D'],
+            'confirmed'=>['required','accepted']]);
+        abort_unless(count($request->all())===2,422);
+        return $this->reply(fn()=>$vault->archiveCommercial($companyId,$actor,$kind,$documentId,$input['snapshot']));
+    }
+    public function archiveEvidencePdf(Request $request,int $companyId,string $kind,int $documentId,
+        \App\Application\Documents\SyntheticDocumentVault $vault): \Illuminate\Http\Response
+    {
+        $actor=$this->actor($request,$companyId);
+        abort_unless(\App\Application\CRM\CrmQaDatabase::allowed() &&
+            config('finai.synthetic_document_vault_enabled',false),404);
+        abort_unless(count($request->all())===0,422);
+        try {$pdf=$vault->readCommercialArchive($companyId,$actor,$kind,$documentId);}
+        catch (\DomainException|\InvalidArgumentException) {abort(409,'Testni arhiv ni potrjen.');}
+        return response($pdf,200,['Content-Type'=>'application/pdf',
+            'Content-Disposition'=>'attachment; filename="synthetic-archive-'.$kind.'-'.$documentId.'.pdf"',
+            'Cache-Control'=>'private, no-store','X-Content-Type-Options'=>'nosniff']);
+    }
 }

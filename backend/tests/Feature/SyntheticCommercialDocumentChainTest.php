@@ -780,10 +780,17 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
             ['incoming_invoice_id'=>$invoice,'line_no'=>2,'description'=>'Synthetic purchase invoice line','quantity'=>5,
                 'unit_price'=>8,'net_amount'=>40,'tax_rate'=>9.5,'tax_amount'=>3.80,'gross_amount'=>43.80],
         ]);
+        $shared=json_decode(file_get_contents(base_path('../tests/fixtures/r60-purchase-case.json')),true,32,JSON_THROW_ON_ERROR);
+        $this->assertSame('finai.purchase.qa.v1',$shared['schema']);
+        $this->assertTrue($shared['syntheticOnly']);
+        $this->assertSame('EUR',$shared['currency']);
+        $cases=array_column($shared['stages'],null,'id');
+        $this->assertSame($shared['lines'],app(SyntheticCommercialDocumentChain::class)
+            ->inventoryBatchSourceProof($c,$actor,'purchase_order',$id)['items']);
         $match=app(\App\Application\Procurement\SyntheticPurchaseInvoiceMatch::class);
         $partial=$match->match($c,$actor,$id,$invoice);
-        $this->assertSame('awaiting_receipts',$partial['status']);
-        $this->assertSame([4,2],array_column($partial['lines'],'receivedQuantity'));
+        $this->assertSame($cases['partial_receipt']['expectedStatus'],$partial['status']);
+        $this->assertSame($cases['partial_receipt']['received'],array_column($partial['lines'],'receivedQuantity'));
         $this->denied(fn()=>$match->match($c,$actor,$id,$invoice,'apply',$partial['snapshot']));
         $over=$a;$over[4]='2';$over[6]=[7,3];
         $this->denied(fn()=>$s->qaDocumentBatch(...[...$over,'preview']));
@@ -797,12 +804,12 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->denied(fn()=>$match->match($c,$actor,$id,$invoice,'apply',$partial['snapshot']));
         DB::table('incoming_invoice_lines')->where('incoming_invoice_id',$invoice)->where('line_no',1)->update(['quantity'=>5,'unit_price'=>25]);
         $variance=$match->match($c,$actor,$id,$invoice);
-        $this->assertSame('variance',$variance['status']);
+        $this->assertSame($cases['same_total_variance']['expectedStatus'],$variance['status']);
         $this->assertSame(0,$variance['grossVarianceCents']);
         $this->denied(fn()=>$match->match($c,$actor,$id,$invoice,'apply',$variance['snapshot']));
         DB::table('incoming_invoice_lines')->where('incoming_invoice_id',$invoice)->where('line_no',1)->update(['quantity'=>10,'unit_price'=>12.50]);
         $ready=$match->match($c,$actor,$id,$invoice);
-        $this->assertSame('matched',$ready['status']);$this->assertSame(19630,$ready['grossCents']);
+        $this->assertSame($cases['matched']['expectedStatus'],$ready['status']);$this->assertSame($shared['expectedGrossCents'],$ready['grossCents']);
         $reader=$this->actor($company,'purchase-match-reader',['procurement.read','inventory.read','invoices.read']);
         $other=Company::create(['name'=>'Synthetic purchase foreign','active'=>true]);
         $outsider=$this->actor($other,'purchase-match-outsider',['procurement.read','procurement.write','inventory.read','invoices.read']);
@@ -919,7 +926,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
             $settlement->allocate($c,$who,$item,$pl,$amount,$ref,'apply',$allocation['snapshot']);
             $state=$settlement->purchasePayable($c,$who,$id,$invoice,$asOf);
             $this->assertSame($idx===0?'partial':'settled',$state['status']);
-            $this->assertSame($idx===0?9630:0,$state['remainingCents']);
+            $this->assertSame($cases[$idx===0?'partial_payment':'settled']['expectedRemainingCents'],$state['remainingCents']);
             $this->assertFalse($state['bankConfirmed']);$this->assertFalse($state['paymentAllowed']);
         }
         $this->denied(fn()=>$settlement->purchasePayable($c,$who,$id,$invoice,'2026-11-24'));
@@ -1716,17 +1723,25 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $d=$s->deriveDraft($c,$a,'delivery_note',$o['documentId'],'2026-11-12');
         $s->release($c,$a,'delivery_note',$d['documentId'],$d['snapshot']);
         $archives=[];
+        config(['sanctum.stateful'=>['localhost']]);
+        $this->withHeader('Origin','http://localhost');
+        $this->actingAs($writer,'web')->withSession(['active_company_id'=>$c]);
         foreach (['purchase_order'=>$p,'sales_order'=>$o,'delivery_note'=>$d] as $kind=>$source) {
             $id=$source['documentId'];
             $preview=$vault->previewCommercialArchive($c,$reader->id,$kind,$id);
             $this->assertNull($preview['archiveId']);
             $this->denied(fn()=>$vault->archiveCommercial($c,$reader->id,$kind,$id,$preview['snapshot']));
             $this->denied(fn()=>$vault->archiveCommercial($c,$a,$kind,$id,str_repeat('0',64)));
-            $result=$vault->archiveCommercial($c,$a,$kind,$id,$preview['snapshot']);
+            $url='/api/companies/'.$c.'/demo/archive-evidence/'.$kind.'/'.$id;
+            $this->getJson($url)->assertOk()->assertJsonPath('data.snapshot',$preview['snapshot']);
+            $this->getJson($url.'/pdf')->assertStatus(409);
+            $this->postJson($url,['snapshot'=>$preview['snapshot'],'confirmed'=>true,'amount'=>1])->assertUnprocessable();
+            $result=$this->postJson($url,['snapshot'=>$preview['snapshot'],'confirmed'=>true])->assertOk()->json('data');
             $this->assertFalse($result['replayed']);
             $this->assertTrue($vault->archiveCommercial($c,$a,$kind,$id,$preview['snapshot'])['replayed']);
             $this->assertSame($result['archiveId'],$vault->previewCommercialArchive($c,$reader->id,$kind,$id)['archiveId']);
-            $pdf=$vault->readCommercialArchive($c,$reader->id,$kind,$id);
+            $pdf=$this->get($url.'/pdf')->assertOk()->assertHeader('Content-Type','application/pdf')
+                ->assertHeader('X-Content-Type-Options','nosniff')->getContent();
             $this->assertStringStartsWith('%PDF-1.4',$pdf);
             $this->assertStringContainsString('Gross cents: 67100',$pdf);
             $this->assertSame($result['sha256'],hash('sha256',$pdf));
@@ -1746,6 +1761,11 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
             } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {$this->assertSame(422,$e->getStatusCode());}
             $archives[$kind]=$result;
         }
+        $this->withSession(['active_company_id'=>$other->id])->getJson($url)->assertForbidden();
+        $this->withSession(['active_company_id'=>$c]);
+        config(['finai.synthetic_document_vault_enabled'=>false]);
+        $this->getJson($url)->assertNotFound();
+        config(['finai.synthetic_document_vault_enabled'=>true]);
         $this->assertSame([],$vault->listMetadata($reader->id,$c));
         $this->assertDatabaseCount('synthetic_documents',3);
         DB::table('delivery_note_lines')->where('delivery_note_id',$d['documentId'])->update(['quantity'=>3]);

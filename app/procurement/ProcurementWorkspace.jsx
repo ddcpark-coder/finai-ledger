@@ -1,4 +1,5 @@
 "use client";
+import OfflinePurchaseReview from "./OfflinePurchaseReview";
 import AdaptivePaneGrid from "../components/AdaptivePaneGrid";
 import PurchaseQaPanel from "./PurchaseQaPanel";
 import {createDemoPurchaseOrder,receiveDemoPurchaseOrder,demoPurchaseMatch} from "./demoProcurement.mjs";
@@ -130,6 +131,7 @@ export default function ProcurementWorkspace({context,companyId=1,onNavigate}){
    x.match!=="Ujemanje OK"
   ).map(x=><div className="line" key={x.id}><span>{x.id} · {x.supplier}</span><b>{x.match}</b></div>)}</div></article>}
 
+  {tab==="3-way match"&&<OfflinePurchaseReview/>}
   {["Pregled","Naročilnice","3-way match"].includes(tab)&&<PurchaseQaPanel key={companyId} companyId={companyId}/>}
 
  </section>

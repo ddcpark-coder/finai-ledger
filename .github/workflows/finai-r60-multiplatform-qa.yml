@@ -1,0 +1,46 @@
+name: FinAI R60 multiplatform procurement and DMS QA
+on:
+  pull_request:
+    paths:
+      - "app/procurement/offlinePurchaseReview.mjs"
+      - "app/procurement/OfflinePurchaseReview.jsx"
+      - "app/documents/archiveQaClient.mjs"
+      - "app/documents/ArchiveQaPanel.jsx"
+      - "tests/fixtures/r60-purchase-case.json"
+      - "tests/r60PurchaseArchive.test.mjs"
+      - "desktop/windows/PurchaseReviewQa.cs"
+      - "desktop/windows/EIntegrator.Desktop.csproj"
+      - "desktop/windows/Program.cs"
+      - ".github/workflows/finai-r60-multiplatform-qa.yml"
+permissions:
+  contents: read
+jobs:
+  web-mobile-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test tests/r60PurchaseArchive.test.mjs
+  windows-native-contract:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Compile isolated native acceptance
+        shell: pwsh
+        run: |
+          dotnet publish desktop/windows/EIntegrator.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishTrimmed=false -o dist/r60-qa
+          if ($LASTEXITCODE -ne 0) { throw 'R60 native compilation failed' }
+          $exe = (Resolve-Path 'dist/r60-qa/EIntegrator.Desktop.exe').Path
+          $result = Start-Process -FilePath $exe -ArgumentList '--purchase-review-self-test' -Wait -PassThru
+          if ($result.ExitCode -ne 0) { throw "FINAI_R60_WINDOWS_QA_FAILURE=$($result.ExitCode)" }
+          Write-Output 'FINAI_R60_WINDOWS_QA=PASS'
