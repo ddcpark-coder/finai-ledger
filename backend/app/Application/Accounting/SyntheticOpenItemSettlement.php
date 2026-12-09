@@ -130,9 +130,17 @@ final class SyntheticOpenItemSettlement
             }
             if ($latestDate===null || $date>$latestDate) $latestDate=$date;
         }
+        $count=$rows->count();
+        if ($key==='item') {
+            $corrections=$this->correctionHistory($company,$source);
+            $used+=$corrections['used'];$count+=$corrections['count'];$active+=$corrections['count'];
+            $snapshots=array_merge($snapshots,$corrections['snapshots']);
+            if ($corrections['latestDate']!==null && ($latestDate===null || $corrections['latestDate']>$latestDate))
+                $latestDate=$corrections['latestDate'];
+        }
         $limit=$source['originalCents']??$source['amountCents'];
-        $this->require($used<=$limit);
-        return ['used'=>$used,'remaining'=>$limit-$used,'snapshots'=>$snapshots,'count'=>$rows->count(),
+        $this->require($used<=$limit && $count<=100);
+        return ['used'=>$used,'remaining'=>$limit-$used,'snapshots'=>$snapshots,'count'=>$count,
             'active'=>$active,'latestDate'=>$latestDate];
     }
 
@@ -1145,5 +1153,121 @@ final class SyntheticOpenItemSettlement
         $proof=$this->purchasePayable($company,$actor,(int)$match->purchase_order_id,(int)$match->incoming_invoice_id,
             $journal->posting_date);
         $this->require($proof['status']==='draft_prepared' && $proof['journalId']===(int)$journal->id);
+    }
+
+    /** Bind a posted managed correction to the exact original synthetic invoice and its open receivable. */
+    private function correctionTarget(int $company,int $actor,array $item,int $eventId,bool $write): array
+    {
+        $this->require(\App\Application\CRM\CrmQaDatabase::allowed() && $item['source']['direction']==='receivable');
+        $proof=app(\App\Application\Documents\SyntheticCommercialAdjustmentPlans::class)
+            ->adjustmentDocumentProof($company,$actor,$eventId,$write);
+        $this->require(in_array($proof['adjustmentKind'],['credit','return'],true) && $proof['sourceKind']==='issued_invoice' &&
+            $proof['grossCents']<0 && $proof['netCents']+$proof['taxCents']===$proof['grossCents']);
+        $invoiceId=$proof['sourceId'];
+        $this->require($invoiceId>0 && $invoiceId<=999999999999);
+        $invoice=DB::table('issued_invoices')->where('company_id',$company)->where('id',$invoiceId)->first();
+        $this->require($invoice!==null && $item['reference']==='SYN-OI-'.$invoiceId &&
+            $item['source']['counterparty']==='SYN-PART-'.$proof['partnerId'] &&
+            $item['dueDate']===$invoice->due_date && $item['source']['postingDate']===$invoice->issue_date &&
+            $proof['date']>=$invoice->issue_date);
+        $original=app(\App\Application\IssuedInvoices\SyntheticPolicyInvoiceIssue::class)
+            ->archiveSourceProof($company,$actor,$invoiceId,false);
+        $net=$this->cents($invoice->net_amount);$tax=$this->cents($invoice->tax_amount);$gross=$this->cents($invoice->gross_amount);
+        $this->require($net+$tax===$gross && $item['originalCents']===$gross);
+        $refs=['SYN-ADJ-SOURCE-'.$invoiceId,'SYN-CRM-INVOICE-'.$invoiceId];
+        $journals=DB::table('journals')->where('company_id',$company)->whereIn('document_ref',$refs)->limit(2)->get();
+        $this->require($journals->count()===1);
+        $j=$journals->first();
+        $this->require((int)$j->id===$item['source']['journalId'] && $j->status==='posted' &&
+            (int)$j->posted_by!==(int)$invoice->issued_by && $j->posting_date===$invoice->issue_date);
+        $period=DB::table('accounting_periods as p')->join('fiscal_years as y','y.id','=','p.fiscal_year_id')
+            ->where('y.company_id',$company)->where('y.id',$j->fiscal_year_id)->where('p.id',$j->accounting_period_id)
+            ->where('p.starts_on','<=',$j->posting_date)->where('p.ends_on','>=',$j->posting_date)
+            ->where('y.starts_on','<=',$j->posting_date)->where('y.ends_on','>=',$j->posting_date)->exists();
+        $audit=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','journal')
+            ->where('entity_id',(string)$j->id)->where('event_type','journal.posted')->limit(2)->get();
+        $this->require($period && $audit->count()===1 && (int)$audit->first()->actor_user_id===(int)$j->posted_by &&
+            json_decode($audit->first()->metadata,true,16,JSON_THROW_ON_ERROR)===['number'=>$j->number,'period_id'=>(int)$j->accounting_period_id]);
+        $expected=['synthetic_receivable'=>[$gross,0],'synthetic_revenue'=>[0,$net]];
+        if ($tax>0) $expected['synthetic_vat_output']=[0,$tax];
+        $lines=LedgerPostingGuard::journalEntries($company,(int)$j->id);
+        $this->require(count($lines)===count($expected));
+        foreach ($lines as $l) {
+            $a=DB::table('accounts')->where('company_id',$company)->where('id',$l->account_id)->first();
+            $type=$a->type??null;
+            $this->require(isset($expected[$type]) && preg_match('/^[0-9]{3,8}$/D',$a->code)===1 &&
+                $a->name==='Synthetic account '.$a->code && $l->tax_code_id===null && $l->cost_center_id===null &&
+                $l->description===null && [$this->cents($l->debit),$this->cents($l->credit)]===$expected[$type]);
+            if ($type==='synthetic_receivable') $this->require((int)$l->id===$item['source']['id'] &&
+                $l->counterparty_ref===$item['source']['counterparty'] && $l->open_item_ref===$item['reference']);
+            else $this->require($l->counterparty_ref===null && $l->open_item_ref===null);
+            unset($expected[$type]);
+        }
+        $this->require($expected===[] && DB::table('open_items')->where('company_id',$company)->where('reference',$item['reference'])->count()===1 &&
+            DB::table('journal_entries as e')->join('journals as j','j.id','=','e.journal_id')
+                ->where('j.company_id',$company)->where('e.open_item_ref',$item['reference'])->count()===1);
+        $credits=DB::table('journal_entries')->where('journal_id',$proof['journalId'])
+            ->where('account_id',$item['source']['accountId'])->where('counterparty_ref',$item['source']['counterparty'])->limit(2)->get();
+        $amount=-$proof['grossCents'];
+        $this->require($credits->count()===1 && $this->cents($credits->first()->debit)===0 &&
+            $this->cents($credits->first()->credit)===$amount && $credits->first()->open_item_ref===null);
+        return ['companyId'=>$company,'itemId'=>$item['id'],'itemSnapshot'=>$item['snapshot'],'invoiceId'=>$invoiceId,
+            'invoiceSourceFingerprint'=>$original['sourceFingerprint'],'originalJournalFingerprint'=>$this->hash([(array)$j,$lines,(int)$audit->first()->id]),
+            'eventId'=>$eventId,'adjustmentKind'=>$proof['adjustmentKind'],'adjustmentFingerprint'=>$proof['sourceFingerprint'],
+            'adjustmentJournalId'=>$proof['journalId'],'adjustmentEntryId'=>(int)$credits->first()->id,
+            'amountCents'=>$amount,'effectiveDate'=>$this->date($proof['date']),'syntheticOnly'=>true,
+            'bankConfirmed'=>false,'paymentAllowed'=>false,'postingAllowed'=>false];
+    }
+
+    /** Corrections share the same capacity with payments, but are never classified as bank payments. */
+    private function correctionHistory(int $company,array $item): array
+    {
+        $rows=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_adjustment_receivable')
+            ->where('entity_id',(string)$item['id'])->where('event_type','synthetic_adjustment.receivable_applied')
+            ->orderBy('id')->limit(101)->get();
+        $this->require($rows->count()<=100);
+        $used=0;$snapshots=[];$latestDate=null;$seen=[];
+        foreach ($rows as $row) {
+            $m=json_decode($row->metadata,true,32,JSON_THROW_ON_ERROR);
+            $eventId=$m['target']['eventId']??null;
+            $this->require(is_int($eventId) && !isset($seen[$eventId]));
+            // Revalidate the recorded applying actor's permission as well as immutable source evidence.
+            $target=$this->correctionTarget($company,(int)$row->actor_user_id,$item,$eventId,true);
+            $this->require(($m['target']??null)===$target && is_array($m['priorSnapshots']??null) &&
+                is_int($m['remainingBeforeCents']??null) && is_int($m['remainingAfterCents']??null) &&
+                $m['remainingBeforeCents']<=$item['originalCents'] && $m['remainingAfterCents']>=0 &&
+                $m['remainingBeforeCents']-$target['amountCents']===$m['remainingAfterCents']);
+            $snapshot=$m['snapshot']??null;unset($m['snapshot']);
+            $this->require(is_string($snapshot) && hash_equals($this->hash($m),$snapshot));
+            $seen[$eventId]=true;$used+=$target['amountCents'];$snapshots[]=$snapshot;
+            if ($latestDate===null || $target['effectiveDate']>$latestDate) $latestDate=$target['effectiveDate'];
+        }
+        return ['used'=>$used,'count'=>$rows->count(),'snapshots'=>$snapshots,'latestDate'=>$latestDate,'events'=>$seen];
+    }
+
+    /** Apply one whole managed correction, without any second journal or bank allocation. */
+    public function applyReceivableCorrection(int $company,int $actor,int $itemId,int $eventId,string $action='preview',?string $expected=null): array
+    {
+        $this->require(\App\Application\CRM\CrmQaDatabase::allowed() && $itemId>0 && $eventId>0 &&
+            in_array($action,['preview','apply'],true) && ($action==='preview'?$expected===null:is_string($expected)));
+        return $this->transaction($company,$actor,function() use($company,$actor,$itemId,$eventId,$action,$expected) {
+            $item=$this->item($company,$itemId);$target=$this->correctionTarget($company,$actor,$item,$eventId,$action==='apply');
+            $corrections=$this->correctionHistory($company,$item);
+            $history=$this->history($company,'open_item_id',$itemId,$item,'item');
+            $this->require(!isset($corrections['events'][$eventId]) && $history['count']<100 &&
+                $target['amountCents']<=$history['remaining'] && $target['effectiveDate']>=($history['latestDate']??$target['effectiveDate']));
+            $body=['target'=>$target,'priorSnapshots'=>$history['snapshots'],'remainingBeforeCents'=>$history['remaining'],
+                'remainingAfterCents'=>$history['remaining']-$target['amountCents']];
+            $snapshot=$this->hash($body);
+            if ($action==='apply') {
+                $this->require(hash_equals($snapshot,$expected));
+                $j=DB::table('journals')->where('company_id',$company)->where('id',$target['adjustmentJournalId'])->first();
+                LedgerPostingGuard::openPeriod($company,(int)$j->fiscal_year_id,(int)$j->accounting_period_id);
+                DB::table('audit_logs')->insert(['company_id'=>$company,'actor_user_id'=>$actor,'entity_type'=>'synthetic_adjustment_receivable',
+                    'entity_id'=>(string)$itemId,'event_type'=>'synthetic_adjustment.receivable_applied',
+                    'metadata'=>json_encode($body+['snapshot'=>$snapshot],JSON_THROW_ON_ERROR),'created_at'=>now()]);
+            }
+            return $body+['snapshot'=>$snapshot,'applied'=>$action==='apply'];
+        });
     }
 }
