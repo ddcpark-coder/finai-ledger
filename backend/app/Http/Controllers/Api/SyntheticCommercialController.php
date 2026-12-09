@@ -301,4 +301,23 @@ final class SyntheticCommercialController
         abort_unless(count($request->all())===2,422);
         return $this->reply(fn()=>$settlement->advanceReceipt($companyId,$actor,$documentId,$accountId,$reference,'apply',$input['snapshot']));
     }
+
+    public function stockReturn(Request $request,int $companyId,int $documentId,
+        \App\Application\Inventory\SyntheticWarehouseTransfer $stock): JsonResponse
+    {
+        $actor=$this->actor($request,$companyId);
+        abort_unless(\App\Application\CRM\CrmQaDatabase::allowed() &&
+            config('finai.synthetic_commercial_adjustment_plans_enabled',false) &&
+            config('finai.synthetic_open_item_settlement_enabled',false) &&
+            config('finai.synthetic_warehouse_transfer_enabled',false) &&
+            config('finai.synthetic_persistent_valuation_enabled',false),404);
+        if ($request->isMethod('GET')) {
+            abort_unless(count($request->all())===0,422);
+            return $this->reply(fn()=>$stock->qaReturnReceipt($companyId,$actor,$documentId));
+        }
+        $input=$request->validate(['action'=>['required','in:approve,apply'],
+            'snapshot'=>['required','string','regex:/^[a-f0-9]{64}$/D'],'confirmed'=>['required','accepted']]);
+        abort_unless(count($request->all())===3,422);
+        return $this->reply(fn()=>$stock->qaReturnReceipt($companyId,$actor,$documentId,$input['action'],$input['snapshot']));
+    }
 }
