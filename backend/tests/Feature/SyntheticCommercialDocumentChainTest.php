@@ -1975,6 +1975,20 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
             'due_date'=>'2026-11-30','original_amount'=>671.11,'open_amount'=>671.11,'currency'=>'EUR','status'=>'open']);
         $settlement=app(\App\Application\Accounting\SyntheticOpenItemSettlement::class);
         $this->assertSame(67111,$settlement->ageing($c,$reviewer->id,[$item],'2026-11-12')['rows'][0]['remainingCents']);
+        config(['finai.synthetic_bank_statement_enabled'=>true]);
+        foreach (['2026_12_05_000003_create_qa_bank_statement_tables.php',
+            '2026_12_05_000004_create_qa_bank_item_reviews.php',
+            '2026_12_05_000005_create_qa_bank_link_revocations.php'] as $migration)
+            $this->artisan('migrate',['--path'=>'tests/fixtures/settlement-migrations/'.$migration,'--force'=>true])->assertExitCode(0);
+        $bankWriter=$this->actor($company,'advance-bank-writer',['quotes.read','quotes.write','ledger.post','bank.read','bank.reconcile']);
+        $bankReader=$this->actor($company,'advance-bank-reader',['quotes.read','ledger.post','bank.read']);
+        $bank=$accounts['synthetic_bank'];
+        $csv="transaction,date,partner,item_reference,amount_cents,currency\n".
+            "SYN-BTX-6301,2026-11-12,SYN-PART-".$partner.",,30000,EUR\n".
+            "SYN-BTX-6302,2026-11-12,SYN-PART-".$partner.",,29999,EUR\n".
+            "SYN-BTX-6303,2026-11-12,SYN-PART-".$partner.",,30000,EUR";
+        $bankPreview=$settlement->importBankStatement($c,$bankWriter->id,$bank,'SYN-BST-6301',$csv,'preview');
+        $settlement->importBankStatement($c,$bankWriter->id,$bank,'SYN-BST-6301',$csv,'apply',$bankPreview['snapshot']);
         $correctionEvents=[];
         foreach ([
             ['proforma_invoice',$pid,'SYN-PLAN-1','2026-11-12',30000],
@@ -2063,6 +2077,36 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
             DB::table('journals')->where('id',$jid)->update(['posted_by'=>$poster->id]);
             if ($index===0) {
                 $this->denied(fn()=>$settlement->applyReceivableCorrection($c,$documentWriter->id,$item,$eventId));
+                $this->denied(fn()=>$settlement->advanceReceipt($c,$bankWriter->id,$eventId,$bank,'SYN-BTX-6302'));
+                $receipt=$settlement->advanceReceipt($c,$bankReader->id,$eventId,$bank,'SYN-BTX-6301');
+                $this->assertFalse($receipt['linked']);
+                $this->assertSame(30000,$receipt['target']['taxProjection']['grossCents']);
+                $this->assertSame(24590,$receipt['target']['taxProjection']['netCents']);
+                $this->assertSame(5410,$receipt['target']['taxProjection']['taxCents']);
+                $this->assertFalse($receipt['target']['bankConfirmed']);
+                $this->assertFalse($receipt['target']['taxFiled']);
+                $this->denied(fn()=>$settlement->advanceReceipt($c,$bankReader->id,$eventId,$bank,'SYN-BTX-6301','apply',$receipt['snapshot']));
+                $this->denied(fn()=>$settlement->advanceReceipt($c,$bankWriter->id,$eventId,$bank,'SYN-BTX-6301','apply',str_repeat('0',64)));
+                $linked=$settlement->advanceReceipt($c,$bankWriter->id,$eventId,$bank,'SYN-BTX-6301','apply',$receipt['snapshot']);
+                $this->assertTrue($linked['linked']);
+                $this->assertTrue($settlement->advanceReceipt($c,$bankReader->id,$eventId,$bank,'SYN-BTX-6301')['replayed']);
+                $this->denied(fn()=>$settlement->advanceReceipt($c,$bankWriter->id,$eventId,$bank,'SYN-BTX-6303'));
+                $this->denied(fn()=>$settlement->advanceReceipt($c,$outsider->id,$eventId,$bank,'SYN-BTX-6301'));
+                $overview=$settlement->bankStatementOverview($c,$bankReader->id,'SYN-BST-6301','2026-11-30');
+                $this->assertSame('advance_linked',$overview['rows'][0]['status']);
+                $this->assertSame(30000,$overview['totals']['advanceInflowCents']);
+                $this->assertSame(30000,$overview['assignmentTotals']['advanceLinkedCents']);
+                $this->assertSame(59999,$overview['assignmentTotals']['unassignedInflowCents']);
+                $this->assertSame(0,$overview['assignmentTotals']['allocatedInflowCents']);
+                $this->denied(fn()=>$settlement->linkBankPayment($c,$bankWriter->id,$bank,'SYN-BTX-6301',$receivableEntry,'preview'));
+                // The old payment path must refuse even a valid matching payment entry.
+                $this->assertDatabaseCount('qa_bank_payment_links',0);
+                $bankLine=(int)DB::table('journal_entries')->where('journal_id',$jid)->where('line_no',1)->value('id');
+                DB::table('journal_entries')->where('id',$bankLine)->update(['debit'=>299.99]);
+                $this->denied(fn()=>$settlement->advanceReceipt($c,$bankReader->id,$eventId,$bank,'SYN-BTX-6301'));
+                DB::table('journal_entries')->where('id',$bankLine)->update(['debit'=>300]);
+                $this->assertSame($linked['snapshot'],$settlement->advanceReceipt($c,$bankReader->id,$eventId,$bank,'SYN-BTX-6301')['snapshot']);
+
             } else {
                 $correctionEvents[]=$eventId;
                 $p=$settlement->applyReceivableCorrection($c,$reviewer->id,$item,$eventId);
