@@ -48,10 +48,10 @@ function advanceClearingProof(d,c,n,item){
  need(t?.companyId===c&&t.eventId===n&&t.itemId===item&&[t.invoiceId,t.proformaId,t.quoteId,t.advanceJournalId,t.yearId,t.periodId].every(id)&&
   [t.itemSnapshot,t.invoiceFingerprint,t.invoiceJournalFingerprint,t.proformaFingerprint,t.receiptSnapshot,d.snapshot].every(hash)&&
   t.syntheticOnly===true&&t.bankConfirmed===false&&t.taxFiled===false&&t.paymentAllowed===false&&
-  cents(t.amountCents)&&t.amountCents>0&&[d.remainingBeforeCents,d.remainingAfterCents,d.currentRemainingCents].every(cents)&&
+  cents(t.amountCents)&&t.amountCents>0&&cents(t.originalGrossCents)&&[d.remainingBeforeCents,d.remainingAfterCents,d.currentRemainingCents].every(cents)&&d.remainingBeforeCents<=t.originalGrossCents&&
   d.remainingBeforeCents-t.amountCents===d.remainingAfterCents&&Array.isArray(d.priorSnapshots)&&d.priorSnapshots.every(hash)&&
   ["preview","draft_prepared","applied"].includes(d.status)&&(d.status==="preview"?d.journalId===null:id(d.journalId))&&
-  (d.status==="applied"?d.currentRemainingCents<=d.remainingAfterCents:d.currentRemainingCents===d.remainingBeforeCents)&&
+  (d.status==="applied"?d.currentRemainingCents<=t.originalGrossCents-t.amountCents:d.currentRemainingCents===d.remainingBeforeCents)&&
   Array.isArray(t.lines)&&t.lines.length===2&&t.lines.every(l=>id(l.accountId)&&typeof l.counterparty==="string"&&/^SYN-PART-[0-9]{1,12}$/.test(l.counterparty))&&
   t.lines[0].accountId!==t.lines[1].accountId&&t.lines[0].counterparty===t.lines[1].counterparty&&
   t.lines[0].debitCents===t.amountCents&&t.lines[0].creditCents===0&&t.lines[1].creditCents===t.amountCents&&t.lines[1].debitCents===0);
