@@ -257,4 +257,37 @@ final class SyntheticCommercialAdjustmentPlans
             return $body+['snapshot'=>$this->hash($body)];
         },1);
     }
+
+    /** Document origin is the saved plan event, not arbitrary caller-provided invoice data. */
+    public function adjustmentDocumentProof(int $company,int $actor,int $planEventId,bool $write): array
+    {
+        $this->require(CrmQaDatabase::allowed() && config('finai.synthetic_commercial_adjustment_plans_enabled',false) &&
+            $planEventId>0);
+        return DB::transaction(function() use($company,$actor,$planEventId,$write) {
+            $event=DB::table('audit_logs')->where('company_id',$company)->where('id',$planEventId)
+                ->where('entity_type','synthetic_commercial_plan')->where('event_type','synthetic_commercial.plan_saved')->first();
+            $this->require($event!==null);
+            $plan=json_decode($event->metadata,true,24,JSON_THROW_ON_ERROR);
+            $sourceKind=$plan['sourceKind']??null;$sourceId=$plan['sourceId']??null;$reference=$plan['reference']??null;
+            $this->require(is_string($sourceKind) && is_int($sourceId) && is_string($reference) &&
+                $event->entity_id===$sourceKind.'-'.$sourceId);
+            $source=$this->source($company,$actor,$sourceKind,$sourceId,$write);
+            [,,,$refs]=$this->history($company,$source);
+            $this->require(isset($refs[$reference]) && $refs[$reference]===$plan);
+            $journal=$this->journalEvidence($company,$actor,$sourceKind,$sourceId,$reference);
+            $this->require($journal['status']==='matched_synthetic_journal' &&
+                $journal['documentRef']==='SYN-ADJ-PLAN-'.$planEventId &&
+                $journal['planSnapshot']===$plan['snapshot']);
+            $kind=$plan['input']['kind'];$result=$plan['result'];
+            return ['companyId'=>$company,'kind'=>'adjustment_document','documentId'=>$planEventId,
+                'adjustmentKind'=>$kind,'sourceKind'=>$sourceKind,'sourceId'=>$sourceId,'partnerId'=>$source['partnerId'],
+                'reference'=>$reference,'date'=>$plan['input']['date'],'planSnapshot'=>$plan['snapshot'],
+                'journalId'=>$journal['journalId'],'journalFingerprint'=>$journal['journalFingerprint'],
+                'sourceFingerprint'=>$this->hash([$source['sourceFingerprint'],$plan['snapshot'],$journal['snapshot']]),
+                'grossCents'=>$kind==='advance'?$result['requestedGrossCents']:$result['grossCents'],
+                'netCents'=>$kind==='advance'?null:$result['netCents'],'taxCents'=>$kind==='advance'?null:$result['taxCents'],
+                'lines'=>$kind==='advance'?[]:$result['lines'],'syntheticOnly'=>true,'bankConfirmed'=>false,
+                'taxFiled'=>false,'stockMovementAllowed'=>false,'invoiceCreated'=>false,'sent'=>false];
+        },1);
+    }
 }
