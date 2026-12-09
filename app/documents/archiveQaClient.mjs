@@ -42,6 +42,18 @@ function correctionProof(d,c,n,item,applied){
   d.applied===applied&&hash(d.snapshot));
  return d;
 }
+function advanceProof(d,c,n,account,reference){
+ const t=d?.target,p=t?.taxProjection;
+ const cents=v=>Number.isSafeInteger(v)&&v>=0;
+ need(t?.companyId===c&&t.eventId===n&&t.bankAccountId===account&&t.transactionReference===reference&&id(t.transactionId)&&id(t.proformaId)&&id(t.partnerId)&&id(t.journalId)&&
+  hash(t.transactionSnapshot)&&hash(t.adjustmentFingerprint)&&hash(d.snapshot)&&typeof d.linked==="boolean"&&typeof d.replayed==="boolean"&&
+  t.syntheticOnly===true&&t.bankConfirmed===false&&t.taxFiled===false&&t.paymentAllowed===false&&t.invoiceCreated===false&&
+  p?.syntheticOnly===true&&p.taxFiled===false&&p.taxPosted===false&&p.method==="synthetic_source_proportional_cumulative"&&[0,95,220].includes(p.ratePermille)&&
+  [p.sourceGrossCents,p.sourceNetCents,p.sourceTaxCents,p.previousGrossCents,p.cumulativeGrossCents,p.grossCents,p.netCents,p.taxCents].every(cents)&&
+  p.grossCents>0&&p.sourceGrossCents<=1000000000&&p.sourceNetCents+p.sourceTaxCents===p.sourceGrossCents&&
+  p.netCents+p.taxCents===p.grossCents&&p.previousGrossCents+p.grossCents===p.cumulativeGrossCents&&p.cumulativeGrossCents<=p.sourceGrossCents);
+ return d;
+}
 export function createArchiveQaClient({base=DMS_QA_BASE,origin=typeof location==="undefined"?"":location.origin,
  fetcher=globalThis.fetch,cookie=()=>typeof document==="undefined"?"":document.cookie,cryptoProvider=globalThis.crypto}={}){
  need(archiveQaAvailable(base,origin));
@@ -85,6 +97,17 @@ export function createArchiveQaClient({base=DMS_QA_BASE,origin=typeof location==
    const d=correctionProof((await (await req(c,"adjustment_document",n,"/receivable/"+item,{snapshot:p.snapshot,confirmed:true})).json()).data,c,n,item,true);
    need(d.snapshot===p.snapshot&&d.target.adjustmentFingerprint===p.target.adjustmentFingerprint&&
     d.remainingBeforeCents===p.remainingBeforeCents&&d.remainingAfterCents===p.remainingAfterCents&&d.target.amountCents===p.target.amountCents);
+   return d;
+  },
+  async advance(c,n,account,reference){
+   need(id(account)&&typeof reference==="string"&&/^SYN-BTX-[0-9]{1,12}$/.test(reference));
+   return advanceProof((await (await req(c,"adjustment_document",n,"/advance/"+account+"/"+reference)).json()).data,c,n,account,reference);
+  },
+  async confirmAdvance(c,n,account,reference,p){
+   need(id(account)&&typeof reference==="string"&&/^SYN-BTX-[0-9]{1,12}$/.test(reference));
+   advanceProof(p,c,n,account,reference);need(!p.linked);
+   const d=advanceProof((await (await req(c,"adjustment_document",n,"/advance/"+account+"/"+reference,{snapshot:p.snapshot,confirmed:true})).json()).data,c,n,account,reference);
+   need(d.linked&&d.snapshot===p.snapshot&&d.target.transactionSnapshot===p.target.transactionSnapshot&&d.target.adjustmentFingerprint===p.target.adjustmentFingerprint&&JSON.stringify(d.target.taxProjection)===JSON.stringify(p.target.taxProjection));
    return d;
   },
   async pdf(c,k,n,p){
