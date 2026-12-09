@@ -1862,4 +1862,157 @@ final class SyntheticWarehouseTransfer
             return $body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
         });
     }
+
+    private function returnSource(int $company,int $actor,int $eventId,bool $write): array
+    {
+        $proof=app(\App\Application\Documents\SyntheticCommercialAdjustmentPlans::class)
+            ->adjustmentDocumentProof($company,$actor,$eventId,$write);
+        $this->require($proof['adjustmentKind']==='return' && $proof['sourceKind']==='issued_invoice');
+        $linked=app(\App\Application\IssuedInvoices\SyntheticPolicyInvoiceIssue::class)
+            ->returnDeliveryProof($company,$actor,$proof['sourceId']);
+        $id=$linked['delivery']['deliveryNoteId'];
+        $source=app(SyntheticCommercialDocumentChain::class)->inventoryBatchSourceProof($company,$actor,'delivery_note',$id);
+        $this->require($source['items']===$linked['invoice']['items'] &&
+            $source['sourceFingerprint']===$linked['delivery']['sourceFingerprint'] && !$this->qaOperation($company,'SYN-VAL-DN-'.$id));
+        $rows=DB::table('qa_valuation_operations')->where('company_id',$company)->where('reference','like','SYN-VAL-BD-'.$id.'-%')
+            ->limit(2)->get();
+        $this->require($rows->count()===1);
+        $row=$rows->first();$p=json_decode($row->plan,true,32,JSON_THROW_ON_ERROR);
+        $in=$p['input']??null;$n=count($source['items']);
+        $this->require($row->status==='applied' && $row->applied_by!==null && is_array($in) &&
+            $in['reference']===$row->reference && $in['source']===$source &&
+            preg_match('/^SYN-VAL-BD-'.$id.'-[0-9]{1,12}$/D',$row->reference)===1 &&
+            $in['quantities']===array_column($source['items'],'quantity') &&
+            $p['previouslyReceived']===array_fill(0,$n,0) && $p['remaining']===array_fill(0,$n,0) &&
+            array_is_list($in['mapping']) && count($in['mapping'])===$n && count($p['lines'])===$n);
+        $this->qaStored($row,$company,$in,$row->snapshot);
+        $this->require($p['syntheticOnly']===true && $p['stockChanged']===false && $p['posted']===false);
+        if ($p['requiresApproval']) $this->require($row->approved_by!==null);
+        $quantities=array_fill(0,$n,0);$seen=[];$original=[];
+        foreach ($proof['lines'] as $line) {
+            $i=$line['lineNo']-1;
+            $this->require(isset($source['items'][$i]) && $quantities[$i]===0 && is_int($line['quantity']) &&
+                $line['quantity']>0 && $line['quantity']<=$source['items'][$i]['quantity']);
+            $quantities[$i]=$line['quantity'];
+        }
+        foreach ($in['mapping'] as $i=>$map) {
+            $this->require(is_array($map) && count($map)===3 && is_int($map['product']??null) &&
+                is_int($map['warehouse']??null) && is_int($map['location']??null) && !isset($seen[$map['product']]));
+            $seen[$map['product']]=true;$this->productionPiece($company,$map['product']);
+            $place=$this->location($company,$map['warehouse'],$map['location']);
+            $l=$p['lines'][$i];$before=$l['before'];$q=$in['quantities'][$i]*10000;
+            $movement=StockValuation::issue($before['quantity'],$before['value'],$q);
+            $this->require($l['lineNo']===$i+1 && $l['product']===$map['product'] &&
+                $before['warehouseId']===$place['warehouseId'] && $before['locationId']===$place['locationId'] &&
+                $l['after']===$movement['after'] && $l['movementValue']===$movement['issuedValue']);
+            $original[]=['lineNo'=>$i+1,'mapping'=>$map,'issuedUnits'=>$q,'issuedValue'=>$movement['issuedValue']];
+        }
+        return ['eventId'=>$eventId,'invoiceId'=>$proof['sourceId'],'deliveryId'=>$id,'date'=>$proof['date'],
+            'adjustmentFingerprint'=>$proof['sourceFingerprint'],'deliveryFingerprint'=>$source['sourceFingerprint'],
+            'issueSnapshot'=>$row->snapshot,'quantities'=>$quantities,'original'=>$original];
+    }
+
+    /** Restore exact original issued value, not current selling price or average cost. */
+    private function returnMovement(array $original,int $previous,int $quantity): int
+    {
+        $total=$original['issuedUnits'];$value=$original['issuedValue'];
+        $this->require($previous>=0 && $quantity>=0 && ($previous+$quantity)*10000<=$total);
+        $old=$previous===0?0:StockValuation::issue($total,$value,$previous*10000)['issuedValue'];
+        $new=$previous+$quantity===0?0:StockValuation::issue($total,$value,($previous+$quantity)*10000)['issuedValue'];
+        return $new-$old;
+    }
+
+    /** Explicit synthetic return receipt into the original applied delivery locations only. */
+    public function qaReturnReceipt(int $company,int $actor,int $eventId,string $action='preview',?string $expected=null): array
+    {
+        $this->qaGuard();
+        $this->require(\App\Application\CRM\CrmQaDatabase::allowed() && $eventId>0 &&
+            in_array($action,['preview','approve','apply'],true) &&
+            ($action==='preview'?$expected===null:is_string($expected) && preg_match('/^[a-f0-9]{64}$/D',$expected)===1));
+        $permission=match($action) {'preview'=>'inventory.read','approve'=>'inventory.approve','apply'=>'inventory.write'};
+        return $this->transaction($company,$actor,$permission,function() use($company,$actor,$eventId,$action,$expected) {
+            $source=$this->returnSource($company,$actor,$eventId,$action==='apply');
+            $prefix='SYN-VAL-RET-'.$source['deliveryId'].'-';$reference=$prefix.$eventId;
+            $input=['reference'=>$reference,'source'=>$source];
+            $previous=array_fill(0,count($source['original']),0);$history=[];$old=null;$lastDate=null;
+            $rows=DB::table('qa_valuation_operations')->where('company_id',$company)->where('reference','like',$prefix.'%')
+                ->orderBy('id')->limit(101)->get();
+            $this->require($rows->count()<=100);
+            foreach ($rows as $row) {
+                $saved=json_decode($row->plan,true,32,JSON_THROW_ON_ERROR);
+                $si=$saved['input']??null;$sid=$si['source']['eventId']??null;
+                $this->require(is_int($sid) && $sid>0 && $row->reference===$prefix.$sid &&
+                    ($si['source']??null)===$this->returnSource($company,$actor,$sid,false) &&
+                    $si['source']['invoiceId']===$source['invoiceId'] && $si['source']['issueSnapshot']===$source['issueSnapshot']);
+                $this->qaStored($row,$company,$si,$row->snapshot);
+                $this->require($saved['previousQuantities']===$previous && $saved['priorSnapshots']===$history);
+                if ($row->status==='approved') {
+                    $this->require($sid===$eventId && $old===null && $row->applied_by===null && $row->approved_by!==null);
+                    $old=$row;continue;
+                }
+                $this->require($row->status==='applied' && $row->applied_by!==null &&
+                    ($lastDate===null||$si['source']['date']>=$lastDate));
+                $k=0;
+                foreach ($si['source']['quantities'] as $i=>$q) {
+                    $orig=$source['original'][$i];$v=$this->returnMovement($orig,$previous[$i],$q);
+                    $previous[$i]+=$q;
+                    if (!$q) continue;
+                    $line=$saved['lines'][$k++];$before=$line['before'];
+                    $this->require($line['lineNo']===$i+1 && $line['product']===$orig['mapping']['product'] &&
+                        $before['warehouseId']===$orig['mapping']['warehouse'] && $before['locationId']===$orig['mapping']['location'] &&
+                        $line['quantity']===$q && $line['movementValue']===$v &&
+                        $line['after']===StockValuation::state($before['quantity']+$q*10000,$before['value']+$v));
+                }
+                $this->require($k===count($saved['lines']) && $saved['cumulativeQuantities']===$previous);
+                $events=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_valuation_qa')
+                    ->where('entity_id',$row->reference)->where('event_type','synthetic_inventory.return_applied')->limit(2)->get();
+                $this->require($events->count()===1 && (int)$events->first()->actor_user_id===(int)$row->applied_by &&
+                    json_decode($events->first()->metadata,true,16,JSON_THROW_ON_ERROR)===['snapshot'=>$row->snapshot]);
+                if ($sid===$eventId) {
+                    $this->require($action==='preview'||($action==='apply' && (int)$row->applied_by===$actor &&
+                        hash_equals($row->snapshot,$expected)));
+                    return $saved+['status'=>'applied','qaLedgerChanged'=>false,'replayed'=>true];
+                }
+                $history[]=$row->snapshot;$lastDate=$si['source']['date'];
+            }
+            $this->require(($old!==null||$rows->count()<100) && ($lastDate===null||$source['date']>=$lastDate));
+            $lines=[];$cumulative=$previous;
+            foreach ($source['quantities'] as $i=>$q) {
+                $orig=$source['original'][$i];$v=$this->returnMovement($orig,$previous[$i],$q);
+                $cumulative[$i]+=$q;
+                if (!$q) continue;
+                $map=$orig['mapping'];$before=$this->qaPosition($company,$map['product'],$this->location($company,$map['warehouse'],$map['location']));
+                $after=StockValuation::state($before['quantity']+$q*10000,$before['value']+$v);
+                $lines[]=['lineNo'=>$i+1,'product'=>$map['product'],'quantity'=>$q,'before'=>$before,'after'=>$after,'movementValue'=>$v];
+            }
+            $this->require($lines!==[]);
+            $policy=DocumentApprovalPolicy::forCompany($company);
+            $plan=['companyId'=>$company,'input'=>$input,'lines'=>$lines,'previousQuantities'=>$previous,
+                'cumulativeQuantities'=>$cumulative,'priorSnapshots'=>$history,'policy'=>$policy,'documentType'=>'receipt_note',
+                'requiresApproval'=>DocumentApprovalPolicy::requiresApproval('receipt_note',$policy['defaultMode'],$policy['overrides']),
+                'syntheticOnly'=>true,'stockChanged'=>false,'posted'=>false];
+            $plan['snapshot']=hash('sha256',json_encode($plan,JSON_THROW_ON_ERROR));
+            if ($old) $this->require($this->qaStored($old,$company,$input,$plan['snapshot'])===$plan);
+            if ($action==='preview') return $plan+['status'=>$old?'approved':'preview','qaLedgerChanged'=>false,'replayed'=>false];
+            $this->require(hash_equals($plan['snapshot'],$expected));
+            $record=['company_id'=>$company,'reference'=>$reference,'snapshot'=>$expected,
+                'plan'=>json_encode($plan,JSON_THROW_ON_ERROR),'created_at'=>now(),'updated_at'=>now()];
+            if ($action==='approve') {
+                $this->require($plan['requiresApproval'] && $old===null);
+                DB::table('qa_valuation_operations')->insert($record+['status'=>'approved','approved_by'=>$actor]);
+                return $plan+['status'=>'approved','qaLedgerChanged'=>false,'replayed'=>false];
+            }
+            if ($plan['requiresApproval']) {
+                $this->require($old!==null && (int)$old->approved_by!==$actor);
+                $this->guard($company,(int)$old->approved_by,'inventory.approve');
+                $this->require($this->returnSource($company,(int)$old->approved_by,$eventId,false)===$source);
+            } else $this->require($old===null);
+            foreach ($lines as $l) $this->qaSavePosition($company,$l['product'],$l['before'],$l['after']);
+            if ($old) $this->require(DB::table('qa_valuation_operations')->where('id',$old->id)->where('status','approved')
+                ->update(['status'=>'applied','applied_by'=>$actor,'updated_at'=>now()])===1);
+            else DB::table('qa_valuation_operations')->insert($record+['status'=>'applied','applied_by'=>$actor]);
+            $this->qaAudit($company,$actor,$reference,'return_applied',$expected);
+            return $plan+['status'=>'applied','qaLedgerChanged'=>true,'replayed'=>false];
+        });
+    }
 }
