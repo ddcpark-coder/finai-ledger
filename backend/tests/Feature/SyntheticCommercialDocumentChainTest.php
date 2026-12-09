@@ -808,7 +808,12 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $outsider=$this->actor($other,'purchase-match-outsider',['procurement.read','procurement.write','inventory.read','invoices.read']);
         $this->denied(fn()=>$match->match($c,$reader->id,$id,$invoice,'apply',$ready['snapshot']));
         $this->denied(fn()=>$match->match($c,$outsider->id,$id,$invoice));
-        $matched=$match->match($c,$actor,$id,$invoice,'apply',$ready['snapshot']);
+        config(['sanctum.stateful'=>['localhost']]);
+        $this->withHeader('Origin','http://localhost');
+        $url='/api/companies/'.$c.'/demo/purchase-orders/'.$id.'/invoices/'.$invoice;
+        $this->actingAs($writer,'web')->withSession(['active_company_id'=>$c]);
+        $matched=$this->postJson($url.'/match',['snapshot'=>$ready['snapshot'],'confirmed'=>true])
+            ->assertOk()->json('data');
         $this->assertFalse($matched['replayed']);$this->assertFalse($matched['postingAllowed']);
         $this->assertTrue($match->match($c,$actor,$id,$invoice,'apply',$ready['snapshot'])['replayed']);
         $this->assertDatabaseCount('purchase_invoice_matches',1);
@@ -853,7 +858,8 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
             '2026_12_04_000002_create_qa_open_item_reversals.php'] as $migration)
             $this->artisan('migrate',['--path'=>'tests/fixtures/settlement-migrations/'.$migration,'--force'=>true])->assertExitCode(0);
         $reviewer=$this->actor($company,'purchase-payable-reviewer',['procurement.read','inventory.read','invoices.read','ledger.post']);
-        $poster=$this->actor($company,'purchase-payable-poster',['ledger.post']);
+        $poster=$this->actor($company,'purchase-payable-poster',['ledger.post','procurement.read','inventory.read','invoices.read']);
+        $unscopedPoster=$this->actor($company,'purchase-payable-unscoped',['ledger.post']);
         $fy=DB::table('fiscal_years')->insertGetId(['company_id'=>$c,'year'=>2026,'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31','status'=>'open']);
         $period=DB::table('accounting_periods')->insertGetId(['fiscal_year_id'=>$fy,'period_no'=>11,'starts_on'=>'2026-11-01','ends_on'=>'2026-11-30','status'=>'open']);
         $accounts=[];
@@ -873,16 +879,31 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame([16500,3130,0],array_column($preview['plan']['lines'],'debitCents'));
         $this->assertSame([0,0,19630],array_column($preview['plan']['lines'],'creditCents'));
         $this->denied(fn()=>$settlement->purchasePayable($c,$who,$id,$invoice,$asOf,'prepare',str_repeat('0',64)));
-        $prepared=$settlement->purchasePayable($c,$who,$id,$invoice,$asOf,'prepare',$preview['snapshot']);
+        // Simulate a fresh browser session when changing identity. Sanctum's
+        // AuthenticateSession checks the previous user's password hash.
+        $this->flushSession();
+        \Illuminate\Support\Facades\Auth::forgetGuards();
+        $this->actingAs($reviewer,'web')->withSession(['active_company_id'=>$c]);
+        $prepared=$this->postJson($url.'/payable',['asOf'=>$asOf,'action'=>'prepare','snapshot'=>$preview['snapshot'],'confirmed'=>true])
+            ->assertOk()->json('data');
         $this->assertSame('draft_prepared',$prepared['status']);
         $jid=$prepared['journalId'];
         $this->denied(fn()=>$settlement->purchasePayable($c,$who,$id,$invoice,$asOf,'prepare',$preview['snapshot']));
         $this->denied(fn()=>$settlement->purchasePayable($c,$who,$id,$invoice,$asOf,'register',$prepared['snapshot']));
-        app(\App\Application\Accounting\PostJournal::class)->execute($jid,$poster->id);
+        $posting=app(\App\Application\Accounting\PostJournal::class);
+        $this->denied(fn()=>$posting->execute($jid,$who));
+        $this->denied(fn()=>$posting->execute($jid,$unscopedPoster->id));
+        DB::table('incoming_invoice_lines')->where('incoming_invoice_id',$invoice)->where('line_no',1)->update(['quantity'=>5,'unit_price'=>25]);
+        $this->denied(fn()=>$posting->execute($jid,$poster->id));
+        DB::table('incoming_invoice_lines')->where('incoming_invoice_id',$invoice)->where('line_no',1)->update(['quantity'=>10,'unit_price'=>12.50]);
+        $this->assertDatabaseHas('journals',['id'=>$jid,'status'=>'draft','posted_by'=>null]);
+        $this->assertSame(0,DB::table('audit_logs')->where('entity_type','journal')->where('entity_id',(string)$jid)->where('event_type','journal.posted')->count());
+        $posting->execute($jid,$poster->id);
         $posted=$settlement->purchasePayable($c,$who,$id,$invoice,$asOf);
         $this->assertSame('awaiting_open_item',$posted['status']);
         $this->denied(fn()=>$settlement->purchasePayable($c,$who,$id,$invoice,$asOf,'register',$prepared['snapshot']));
-        $opened=$settlement->purchasePayable($c,$who,$id,$invoice,$asOf,'register',$posted['snapshot']);
+        $opened=$this->postJson($url.'/payable',['asOf'=>$asOf,'action'=>'register','snapshot'=>$posted['snapshot'],'confirmed'=>true])
+            ->assertOk()->json('data');
         $this->assertSame('open',$opened['status']);$item=$opened['openItemId'];
         $this->assertSame(19630,$opened['remainingCents']);
         $this->denied(fn()=>$settlement->purchasePayable($c,$who,$id,$invoice,$asOf,'register',$posted['snapshot']));
@@ -906,6 +927,23 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->denied(fn()=>$settlement->purchasePayable($c,$who,$id,$invoice,$asOf));
         DB::table('journal_entries')->where('journal_id',$jid)->where('line_no',3)->update(['counterparty_ref'=>'SYN-PART-'.$partner]);
         $this->assertSame($state,$settlement->purchasePayable($c,$who,$id,$invoice,$asOf));
+        // Exercise the new guarded HTTP contract against the existing completed scenario.
+        config(['sanctum.stateful'=>['localhost']]);
+        $this->withHeader('Origin','http://localhost');
+        $url='/api/companies/'.$c.'/demo/purchase-orders/'.$id.'/invoices/'.$invoice;
+        $this->actingAs($reviewer,'web')->withSession(['active_company_id'=>$other->id])
+            ->getJson($url.'/match')->assertForbidden();
+        $this->withSession(['active_company_id'=>$c]);
+        $this->getJson($url.'/match')->assertOk()->assertJsonPath('data.matchId',$matched['matchId'])
+            ->assertJsonPath('data.postingAllowed',false);
+        $this->getJson($url.'/payable?asOf='.$asOf)->assertOk()->assertJsonPath('data.status','settled')
+            ->assertJsonPath('data.remainingCents',0)->assertJsonPath('data.paymentAllowed',false);
+        $this->postJson($url.'/payable',['asOf'=>$asOf,'action'=>'post','snapshot'=>$state['snapshot'],'confirmed'=>true])->assertUnprocessable();
+        $this->postJson($url.'/payable',['asOf'=>$asOf,'action'=>'register','snapshot'=>$state['snapshot'],'confirmed'=>true,'amount'=>1])->assertUnprocessable();
+        $this->postJson($url.'/payable',['asOf'=>$asOf,'action'=>'register','snapshot'=>$posted['snapshot'],'confirmed'=>true])->assertStatus(409);
+        config(['finai.synthetic_open_item_settlement_enabled'=>false]);
+        $this->getJson($url.'/payable?asOf='.$asOf)->assertNotFound();
+        config(['finai.synthetic_open_item_settlement_enabled'=>true]);
         $this->assertDatabaseCount('open_items',1);
         $this->assertDatabaseCount('journals',3);
         $this->assertDatabaseHas('incoming_invoices',['id'=>$invoice,'status'=>'synthetic_purchase_review','journal_id'=>null]);

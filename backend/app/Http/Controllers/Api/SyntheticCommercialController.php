@@ -181,4 +181,43 @@ final class SyntheticCommercialController
                 'syntheticOnly'=>true,'sent'=>false,'posted'=>false];
         });
     }
+
+    private function purchaseActor(Request $request,int $company,bool $settlement=false): int
+    {
+        $actor=$this->actor($request,$company);
+        abort_unless(\App\Application\CRM\CrmQaDatabase::allowed() &&
+            config('finai.synthetic_warehouse_transfer_enabled',false) &&
+            config('finai.synthetic_persistent_valuation_enabled',false) &&
+            (!$settlement || config('finai.synthetic_open_item_settlement_enabled',false)),404);
+        return $actor;
+    }
+    public function purchaseMatch(Request $request,int $companyId,int $orderId,int $invoiceId,
+        \App\Application\Procurement\SyntheticPurchaseInvoiceMatch $s): JsonResponse
+    {
+        $actor=$this->purchaseActor($request,$companyId);
+        if ($request->isMethod('GET')) {
+            abort_unless(count($request->all())===0,422);
+            return $this->reply(fn()=>$s->match($companyId,$actor,$orderId,$invoiceId));
+        }
+        $input=$request->validate(['snapshot'=>['required','string','regex:/^[a-f0-9]{64}$/D'],
+            'confirmed'=>['required','accepted']]);
+        abort_unless(count($request->all())===2,422);
+        return $this->reply(fn()=>$s->match($companyId,$actor,$orderId,$invoiceId,'apply',$input['snapshot']));
+    }
+    public function purchasePayable(Request $request,int $companyId,int $orderId,int $invoiceId,
+        \App\Application\Accounting\SyntheticOpenItemSettlement $s): JsonResponse
+    {
+        $actor=$this->purchaseActor($request,$companyId,true);
+        if ($request->isMethod('GET')) {
+            $input=$request->validate(['asOf'=>['required','date_format:Y-m-d']]);
+            abort_unless(count($request->all())===1,422);
+            return $this->reply(fn()=>$s->purchasePayable($companyId,$actor,$orderId,$invoiceId,$input['asOf']));
+        }
+        $input=$request->validate(['asOf'=>['required','date_format:Y-m-d'],
+            'action'=>['required','in:prepare,register'],'snapshot'=>['required','string','regex:/^[a-f0-9]{64}$/D'],
+            'confirmed'=>['required','accepted']]);
+        abort_unless(count($request->all())===4,422);
+        return $this->reply(fn()=>$s->purchasePayable($companyId,$actor,$orderId,$invoiceId,$input['asOf'],
+            $input['action'],$input['snapshot']));
+    }
 }

@@ -1,0 +1,21 @@
+name: FinAI purchase client QA
+on:
+  pull_request:
+    paths:
+      - "app/procurement/**"
+      - "app/next11/syntheticCrmClient.mjs"
+      - "tests/purchaseQaClient.test.mjs"
+      - ".github/workflows/purchase-qa-client.yml"
+permissions:
+  contents: read
+jobs:
+  purchase-client:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test tests/purchaseQaClient.test.mjs

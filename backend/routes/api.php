@@ -166,6 +166,14 @@ Route::middleware(['auth:web','verified',RequirePrivilegedTwoFactor::class,'thro
         [\App\Http\Controllers\Api\SyntheticJournalPreviewController::class, 'show'])
         ->whereNumber('companyId')->whereNumber('journalId');
 
+    // R58: explicit synthetic review only, no posting/payment route.
+    Route::match(['get','post'],'/companies/{companyId}/demo/purchase-orders/{orderId}/invoices/{invoiceId}/match',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'purchaseMatch'])
+        ->whereNumber('companyId')->whereNumber('orderId')->whereNumber('invoiceId');
+    Route::match(['get','post'],'/companies/{companyId}/demo/purchase-orders/{orderId}/invoices/{invoiceId}/payable',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'purchasePayable'])
+        ->whereNumber('companyId')->whereNumber('orderId')->whereNumber('invoiceId');
+
     // R46: in-memory QA only, existing first-party session/MFA middleware.
     Route::post('/companies/{companyId}/demo/crm/quote-from-opportunity',
         [\App\Http\Controllers\Api\SyntheticCommercialController::class,'quoteFromCrm'])->whereNumber('companyId');
