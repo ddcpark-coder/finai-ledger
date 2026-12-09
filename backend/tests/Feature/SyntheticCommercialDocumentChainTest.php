@@ -739,7 +739,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->artisan('migrate',['--path'=>'tests/fixtures/valuation-migrations/2026_12_02_000001_create_qa_valuation_tables.php','--force'=>true])->assertExitCode(0);
         $company=Company::create(['name'=>'Synthetic batch valuation','active'=>true]);
         $writer=$this->actor($company,'batch-writer',['procurement.read','procurement.write','quotes.write','quotes.read',
-            'orders.read','orders.write','inventory.read','inventory.write']);
+            'orders.read','orders.write','inventory.read','inventory.write','invoices.read']);
         $approver=$this->actor($company,'batch-approver',['procurement.read','inventory.approve']);
         $partner=$this->partner($company);
         $unit=DB::table('units_of_measure')->insertGetId(['company_id'=>$company->id,'code'=>'SYN-KOS','name'=>'Synthetic unit']);
@@ -767,6 +767,24 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->denied(fn()=>$s->qaDocumentBatch(...[...$pending,'preview']));
         $this->assertTrue($s->qaDocumentBatch(...[...$a,'apply',$p['snapshot']])['qaLedgerChanged']);
         $this->assertTrue($s->qaDocumentBatch(...[...$a,'apply',$p['snapshot']])['replayed']);
+        $c=$company->id;$actor=$writer->id;
+        $doc=DB::table('documents')->insertGetId(['company_id'=>$c,'uploaded_by'=>$actor,'kind'=>'synthetic_purchase_invoice',
+            'original_name'=>'synthetic-only.pdf','mime_type'=>'application/pdf','size_bytes'=>1,'sha256'=>hash('sha256','synthetic purchase fixture'),
+            'storage_disk'=>'synthetic','storage_path'=>'synthetic-only/no-real-file']);
+        $invoice=DB::table('incoming_invoices')->insertGetId(['company_id'=>$c,'document_id'=>$doc,'partner_id'=>$partner,
+            'invoice_number'=>'SYN-PUR-INV-101','issue_date'=>'2026-11-20','due_date'=>'2026-11-30',
+            'source_type'=>'synthetic_purchase_qa','status'=>'synthetic_purchase_review','net_amount'=>165,'tax_amount'=>31.30,'gross_amount'=>196.30]);
+        DB::table('incoming_invoice_lines')->insert([
+            ['incoming_invoice_id'=>$invoice,'line_no'=>1,'description'=>'Synthetic purchase invoice line','quantity'=>10,
+                'unit_price'=>12.50,'net_amount'=>125,'tax_rate'=>22,'tax_amount'=>27.50,'gross_amount'=>152.50],
+            ['incoming_invoice_id'=>$invoice,'line_no'=>2,'description'=>'Synthetic purchase invoice line','quantity'=>5,
+                'unit_price'=>8,'net_amount'=>40,'tax_rate'=>9.5,'tax_amount'=>3.80,'gross_amount'=>43.80],
+        ]);
+        $match=app(\App\Application\Procurement\SyntheticPurchaseInvoiceMatch::class);
+        $partial=$match->match($c,$actor,$id,$invoice);
+        $this->assertSame('awaiting_receipts',$partial['status']);
+        $this->assertSame([4,2],array_column($partial['lines'],'receivedQuantity'));
+        $this->denied(fn()=>$match->match($c,$actor,$id,$invoice,'apply',$partial['snapshot']));
         $over=$a;$over[4]='2';$over[6]=[7,3];
         $this->denied(fn()=>$s->qaDocumentBatch(...[...$over,'preview']));
         $b=$a;$b[4]='2';$b[6]=[6,3];
@@ -776,6 +794,30 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame([4,2],$p2['previouslyReceived']);$this->assertSame([0,0],$p2['remaining']);
         $ap=$b;$ap[1]=$approver->id;$s->qaDocumentBatch(...[...$ap,'approve',$p2['snapshot']]);
         $s->qaDocumentBatch(...[...$b,'apply',$p2['snapshot']]);
+        $this->denied(fn()=>$match->match($c,$actor,$id,$invoice,'apply',$partial['snapshot']));
+        DB::table('incoming_invoice_lines')->where('incoming_invoice_id',$invoice)->where('line_no',1)->update(['quantity'=>5,'unit_price'=>25]);
+        $variance=$match->match($c,$actor,$id,$invoice);
+        $this->assertSame('variance',$variance['status']);
+        $this->assertSame(0,$variance['grossVarianceCents']);
+        $this->denied(fn()=>$match->match($c,$actor,$id,$invoice,'apply',$variance['snapshot']));
+        DB::table('incoming_invoice_lines')->where('incoming_invoice_id',$invoice)->where('line_no',1)->update(['quantity'=>10,'unit_price'=>12.50]);
+        $ready=$match->match($c,$actor,$id,$invoice);
+        $this->assertSame('matched',$ready['status']);$this->assertSame(19630,$ready['grossCents']);
+        $reader=$this->actor($company,'purchase-match-reader',['procurement.read','inventory.read','invoices.read']);
+        $other=Company::create(['name'=>'Synthetic purchase foreign','active'=>true]);
+        $outsider=$this->actor($other,'purchase-match-outsider',['procurement.read','procurement.write','inventory.read','invoices.read']);
+        $this->denied(fn()=>$match->match($c,$reader->id,$id,$invoice,'apply',$ready['snapshot']));
+        $this->denied(fn()=>$match->match($c,$outsider->id,$id,$invoice));
+        $matched=$match->match($c,$actor,$id,$invoice,'apply',$ready['snapshot']);
+        $this->assertFalse($matched['replayed']);$this->assertFalse($matched['postingAllowed']);
+        $this->assertTrue($match->match($c,$actor,$id,$invoice,'apply',$ready['snapshot'])['replayed']);
+        $this->assertDatabaseCount('purchase_invoice_matches',1);
+        $this->assertSame($matched['matchId'],$match->match($c,$reader->id,$id,$invoice)['matchId']);
+        DB::table('incoming_invoice_lines')->where('incoming_invoice_id',$invoice)->where('line_no',1)->update(['quantity'=>5,'unit_price'=>25]);
+        $this->denied(fn()=>$match->match($c,$actor,$id,$invoice));
+        DB::table('incoming_invoice_lines')->where('incoming_invoice_id',$invoice)->where('line_no',1)->update(['quantity'=>10,'unit_price'=>12.50]);
+        $this->assertDatabaseHas('incoming_invoices',['id'=>$invoice,'status'=>'synthetic_purchase_review','journal_id'=>null]);
+
         $this->assertTrue($s->qaDocumentBatch(...[...$a,'apply',$p['snapshot']])['replayed']);
         $extra=$a;$extra[4]='3';$this->denied(fn()=>$s->qaDocumentBatch(...[...$extra,'preview']));
         $q=$chain->createDraft($company->id,$writer->id,'quote',$partner,'101','2026-11-10','2026-11-30',
