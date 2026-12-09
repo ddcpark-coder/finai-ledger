@@ -879,6 +879,10 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame([16500,3130,0],array_column($preview['plan']['lines'],'debitCents'));
         $this->assertSame([0,0,19630],array_column($preview['plan']['lines'],'creditCents'));
         $this->denied(fn()=>$settlement->purchasePayable($c,$who,$id,$invoice,$asOf,'prepare',str_repeat('0',64)));
+        // Simulate a fresh browser session when changing identity. Sanctum's
+        // AuthenticateSession checks the previous user's password hash.
+        $this->flushSession();
+        \Illuminate\Support\Facades\Auth::forgetGuards();
         $this->actingAs($reviewer,'web')->withSession(['active_company_id'=>$c]);
         $prepared=$this->postJson($url.'/payable',['asOf'=>$asOf,'action'=>'prepare','snapshot'=>$preview['snapshot'],'confirmed'=>true])
             ->assertOk()->json('data');
