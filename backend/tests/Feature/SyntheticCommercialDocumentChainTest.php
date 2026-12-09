@@ -808,7 +808,12 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $outsider=$this->actor($other,'purchase-match-outsider',['procurement.read','procurement.write','inventory.read','invoices.read']);
         $this->denied(fn()=>$match->match($c,$reader->id,$id,$invoice,'apply',$ready['snapshot']));
         $this->denied(fn()=>$match->match($c,$outsider->id,$id,$invoice));
-        $matched=$match->match($c,$actor,$id,$invoice,'apply',$ready['snapshot']);
+        config(['sanctum.stateful'=>['localhost']]);
+        $this->withHeader('Origin','http://localhost');
+        $url='/api/companies/'.$c.'/demo/purchase-orders/'.$id.'/invoices/'.$invoice;
+        $this->actingAs($writer,'web')->withSession(['active_company_id'=>$c]);
+        $matched=$this->postJson($url.'/match',['snapshot'=>$ready['snapshot'],'confirmed'=>true])
+            ->assertOk()->json('data');
         $this->assertFalse($matched['replayed']);$this->assertFalse($matched['postingAllowed']);
         $this->assertTrue($match->match($c,$actor,$id,$invoice,'apply',$ready['snapshot'])['replayed']);
         $this->assertDatabaseCount('purchase_invoice_matches',1);
@@ -874,7 +879,9 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame([16500,3130,0],array_column($preview['plan']['lines'],'debitCents'));
         $this->assertSame([0,0,19630],array_column($preview['plan']['lines'],'creditCents'));
         $this->denied(fn()=>$settlement->purchasePayable($c,$who,$id,$invoice,$asOf,'prepare',str_repeat('0',64)));
-        $prepared=$settlement->purchasePayable($c,$who,$id,$invoice,$asOf,'prepare',$preview['snapshot']);
+        $this->actingAs($reviewer,'web')->withSession(['active_company_id'=>$c]);
+        $prepared=$this->postJson($url.'/payable',['asOf'=>$asOf,'action'=>'prepare','snapshot'=>$preview['snapshot'],'confirmed'=>true])
+            ->assertOk()->json('data');
         $this->assertSame('draft_prepared',$prepared['status']);
         $jid=$prepared['journalId'];
         $this->denied(fn()=>$settlement->purchasePayable($c,$who,$id,$invoice,$asOf,'prepare',$preview['snapshot']));
@@ -891,7 +898,8 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $posted=$settlement->purchasePayable($c,$who,$id,$invoice,$asOf);
         $this->assertSame('awaiting_open_item',$posted['status']);
         $this->denied(fn()=>$settlement->purchasePayable($c,$who,$id,$invoice,$asOf,'register',$prepared['snapshot']));
-        $opened=$settlement->purchasePayable($c,$who,$id,$invoice,$asOf,'register',$posted['snapshot']);
+        $opened=$this->postJson($url.'/payable',['asOf'=>$asOf,'action'=>'register','snapshot'=>$posted['snapshot'],'confirmed'=>true])
+            ->assertOk()->json('data');
         $this->assertSame('open',$opened['status']);$item=$opened['openItemId'];
         $this->assertSame(19630,$opened['remainingCents']);
         $this->denied(fn()=>$settlement->purchasePayable($c,$who,$id,$invoice,$asOf,'register',$posted['snapshot']));
