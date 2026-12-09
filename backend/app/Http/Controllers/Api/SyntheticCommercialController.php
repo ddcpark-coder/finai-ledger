@@ -249,4 +249,21 @@ final class SyntheticCommercialController
             'Content-Disposition'=>'attachment; filename="synthetic-archive-'.$kind.'-'.$documentId.'.pdf"',
             'Cache-Control'=>'private, no-store','X-Content-Type-Options'=>'nosniff']);
     }
+
+    public function adjustmentWorkflow(Request $request,int $companyId,int $documentId,
+        \App\Application\Documents\SyntheticCommercialAdjustmentPlans $plans): JsonResponse
+    {
+        $actor=$this->actor($request,$companyId);
+        abort_unless(\App\Application\CRM\CrmQaDatabase::allowed() &&
+            config('finai.synthetic_commercial_adjustment_plans_enabled',false) &&
+            config('finai.synthetic_open_item_settlement_enabled',false),404);
+        if ($request->isMethod('GET')) {
+            abort_unless(count($request->all())===0,422);
+            return $this->reply(fn()=>$plans->journalWorkflow($companyId,$actor,$documentId));
+        }
+        $input=$request->validate(['action'=>['required','in:prepare,approve'],
+            'snapshot'=>['required','string','regex:/^[a-f0-9]{64}$/D'],'confirmed'=>['required','accepted']]);
+        abort_unless(count($request->all())===3,422);
+        return $this->reply(fn()=>$plans->journalWorkflow($companyId,$actor,$documentId,$input['action'],$input['snapshot']));
+    }
 }
