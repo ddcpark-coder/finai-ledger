@@ -1945,6 +1945,9 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         config(['finai.synthetic_document_vault_enabled'=>true]);
         $documentWriter=$this->actor($company,'adjustment-document-writer',['quotes.read','quotes.write','invoices.read','invoices.write','ledger.post']);
         $vault=app(\App\Application\Documents\SyntheticDocumentVault::class);
+        config(['sanctum.stateful'=>['localhost']]);
+        $this->withHeader('Origin','http://localhost');
+        $this->actingAs($documentWriter,'web')->withSession(['active_company_id'=>$c]);
         $fy=DB::table('fiscal_years')->insertGetId(['company_id'=>$c,'year'=>2026,'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31','status'=>'open']);
         $period=DB::table('accounting_periods')->insertGetId(['fiscal_year_id'=>$fy,'period_no'=>11,'starts_on'=>'2026-11-01','ends_on'=>'2026-11-30','status'=>'open']);
         $accounts=[];
@@ -1972,7 +1975,11 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
             $this->assertSame($index!==0,$before['requiresApproval']);
             $this->denied(fn()=>$plans->journalWorkflow($c,$reviewer->id,$eventId,'prepare',$before['snapshot']));
             $this->denied(fn()=>$plans->journalWorkflow($c,$documentWriter->id,$eventId,'prepare',str_repeat('0',64)));
-            $prepared=$plans->journalWorkflow($c,$documentWriter->id,$eventId,'prepare',$before['snapshot']);
+            $url='/api/companies/'.$c.'/demo/archive-evidence/adjustment_document/'.$eventId.'/workflow';
+            $this->getJson($url)->assertOk()->assertJsonPath('data.snapshot',$before['snapshot']);
+            $this->postJson($url,['action'=>'post','snapshot'=>$before['snapshot'],'confirmed'=>true])->assertUnprocessable();
+            $this->postJson($url,['action'=>'prepare','snapshot'=>$before['snapshot'],'confirmed'=>true,'amount'=>1])->assertUnprocessable();
+            $prepared=$this->postJson($url,['action'=>'prepare','snapshot'=>$before['snapshot'],'confirmed'=>true])->assertOk()->json('data');
             $jid=$prepared['evidence']['journalId'];
             $this->assertSame('draft_prepared',$prepared['evidence']['status']);
             $this->denied(fn()=>$plans->journalWorkflow($c,$documentWriter->id,$eventId,'prepare',$before['snapshot']));
@@ -2034,6 +2041,11 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
             $this->denied(fn()=>$plans->journalEvidence($c,$reviewer->id,$sourceKind,$sourceId,$ref));
             DB::table('journals')->where('id',$jid)->update(['posted_by'=>$poster->id]);
         }
+        $this->withSession(['active_company_id'=>$other->id])->getJson($url)->assertForbidden();
+        $this->withSession(['active_company_id'=>$c]);
+        config(['finai.synthetic_commercial_adjustment_plans_enabled'=>false]);
+        $this->getJson($url)->assertNotFound();
+        config(['finai.synthetic_commercial_adjustment_plans_enabled'=>true]);
         $this->assertDatabaseCount('journals',3);
         $this->assertDatabaseCount('synthetic_documents',3);
         $this->assertSame([],$vault->listMetadata($reviewer->id,$c));
