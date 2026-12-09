@@ -1955,6 +1955,27 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
             $code=(string)(5400+$k);
             $accounts[$type]=DB::table('accounts')->insertGetId(['company_id'=>$c,'code'=>$code,'name'=>'Synthetic account '.$code,'type'=>$type]);
         }
+        DB::table('accounts')->where('id',$accounts['synthetic_receivable'])->update(['requires_open_item'=>true]);
+        foreach (['2026_12_04_000001_create_qa_open_item_allocations.php',
+            '2026_12_04_000002_create_qa_open_item_reversals.php'] as $migration)
+            $this->artisan('migrate',['--path'=>'tests/fixtures/settlement-migrations/'.$migration,'--force'=>true])->assertExitCode(0);
+        $originalJournal=DB::table('journals')->insertGetId(['company_id'=>$c,'fiscal_year_id'=>$fy,'accounting_period_id'=>$period,
+            'number'=>'SYN-INV-6201','document_ref'=>'SYN-ADJ-SOURCE-'.$iid,'posting_date'=>'2026-11-12',
+            'description'=>'Synthetic isolated journal','status'=>'draft','created_by'=>$documentWriter->id]);
+        $receivableEntry=DB::table('journal_entries')->insertGetId(['journal_id'=>$originalJournal,'line_no'=>1,
+            'account_id'=>$accounts['synthetic_receivable'],'debit'=>671.11,'credit'=>0,
+            'counterparty_ref'=>'SYN-PART-'.$partner,'open_item_ref'=>'SYN-OI-'.$iid]);
+        DB::table('journal_entries')->insert([
+            ['journal_id'=>$originalJournal,'line_no'=>2,'account_id'=>$accounts['synthetic_revenue'],'debit'=>0,'credit'=>550.09],
+            ['journal_id'=>$originalJournal,'line_no'=>3,'account_id'=>$accounts['synthetic_vat_output'],'debit'=>0,'credit'=>121.02],
+        ]);
+        app(\App\Application\Accounting\PostJournal::class)->execute($originalJournal,$poster->id);
+        $item=DB::table('open_items')->insertGetId(['company_id'=>$c,'account_id'=>$accounts['synthetic_receivable'],
+            'source_journal_entry_id'=>$receivableEntry,'counterparty_ref'=>'SYN-PART-'.$partner,'reference'=>'SYN-OI-'.$iid,
+            'due_date'=>'2026-11-30','original_amount'=>671.11,'open_amount'=>671.11,'currency'=>'EUR','status'=>'open']);
+        $settlement=app(\App\Application\Accounting\SyntheticOpenItemSettlement::class);
+        $this->assertSame(67111,$settlement->ageing($c,$reviewer->id,[$item],'2026-11-12')['rows'][0]['remainingCents']);
+        $correctionEvents=[];
         foreach ([
             ['proforma_invoice',$pid,'SYN-PLAN-1','2026-11-12',30000],
             ['issued_invoice',$iid,'SYN-PLAN-3','2026-11-15',33554],
@@ -2040,17 +2061,56 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
             DB::table('journals')->where('id',$jid)->update(['posted_by'=>$a]);
             $this->denied(fn()=>$plans->journalEvidence($c,$reviewer->id,$sourceKind,$sourceId,$ref));
             DB::table('journals')->where('id',$jid)->update(['posted_by'=>$poster->id]);
+            if ($index===0) {
+                $this->denied(fn()=>$settlement->applyReceivableCorrection($c,$documentWriter->id,$item,$eventId));
+            } else {
+                $correctionEvents[]=$eventId;
+                $p=$settlement->applyReceivableCorrection($c,$reviewer->id,$item,$eventId);
+                $this->denied(fn()=>$settlement->applyReceivableCorrection($c,$reviewer->id,$item,$eventId,'apply',$p['snapshot']));
+                $this->denied(fn()=>$settlement->applyReceivableCorrection($c,$outsider->id,$item,$eventId));
+                $this->denied(fn()=>$settlement->applyReceivableCorrection($c,$documentWriter->id,$item,$eventId,'apply',str_repeat('0',64)));
+                $creditEntry=(int)DB::table('journal_entries')->where('journal_id',$jid)->where('account_id',$accounts['synthetic_receivable'])->value('id');
+                $this->denied(fn()=>$settlement->paymentReconciliation($c,$reviewer->id,[$creditEntry]));
+                if ($index===2) {
+                    // A genuine synthetic payment competes for the same remaining capacity.
+                    $payment=DB::table('journals')->insertGetId(['company_id'=>$c,'fiscal_year_id'=>$fy,'accounting_period_id'=>$period,
+                        'number'=>'SYN-PAY-6201','posting_date'=>'2026-11-15','description'=>'Synthetic isolated journal','status'=>'draft','created_by'=>$poster->id]);
+                    DB::table('journal_entries')->insert(['journal_id'=>$payment,'line_no'=>1,'account_id'=>$accounts['synthetic_bank'],'debit'=>335.58,'credit'=>0]);
+                    $paymentEntry=DB::table('journal_entries')->insertGetId(['journal_id'=>$payment,'line_no'=>2,
+                        'account_id'=>$accounts['synthetic_receivable'],'debit'=>0,'credit'=>335.58,'counterparty_ref'=>'SYN-PART-'.$partner]);
+                    $posting->execute($payment,$poster->id);
+                    $this->denied(fn()=>$settlement->allocate($c,$reviewer->id,$item,$paymentEntry,33558,'SYN-SET-6201','preview'));
+                    $allocation=$settlement->allocate($c,$reviewer->id,$item,$paymentEntry,1,'SYN-SET-6201','preview');
+                    $settlement->allocate($c,$reviewer->id,$item,$paymentEntry,1,'SYN-SET-6201','apply',$allocation['snapshot']);
+                    $this->denied(fn()=>$settlement->applyReceivableCorrection($c,$documentWriter->id,$item,$eventId,'apply',$p['snapshot']));
+                    $reversal=$settlement->reverseAllocation($c,$reviewer->id,'SYN-SET-6201','SYN-REV-6201','2026-11-15',$fy,$period,'preview');
+                    $settlement->reverseAllocation($c,$reviewer->id,'SYN-SET-6201','SYN-REV-6201','2026-11-15',$fy,$period,'apply',$reversal['snapshot']);
+                    $p=$settlement->applyReceivableCorrection($c,$documentWriter->id,$item,$eventId);
+                }
+                $applied=$settlement->applyReceivableCorrection($c,$documentWriter->id,$item,$eventId,'apply',$p['snapshot']);
+                $this->assertTrue($applied['applied']);
+                $this->assertSame($index===1?33557:0,$applied['remainingAfterCents']);
+                $this->assertSame($applied['remainingAfterCents'],$settlement->ageing($c,$reviewer->id,[$item],$date)['rows'][0]['remainingCents']);
+                $this->denied(fn()=>$settlement->applyReceivableCorrection($c,$documentWriter->id,$item,$eventId,'apply',$p['snapshot']));
+            }
+
         }
         $this->withSession(['active_company_id'=>$other->id])->getJson($url)->assertForbidden();
         $this->withSession(['active_company_id'=>$c]);
         config(['finai.synthetic_commercial_adjustment_plans_enabled'=>false]);
         $this->getJson($url)->assertNotFound();
         config(['finai.synthetic_commercial_adjustment_plans_enabled'=>true]);
-        $this->assertDatabaseCount('journals',3);
+        $this->assertDatabaseCount('journals',5);
         $this->assertDatabaseCount('synthetic_documents',3);
         $this->assertSame([],$vault->listMetadata($reviewer->id,$c));
         $this->assertDatabaseCount('issued_invoices',3);
-        $this->assertDatabaseCount('open_items',0);
+        $this->assertDatabaseCount('open_items',1);
+        $this->assertSame(2,DB::table('audit_logs')->where('event_type','synthetic_adjustment.receivable_applied')->count());
+        $this->assertSame(0,$settlement->ageing($c,$reviewer->id,[$item],'2026-11-30')['rows'][0]['remainingCents']);
+        $this->denied(fn()=>$settlement->ageing($c,$reviewer->id,[$item],'2026-11-15'));
+        DB::table('journal_entries')->where('id',$receivableEntry)->update(['counterparty_ref'=>'SYN-PART-999']);
+        $this->denied(fn()=>$settlement->ageing($c,$reviewer->id,[$item],'2026-11-30'));
+        DB::table('journal_entries')->where('id',$receivableEntry)->update(['counterparty_ref'=>'SYN-PART-'.$partner]);
         $this->denied(fn()=>$plans->journalEvidence($c,$outsider->id,'issued_invoice',$iid,'SYN-PLAN-3'));
         $this->denied(fn()=>$plans->journalEvidence($c,$reviewer->id,'issued_invoice',$iid,'SYN-PLAN-6'));
         DB::table('delivery_note_lines')->where('delivery_note_id',$d['documentId'])->where('line_no',1)->update(['quantity'=>4]);
