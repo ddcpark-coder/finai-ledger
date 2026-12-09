@@ -1685,4 +1685,74 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertDatabaseCount('invoice_deliveries',0);
         $this->assertDatabaseHas('issued_invoices',['id'=>$iid,'status'=>'issued','journal_id'=>null,'sent_at'=>null,'paid_at'=>null]);
     }
+
+    public function test_source_bound_adjustment_and_recurring_plans(): void
+    {
+        config(['finai.synthetic_commercial_adjustment_plans_enabled'=>true,'finai.synthetic_issued_invoice_policy_enabled'=>true]);
+        $company=Company::create(['name'=>'Synthetic adjustment plans','active'=>true]);
+        $other=Company::create(['name'=>'Synthetic adjustment foreign','active'=>true]);
+        $writer=$this->actor($company,'plan-writer',['quotes.read','quotes.write','orders.read','orders.write','invoices.read','invoices.write']);
+        $reader=$this->actor($company,'plan-reader',['quotes.read','invoices.read']);
+        $outsider=$this->actor($other,'plan-outsider',['quotes.read','quotes.write','invoices.read','invoices.write']);
+        $c=$company->id;$a=$writer->id;$partner=$this->partner($company);
+        DB::table('company_document_approval_policies')->insert(['company_id'=>$c,'default_mode'=>'direct','overrides'=>'{}','version'=>1]);
+        DB::table('invoice_sequences')->insert(['company_id'=>$c,'key'=>'sales_invoice','year'=>2026,'prefix'=>'SYN-OUT-','next_number'=>1,'padding'=>4]);
+        $s=app(SyntheticCommercialDocumentChain::class);
+        $invoices=app(\App\Application\IssuedInvoices\SyntheticPolicyInvoiceIssue::class);
+        $plans=app(\App\Application\Documents\SyntheticCommercialAdjustmentPlans::class);
+        // 3 x 0.03 EUR: total VAT 0.02 EUR, not three independently rounded cents.
+        $items=[['quantity'=>3,'unitCents'=>3,'taxPermille'=>220],['quantity'=>2,'unitCents'=>27500,'taxPermille'=>220]];
+        $q=$s->createDraft($c,$a,'quote',$partner,'521','2026-11-10','2026-11-30',$items);
+        $s->release($c,$a,'quote',$q['documentId'],$q['snapshot']);
+        $s->simulateCustomerAcceptance($c,$a,$q['documentId']);
+        $pf=$s->deriveDraft($c,$a,'proforma_invoice',$q['documentId'],'2026-11-11');
+        $s->release($c,$a,'proforma_invoice',$pf['documentId'],$pf['snapshot']);
+        $pid=$pf['documentId'];
+        $advance=['kind'=>'advance','date'=>'2026-11-12','grossCents'=>30000];
+        $preview=$plans->plan($c,$reader->id,'proforma_invoice',$pid,'SYN-PLAN-1',$advance);
+        $this->assertSame(37111,$preview['capacity']['remainingAdvanceCents']);
+        $this->assertFalse($preview['result']['paymentConfirmed']);
+        $this->denied(fn()=>$plans->plan($c,$reader->id,'proforma_invoice',$pid,'SYN-PLAN-1',$advance,'apply',$preview['snapshot']));
+        $this->denied(fn()=>$plans->plan($c,$outsider->id,'proforma_invoice',$pid,'SYN-PLAN-1',$advance));
+        $saved=$plans->plan($c,$a,'proforma_invoice',$pid,'SYN-PLAN-1',$advance,'apply',$preview['snapshot']);
+        $this->assertFalse($saved['invoiceCreated']);
+        $this->assertTrue($plans->plan($c,$a,'proforma_invoice',$pid,'SYN-PLAN-1',$advance,'apply',$preview['snapshot'])['replayed']);
+        $this->denied(fn()=>$plans->plan($c,$a,'proforma_invoice',$pid,'SYN-PLAN-2',array_replace($advance,['grossCents'=>37112])));
+        $this->denied(fn()=>$plans->plan($c,$a,'proforma_invoice',$pid,'SYN-PLAN-2',array_replace($advance,['date'=>'2026-12-01'])));
+        $o=$s->deriveDraft($c,$a,'sales_order',$q['documentId'],'2026-11-11');
+        $s->release($c,$a,'sales_order',$o['documentId'],$o['snapshot']);
+        $d=$s->deriveDraft($c,$a,'delivery_note',$o['documentId'],'2026-11-12');
+        $s->release($c,$a,'delivery_note',$d['documentId'],$d['snapshot']);
+        $draft=$invoices->createFromDelivery($c,$a,$d['documentId'],'SYN-OUT-521','2026-11-12','2026-11-30');
+        $iid=$draft['invoiceId'];
+        $credit=['kind'=>'credit','date'=>'2026-11-15','quantities'=>[1,1]];
+        $this->denied(fn()=>$plans->plan($c,$a,'issued_invoice',$iid,'SYN-PLAN-3',$credit));
+        $invoices->issue($c,$iid,$a,$draft['snapshot']);
+        $first=$plans->plan($c,$reader->id,'issued_invoice',$iid,'SYN-PLAN-3',$credit);
+        $this->assertSame(-33554,$first['result']['grossCents']);
+        $return=['kind'=>'return','date'=>'2026-11-16','quantities'=>[2,1]];
+        $stale=$plans->plan($c,$a,'issued_invoice',$iid,'SYN-PLAN-4',$return);
+        $first=$plans->plan($c,$a,'issued_invoice',$iid,'SYN-PLAN-3',$credit,'apply',$first['snapshot']);
+        $this->denied(fn()=>$plans->plan($c,$a,'issued_invoice',$iid,'SYN-PLAN-4',$return,'apply',$stale['snapshot']));
+        $second=$plans->plan($c,$a,'issued_invoice',$iid,'SYN-PLAN-4',$return);
+        $second=$plans->plan($c,$a,'issued_invoice',$iid,'SYN-PLAN-4',$return,'apply',$second['snapshot']);
+        $this->assertSame(-67111,$first['result']['grossCents']+$second['result']['grossCents']);
+        $this->assertSame(-12102,$first['result']['taxCents']+$second['result']['taxCents']);
+        $this->assertSame([0,0],$second['capacity']['remainingQuantities']);
+        $this->assertFalse($second['result']['stockMovementAllowed']);
+        $this->denied(fn()=>$plans->plan($c,$a,'issued_invoice',$iid,'SYN-PLAN-5',$credit));
+        $recurring=['kind'=>'recurring','date'=>'2027-01-31','months'=>3];
+        $schedule=$plans->plan($c,$a,'issued_invoice',$iid,'SYN-PLAN-6',$recurring);
+        $schedule=$plans->plan($c,$a,'issued_invoice',$iid,'SYN-PLAN-6',$recurring,'apply',$schedule['snapshot']);
+        $this->assertSame(['2027-01-31','2027-02-28','2027-03-31'],$schedule['result']['dates']);
+        $this->assertSame(67111,$schedule['result']['perOccurrenceGrossCents']);
+        $this->assertFalse($schedule['result']['schedulerEnabled']);
+        $this->denied(fn()=>$plans->plan($c,$a,'issued_invoice',$iid,'SYN-PLAN-7',$recurring));
+        $this->assertDatabaseCount('issued_invoices',1);
+        $this->assertDatabaseCount('journals',0);
+        $this->assertDatabaseCount('invoice_deliveries',0);
+        $this->assertSame(4,DB::table('audit_logs')->where('event_type','synthetic_commercial.plan_saved')->count());
+        DB::table('delivery_note_lines')->where('delivery_note_id',$d['documentId'])->where('line_no',1)->update(['quantity'=>4]);
+        $this->denied(fn()=>$plans->plan($c,$a,'issued_invoice',$iid,'SYN-PLAN-6',$recurring));
+    }
 }
