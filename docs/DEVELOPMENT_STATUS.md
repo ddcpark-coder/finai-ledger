@@ -463,3 +463,6 @@ Explicit preparation of balanced synthetic draft after confirmed three-way match
 
 ## Package 09 — R62 accepted; R63 candidate
 #335 7/7 CI PASS, merged ab2e535973965cf577d2e78fbfd4931f462bcc66. R63 candidate: verified imported synthetic inflow linked to one managed posted advance, separate bank overview status, uniform-rate cumulative proportional tax control, guarded API and DMS panel. Exact-head CI pending. No new fiscal document, actual tax posting, bank confirmation, final invoice allocation or hosted migrations. 3/5 package 09 criteria accepted; 8/20 packages overall. Windows/mobile R60 scope unchanged; independent native/offline advance execution open. See docs/academy/r63-advance-bank-tax-evidence.md.
+
+## Package 09 — R63 accepted; R64 candidate
+#336 7/7 CI PASS, merged a293047c1ca88477032a589544920a1c1aff6228. R64 candidate: managed return tied to complete original delivery and applied multi-line stock issue, exact original value restoration to same QA locations, separate receipt approval, guarded DMS API/client and targeted tests. No real inventory or ledger posting. Exact-head CI pending. 3/5 package 09 criteria accepted; 8/20 packages overall. VAT/final invoice advance allocation, reversal/year-end, and integrated platform acceptance open. Windows/mobile R60 scope unchanged. See docs/academy/r64-source-bound-stock-return-qa.md.
