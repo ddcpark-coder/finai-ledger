@@ -1127,4 +1127,23 @@ final class SyntheticOpenItemSettlement
             return $this->purchasePayable($company,$actor,$orderId,$invoiceId,$asOf);
         });
     }
+
+    /** Called inside PostJournal before any status or posting-audit write. */
+    public function assertPurchasePostingAllowed(object $journal,int $actor): void
+    {
+        $this->require(\App\Application\CRM\CrmQaDatabase::allowed() &&
+            config('finai.synthetic_open_item_settlement_enabled',false) &&
+            $journal->status==='draft' && $actor!==(int)$journal->created_by &&
+            preg_match('/^SYN-PUR-MATCH-([1-9][0-9]{0,11})$/D',(string)$journal->document_ref,$m)===1);
+        $company=(int)$journal->company_id;
+        $match=DB::table('purchase_invoice_matches as m')
+            ->join('purchase_orders as p','p.id','=','m.purchase_order_id')
+            ->join('incoming_invoices as i','i.id','=','m.incoming_invoice_id')
+            ->where('m.id',(int)$m[1])->where('p.company_id',$company)->where('i.company_id',$company)
+            ->where('m.status','synthetic_matched')->first(['m.purchase_order_id','m.incoming_invoice_id']);
+        $this->require($match!==null);
+        $proof=$this->purchasePayable($company,$actor,(int)$match->purchase_order_id,(int)$match->incoming_invoice_id,
+            $journal->posting_date);
+        $this->require($proof['status']==='draft_prepared' && $proof['journalId']===(int)$journal->id);
+    }
 }
