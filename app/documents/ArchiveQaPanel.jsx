@@ -3,6 +3,7 @@ import {useEffect,useRef,useState} from "react";
 import {archiveQaAvailable,archiveKinds,createArchiveQaClient} from "./archiveQaClient.mjs";
 export default function ArchiveQaPanel({companyId}){
  const [enabled,setEnabled]=useState(false),[kind,setKind]=useState("purchase_order"),[id,setId]=useState(""),[result,setResult]=useState(null),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false);
+ const [itemId,setItemId]=useState("");
  const mounted=useRef(false),pending=useRef(false);
  useEffect(()=>{mounted.current=true;setEnabled(archiveQaAvailable());return()=>{mounted.current=false}},[]);
  const clear=()=>{setResult(null);setNotice("")};
@@ -11,7 +12,10 @@ export default function ArchiveQaPanel({companyId}){
   pending.current=true;setBusy(true);setNotice("");const previous=result;setResult(null);
   try{
    const api=createArchiveQaClient(),args=[Number(companyId),kind,Number(id)];
-   if(["workflow","prepare","approve"].includes(action)){
+   if(["correction","confirmCorrection"].includes(action)){
+    const next=action==="correction"?await api.correction(Number(companyId),Number(id),Number(itemId)):await api.confirmCorrection(Number(companyId),Number(id),Number(itemId),previous);
+    if(mounted.current)setResult(next);
+   }else if(["workflow","prepare","approve"].includes(action)){
     const next=action==="workflow"?await api.workflow(Number(companyId),Number(id)):await api.confirmWorkflow(Number(companyId),Number(id),action,previous);
     if(mounted.current)setResult(next);
    }else if(action==="download"){
@@ -38,6 +42,17 @@ export default function ArchiveQaPanel({companyId}){
   </div>
   <button type="button" className="secondary" disabled={busy||!Number.isSafeInteger(Number(id))||Number(id)<1} onClick={()=>run("preview")}>Preveri dokazilo</button>
   {kind==="adjustment_document"&&<button type="button" className="secondary" disabled={busy||!Number.isSafeInteger(Number(id))||Number(id)<1} onClick={()=>run("workflow")}>Preglej potek odobritve</button>}
+  {kind==="adjustment_document"&&<div style={{marginTop:12}}>
+   <label>ID odprte terjatve<input style={field} type="number" min="1" step="1" value={itemId} disabled={busy} onChange={e=>{setItemId(e.target.value);clear()}}/></label>
+   <button type="button" className="secondary" disabled={busy||!Number.isSafeInteger(Number(id))||Number(id)<1||!Number.isSafeInteger(Number(itemId))||Number(itemId)<1} onClick={()=>run("correction")}>Preveri povezavo korekcije s terjatvijo</button>
+  </div>}
+  {result?.target&&<div role="status" style={{marginTop:12}}>
+   <strong>{result.applied?"Korekcija povezana":"Predogled korekcije"}</strong>
+   <p>Terjatev #{result.target.itemId} · račun #{result.target.invoiceId}</p>
+   <p>Pred: {(result.remainingBeforeCents/100).toLocaleString("sl-SI",{style:"currency",currency:"EUR"})} · korekcija: {(result.target.amountCents/100).toLocaleString("sl-SI",{style:"currency",currency:"EUR"})} · po: {(result.remainingAfterCents/100).toLocaleString("sl-SI",{style:"currency",currency:"EUR"})}</p>
+   {!result.applied&&<button type="button" className="primary" disabled={busy} onClick={()=>run("confirmCorrection")}>Potrdi zmanjšanje sintetične terjatve</button>}
+   <p style={{fontSize:12,color:"var(--muted)"}}>Ne ustvari bančnega plačila ali dodatne temeljnice.</p>
+  </div>}
   {result?.evidence&&<div role="status" style={{marginTop:12}}>
    <strong>{{advance:"Avans",credit:"Dobropis",return:"Vračilo"}[result.kind]} · {{awaiting_journal:"Čaka na pripravo",draft_prepared:"Pripravljena temeljnica",matched_synthetic_journal:"Preverjena sintetična knjižba"}[result.evidence.status]}</strong>
    <p>{result.requiresApproval?(result.approved?"Odobreno":"Zahtevana neodvisna odobritev"):"Neposredni režim"} · politika v{result.policy.version}</p>
@@ -47,7 +62,7 @@ export default function ArchiveQaPanel({companyId}){
    {result.evidence.status==="draft_prepared"&&result.requiresApproval&&!result.approved&&<button type="button" className="primary" disabled={busy} onClick={()=>run("approve")}>Odobri prikazani osnutek</button>}
    <p style={{fontSize:12,color:"var(--muted)"}}>Knjiženje in plačilo nista dostopna prek tega prikaza. Potrebne so ustrezne pravice.</p>
   </div>}
-  {result&&!result.evidence&&<div role="status" style={{marginTop:12}}>
+  {result&&!result.evidence&&!result.target&&<div role="status" style={{marginTop:12}}>
    <p>{result.archiveId===null?"Pripravljeno za arhiv":"Arhiv #"+result.archiveId} · {result.sizeBytes} B</p>
    <p style={{overflowWrap:"anywhere",fontSize:11}}>SHA256: {result.sha256}</p>
    {result.archiveId===null?<button type="button" className="primary" disabled={busy} onClick={()=>run("confirm")}>Potrdi šifrirani arhiv</button>:<button type="button" className="secondary" disabled={busy} onClick={()=>run("download")}>Prenesi preverjeni QA PDF</button>}
