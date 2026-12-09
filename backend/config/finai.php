@@ -48,4 +48,6 @@ return [
     'synthetic_ledger_reports_enabled' => (bool) env('FINAI_SYNTHETIC_LEDGER_REPORTS_ENABLED', false),
     // R3: policy-aware outgoing invoice pilot, no public route.
     'synthetic_issued_invoice_policy_enabled' => (bool) env('FINAI_SYNTHETIC_ISSUED_INVOICE_POLICY_ENABLED', false),
+    // Isolated QA planning only; no actual invoices, credits, refunds or schedules.
+    'synthetic_commercial_adjustment_plans_enabled' => false,
 ];
