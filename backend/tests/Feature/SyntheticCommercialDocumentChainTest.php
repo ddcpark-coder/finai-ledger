@@ -1857,7 +1857,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $reader=$this->actor($company,'plan-reader',['quotes.read','invoices.read']);
         $outsider=$this->actor($other,'plan-outsider',['quotes.read','quotes.write','invoices.read','invoices.write']);
         $c=$company->id;$a=$writer->id;$partner=$this->partner($company);
-        DB::table('company_document_approval_policies')->insert(['company_id'=>$c,'default_mode'=>'direct','overrides'=>'{}','version'=>1]);
+        DB::table('company_document_approval_policies')->insert(['company_id'=>$c,'default_mode'=>'direct','overrides'=>'{"credit_note":"approval_required"}','version'=>1]);
         DB::table('invoice_sequences')->insert(['company_id'=>$c,'key'=>'sales_invoice','year'=>2026,'prefix'=>'SYN-OUT-','next_number'=>1,'padding'=>4]);
         $s=app(SyntheticCommercialDocumentChain::class);
         $invoices=app(\App\Application\IssuedInvoices\SyntheticPolicyInvoiceIssue::class);
@@ -1939,10 +1939,15 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         config(['finai.synthetic_open_item_settlement_enabled'=>true]);
         $this->denied(fn()=>$plans->journalEvidence($c,$a,'proforma_invoice',$pid,'SYN-PLAN-1'));
         $reviewer=$this->actor($company,'plan-ledger-reviewer',['quotes.read','invoices.read','ledger.post']);
-        $poster=$this->actor($company,'plan-ledger-poster',['ledger.post']);
+        $poster=$this->actor($company,'plan-ledger-poster',['ledger.post','quotes.read','invoices.read']);
+        $approver=$this->actor($company,'adjustment-approver',['ledger.post','quotes.read','invoices.read','invoices.approve']);
+        $unscopedPoster=$this->actor($company,'adjustment-unscoped-poster',['ledger.post']);
         config(['finai.synthetic_document_vault_enabled'=>true]);
         $documentWriter=$this->actor($company,'adjustment-document-writer',['quotes.read','quotes.write','invoices.read','invoices.write','ledger.post']);
         $vault=app(\App\Application\Documents\SyntheticDocumentVault::class);
+        config(['sanctum.stateful'=>['localhost']]);
+        $this->withHeader('Origin','http://localhost');
+        $this->actingAs($documentWriter,'web')->withSession(['active_company_id'=>$c]);
         $fy=DB::table('fiscal_years')->insertGetId(['company_id'=>$c,'year'=>2026,'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31','status'=>'open']);
         $period=DB::table('accounting_periods')->insertGetId(['fiscal_year_id'=>$fy,'period_no'=>11,'starts_on'=>'2026-11-01','ends_on'=>'2026-11-30','status'=>'open']);
         $accounts=[];
@@ -1966,15 +1971,35 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
                 2=>[['synthetic_revenue',27506,0,null],['synthetic_vat_output',6051,0,null],['synthetic_receivable',0,33557,'SYN-PART-'.$partner]],
             };
             $this->assertSame($independent,array_map(fn($l)=>[$l['accountType'],$l['debitCents'],$l['creditCents'],$l['counterparty']],$evidence['expectedLines']));
-            $jid=DB::table('journals')->insertGetId(['company_id'=>$c,'fiscal_year_id'=>$fy,'accounting_period_id'=>$period,
-                'number'=>'SYN-ADJ-'.($index+541),'document_ref'=>$evidence['documentRef'],'posting_date'=>$date,
-                'description'=>'Synthetic isolated journal','status'=>'draft','created_by'=>$poster->id]);
-            foreach ($evidence['expectedLines'] as $n=>$line) {
-                DB::table('journal_entries')->insert(['journal_id'=>$jid,'line_no'=>$n+1,'account_id'=>$accounts[$line['accountType']],
-                    'debit'=>$line['debitCents']/100,'credit'=>$line['creditCents']/100,'counterparty_ref'=>$line['counterparty']]);
-            }
+            $before=$plans->journalWorkflow($c,$reviewer->id,$eventId);
+            $this->assertSame($index!==0,$before['requiresApproval']);
+            $this->denied(fn()=>$plans->journalWorkflow($c,$reviewer->id,$eventId,'prepare',$before['snapshot']));
+            $this->denied(fn()=>$plans->journalWorkflow($c,$documentWriter->id,$eventId,'prepare',str_repeat('0',64)));
+            $url='/api/companies/'.$c.'/demo/archive-evidence/adjustment_document/'.$eventId.'/workflow';
+            $this->getJson($url)->assertOk()->assertJsonPath('data.snapshot',$before['snapshot']);
+            $this->postJson($url,['action'=>'post','snapshot'=>$before['snapshot'],'confirmed'=>true])->assertUnprocessable();
+            $this->postJson($url,['action'=>'prepare','snapshot'=>$before['snapshot'],'confirmed'=>true,'amount'=>1])->assertUnprocessable();
+            $prepared=$this->postJson($url,['action'=>'prepare','snapshot'=>$before['snapshot'],'confirmed'=>true])->assertOk()->json('data');
+            $jid=$prepared['evidence']['journalId'];
+            $this->assertSame('draft_prepared',$prepared['evidence']['status']);
+            $this->denied(fn()=>$plans->journalWorkflow($c,$documentWriter->id,$eventId,'prepare',$before['snapshot']));
             $this->denied(fn()=>$plans->journalEvidence($c,$reviewer->id,$sourceKind,$sourceId,$ref));
-            app(\App\Application\Accounting\PostJournal::class)->execute($jid,$poster->id);
+            $posting=app(\App\Application\Accounting\PostJournal::class);
+            $this->denied(fn()=>$posting->execute($jid,$documentWriter->id));
+            $this->denied(fn()=>$posting->execute($jid,$unscopedPoster->id));
+            if ($index!==0) {
+                $this->denied(fn()=>$posting->execute($jid,$poster->id));
+                $this->denied(fn()=>$plans->journalWorkflow($c,$reviewer->id,$eventId,'approve',$prepared['snapshot']));
+                $approved=$plans->journalWorkflow($c,$approver->id,$eventId,'approve',$prepared['snapshot']);
+                $this->assertTrue($approved['approved']);
+                $this->denied(fn()=>$plans->journalWorkflow($c,$approver->id,$eventId,'approve',$prepared['snapshot']));
+            }
+            DB::table('journal_entries')->where('journal_id',$jid)->where('line_no',1)->update(['counterparty_ref'=>'SYN-PART-999']);
+            $this->denied(fn()=>$posting->execute($jid,$poster->id));
+            DB::table('journal_entries')->where('journal_id',$jid)->where('line_no',1)->update(['counterparty_ref'=>null]);
+            $this->assertDatabaseHas('journals',['id'=>$jid,'status'=>'draft','posted_by'=>null]);
+            $posting->execute($jid,$poster->id);
+            $this->assertSame('matched_synthetic_journal',$plans->journalWorkflow($c,$reviewer->id,$eventId)['evidence']['status']);
             $matched=$plans->journalEvidence($c,$reviewer->id,$sourceKind,$sourceId,$ref);
             $this->assertSame('matched_synthetic_journal',$matched['status']);
             $this->assertSame($jid,$matched['journalId']);
@@ -2005,7 +2030,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
                 $vault->readCommercialArchive($c,$outsider->id,'adjustment_document',$eventId);
                 $this->fail('Foreign adjustment archive access.');
             } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {$this->assertSame(403,$e->getStatusCode());}
-            $this->denied(fn()=>$vault->readCommercialArchive($c,$poster->id,'adjustment_document',$eventId));
+            $this->denied(fn()=>$vault->readCommercialArchive($c,$unscopedPoster->id,'adjustment_document',$eventId));
 
             DB::table('journal_entries')->where('journal_id',$jid)->where('line_no',1)->update(['counterparty_ref'=>'SYN-PART-999']);
             $this->denied(fn()=>$plans->journalEvidence($c,$reviewer->id,$sourceKind,$sourceId,$ref));
@@ -2016,6 +2041,11 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
             $this->denied(fn()=>$plans->journalEvidence($c,$reviewer->id,$sourceKind,$sourceId,$ref));
             DB::table('journals')->where('id',$jid)->update(['posted_by'=>$poster->id]);
         }
+        $this->withSession(['active_company_id'=>$other->id])->getJson($url)->assertForbidden();
+        $this->withSession(['active_company_id'=>$c]);
+        config(['finai.synthetic_commercial_adjustment_plans_enabled'=>false]);
+        $this->getJson($url)->assertNotFound();
+        config(['finai.synthetic_commercial_adjustment_plans_enabled'=>true]);
         $this->assertDatabaseCount('journals',3);
         $this->assertDatabaseCount('synthetic_documents',3);
         $this->assertSame([],$vault->listMetadata($reviewer->id,$c));

@@ -14,12 +14,29 @@ function proof(d,c,k,n){
   d.adjustment.stockMovementAllowed===false&&d.adjustment.invoiceCreated===false&&d.adjustment.sent===false);
  return d;
 }
+function workflowProof(d,c,n){
+ const e=d?.evidence;
+ const cents=v=>Number.isSafeInteger(v)&&v>=0;
+ need(d?.companyId===c&&d.eventId===n&&d.syntheticOnly===true&&d.paymentAllowed===false&&d.postingAllowed===false&&
+  hash(d.snapshot)&&typeof d.requiresApproval==="boolean"&&typeof d.approved==="boolean"&&(!d.approved||d.requiresApproval)&&
+  ["advance","credit","return"].includes(d.kind)&&d.documentType===(d.kind==="advance"?"advance_invoice":"credit_note")&&
+  Number.isSafeInteger(d.policy?.version)&&d.policy.version>=0&&e?.companyId===c&&e.kind===d.kind&&e.syntheticOnly===true&&
+  e.documentRef==="SYN-ADJ-PLAN-"+n&&hash(e.planSnapshot)&&hash(e.snapshot)&&e.bankConfirmed===false&&e.taxFiled===false&&
+  e.stockMovementAllowed===false&&e.paymentAllowed===false&&e.postingAllowed===false&&e.invoiceCreated===false&&
+  cents(e.amountCents)&&e.amountCents>0&&["awaiting_journal","draft_prepared","matched_synthetic_journal"].includes(e.status)&&
+  (e.status==="awaiting_journal"?e.journalId===null&&e.journalFingerprint===null&&d.preparedSnapshot===null&&!d.approved:
+    id(e.journalId)&&hash(e.journalFingerprint)&&hash(d.preparedSnapshot))&&
+  (e.status!=="matched_synthetic_journal"||!d.requiresApproval||d.approved)&&
+  Array.isArray(e.expectedLines)&&[2,3].includes(e.expectedLines.length)&&e.expectedLines.every(l=>typeof l.accountType==="string"&&cents(l.debitCents)&&cents(l.creditCents)&&((l.debitCents>0)!==(l.creditCents>0)))&&
+  e.expectedLines.reduce((a,l)=>a+l.debitCents,0)===e.amountCents&&e.expectedLines.reduce((a,l)=>a+l.creditCents,0)===e.amountCents);
+ return d;
+}
 export function createArchiveQaClient({base=DMS_QA_BASE,origin=typeof location==="undefined"?"":location.origin,
  fetcher=globalThis.fetch,cookie=()=>typeof document==="undefined"?"":document.cookie,cryptoProvider=globalThis.crypto}={}){
  need(archiveQaAvailable(base,origin));
  const req=async(c,k,n,suffix="",body=null)=>{
   need(id(c)&&id(n)&&Object.hasOwn(archiveKinds,k)&&archiveQaAvailable(base,origin));
-  const headers={Accept:suffix?"application/pdf":"application/json","X-Requested-With":"XMLHttpRequest"};
+  const headers={Accept:suffix==="/pdf"?"application/pdf":"application/json","X-Requested-With":"XMLHttpRequest"};
   if(body){
    const csrf=await fetcher(origin+"/sanctum/csrf-cookie",{method:"GET",credentials:"include",cache:"no-store",redirect:"error",headers:{Accept:"application/json"}});
    need(csrf.ok);
@@ -37,6 +54,17 @@ export function createArchiveQaClient({base=DMS_QA_BASE,origin=typeof location==
    proof(p,c,k,n);need(p.archiveId===null);
    const d=proof((await (await req(c,k,n,"",{snapshot:p.snapshot,confirmed:true})).json()).data,c,k,n);
    need(id(d.archiveId)&&d.snapshot===p.snapshot&&d.sha256===p.sha256);return d;
+  },
+  async workflow(c,n){return workflowProof((await (await req(c,"adjustment_document",n,"/workflow")).json()).data,c,n);},
+  async confirmWorkflow(c,n,action,p){
+   workflowProof(p,c,n);
+   need((action==="prepare"&&p.evidence.status==="awaiting_journal")||
+    (action==="approve"&&p.evidence.status==="draft_prepared"&&p.requiresApproval&&!p.approved));
+   const d=workflowProof((await (await req(c,"adjustment_document",n,"/workflow",{action,snapshot:p.snapshot,confirmed:true})).json()).data,c,n);
+   need(d.kind===p.kind&&d.evidence.planSnapshot===p.evidence.planSnapshot&&d.evidence.status==="draft_prepared"&&
+    d.policy.version===p.policy.version&&d.requiresApproval===p.requiresApproval&&
+    (action==="prepare"?!d.approved:d.approved&&d.preparedSnapshot===p.preparedSnapshot&&d.evidence.journalId===p.evidence.journalId));
+   return d;
   },
   async pdf(c,k,n,p){
    proof(p,c,k,n);need(id(p.archiveId)&&cryptoProvider?.subtle);
