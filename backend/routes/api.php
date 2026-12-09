@@ -166,6 +166,11 @@ Route::middleware(['auth:web','verified',RequirePrivilegedTwoFactor::class,'thro
         [\App\Http\Controllers\Api\SyntheticJournalPreviewController::class, 'show'])
         ->whereNumber('companyId')->whereNumber('journalId');
 
+    // R64: restore only synthetic valuation positions from a proven original issue.
+    Route::match(['get','post'],'/companies/{companyId}/demo/archive-evidence/adjustment_document/{documentId}/stock-return',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'stockReturn'])
+        ->whereNumber('companyId')->whereNumber('documentId');
+
     // R63: synthetic advance bank evidence and tax control, no actual payment or tax filing.
     Route::match(['get','post'],'/companies/{companyId}/demo/archive-evidence/adjustment_document/{documentId}/advance/{accountId}/{reference}',
         [\App\Http\Controllers\Api\SyntheticCommercialController::class,'advanceReceipt'])
