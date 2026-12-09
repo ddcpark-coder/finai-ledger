@@ -439,3 +439,9 @@ PR #323 independent read-only PHP process acceptance: foundation 48170632301 and
 
 ## Package 09 candidate — R50 source-bound commercial DMS evidence
 Reuse encrypted vault and existing released commercial source proofs. Deterministic generated QA PDF evidence slip for purchase orders, sales orders and delivery notes; isolated SQLite gate, per-kind read/write permissions, reserved archive namespace, atomic audit linkage, immutable source/bytes verification, exact replay. Targeted integration test pending CI. No new hosted migrations, HTTP endpoints, real attachments, actual document delivery or financial action. Next quote/invoice archive and correction/procurement integration. See docs/academy/r50-commercial-dms-evidence-qa.md.
+
+## Package 09 — R50/R51 verified archive scope
+PR #324 foundation 48171877615 and artifact 48171877576 PASS, merged b5ef414fc410c3b06540596ab4d0dba0e2abe548; push artifact 48173005630 success. PR #325 foundation 48173413603 and artifact 48173413676 PASS, merged 3760ec24911e5fe8682d96b2f897b8213c20e293. Two of five package 09 criteria accepted in bounded synthetic scope. R51 deployment pending verification.
+
+## Package 09 candidate — R52 source-bound adjustment plans
+Explicit snapshot-bound synthetic advance request, shared quantity credit/return capacity with cumulative cent rounding, monthly recurrence preview and audit-only persistence. Reuse existing verified commercial and issued-invoice source proofs. No new fiscal document, payment, stock movement, scheduler or VAT posting; these remain open, so third criterion not yet complete. Targeted integration test pending CI. See docs/academy/r52-commercial-adjustment-plans-qa.md.
