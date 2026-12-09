@@ -21,6 +21,13 @@ final class PostJournal
                     ->where('entity_id',(string)$journalId)->where('event_type','synthetic_purchase.journal_prepared')->exists()) {
                 app(SyntheticOpenItemSettlement::class)->assertPurchasePostingAllowed($journal,$userId);
             }
+            // Managed adjustment drafts require source verification and current internal approval.
+            if (preg_match('/^SYN-ADJ-[0-9]{1,12}$/D',(string)$journal->number) ||
+                str_starts_with((string)$journal->document_ref,'SYN-ADJ-PLAN-') ||
+                DB::table('audit_logs')->where('entity_type','synthetic_adjustment_workflow')
+                    ->where('entity_id',(string)$journalId)->where('event_type','synthetic_adjustment.prepared')->exists()) {
+                app(\App\Application\Documents\SyntheticCommercialAdjustmentPlans::class)->assertAdjustmentPostingAllowed($journal,$userId);
+            }
             $period = LedgerPostingGuard::openPeriod(
                 (int) $journal->company_id, (int) $journal->fiscal_year_id,
                 (int) $journal->accounting_period_id
