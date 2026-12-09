@@ -59,6 +59,7 @@ final class SyntheticPolicyInvoiceIssue
         }
         IssuedInvoiceValidator::assertTotals((array)$invoice,$lines->map(fn($l)=>(array)$l));
         $sourceProof=$this->verifyLinkedSource($companyId,$actorId,$permission,$invoice,$lines);
+        $recurring=$this->verifyRecurringDraft($companyId,$actorId,$invoice,$lines);
         $year=(int)substr((string)$invoice->issue_date,0,4);
         $sequence=DB::table('invoice_sequences')->where('company_id',$companyId)
             ->where('key','sales_invoice')->where('year',$year)->lockForUpdate()->first();
@@ -69,6 +70,7 @@ final class SyntheticPolicyInvoiceIssue
             ->where('entity_type','issued_invoice')->where('entity_id',(string)$invoiceId)
             ->whereIn('event_type',['synthetic_issued_invoice.draft_created','synthetic_issued_invoice.draft_edited'])->max('id')];
         if ($sourceProof!==null) $snapshotParts[]=$sourceProof;
+        if ($recurring!==null) $snapshotParts[]=$recurring;
         return [
             'requiresApproval'=>DocumentApprovalPolicy::requiresApproval('issued_invoice',$policy['defaultMode'],$policy['overrides']),
             'policyVersion'=>$policy['version'],
@@ -167,6 +169,7 @@ final class SyntheticPolicyInvoiceIssue
         $this->guard($companyId,$actorId,'invoices.write');
         return DB::transaction(function() use($companyId,$actorId,$partnerId,$reference,$issueDate,$dueDate,$items): array {
             $this->lockCompany($companyId,$actorId);
+            if (preg_match('/^SYN-OUT-97[0-9]{10}$/D',(string)$reference)) throw new \DomainException('Reserved recurrence reference.');
             [$header,$lines]=$this->draftValues($companyId,$partnerId,$reference,$issueDate,$dueDate,$items);
             if (DB::table('issued_invoices')->where('company_id',$companyId)->where('external_ref',$reference)->exists())
                 throw new \DomainException('Synthetic draft reference already exists.');
@@ -185,6 +188,7 @@ final class SyntheticPolicyInvoiceIssue
         $this->guard($companyId,$actorId,'invoices.write');
         return DB::transaction(function() use($companyId,$actorId,$deliveryId,$reference,$issueDate,$dueDate): array {
             $this->lockCompany($companyId,$actorId);
+            if (preg_match('/^SYN-OUT-97[0-9]{10}$/D',(string)$reference)) throw new \DomainException('Reserved recurrence reference.');
             $source=app(SyntheticCommercialDocumentChain::class)->invoiceHandoff($companyId,$actorId,$deliveryId);
             [$header,$lines]=$this->draftValues($companyId,$source['partnerId'],$reference,$issueDate,$dueDate,$source['items']);
             if ($issueDate<$source['deliveryDate'] ||
@@ -283,7 +287,8 @@ final class SyntheticPolicyInvoiceIssue
             $s=$this->snapshot($companyId,$invoiceId,$actorId,'invoices.write');
             if (!hash_equals($s['snapshot'],$expected)) throw new \DomainException('Invoice or policy changed.');
             $invoice=DB::table('issued_invoices')->where('company_id',$companyId)->where('id',$invoiceId)->first();
-            if (($invoice->sales_order_id??null)!==null || $this->sourceLink($companyId,$invoiceId)!==null)
+            if (($invoice->sales_order_id??null)!==null || $this->sourceLink($companyId,$invoiceId)!==null ||
+                preg_match('/^SYN-OUT-97[0-9]{10}$/D',(string)$invoice->external_ref))
                 throw new \DomainException('Linked drafts cannot be edited in this pilot.');
             $this->syntheticPartner($companyId,(int)$invoice->partner_id);
             [$header,$lines]=$this->draftValues($companyId,$partnerId,$invoice->external_ref,$issueDate,$dueDate,$items);
@@ -364,6 +369,8 @@ final class SyntheticPolicyInvoiceIssue
             $this->syntheticPartner($companyId,(int)$invoice->partner_id);
             $lines=DB::table('issued_invoice_lines')->where('issued_invoice_id',$invoiceId)->orderBy('line_no')->limit(101)->lockForUpdate()->get();
             if ($lines->count()<1 || $lines->count()>100) throw new \DomainException('Invalid synthetic lines.');
+            if (preg_match('/^SYN-OUT-97[0-9]{10}$/D',(string)$invoice->external_ref))
+                throw new \DomainException('Recurring delivery not enabled.');
             $this->verifyLinkedSource($companyId,$actorId,'invoices.write',$invoice,$lines);
             $proof=DB::table('audit_logs')->where('company_id',$companyId)->where('entity_type','issued_invoice')
                 ->where('entity_id',(string)$invoiceId)->where('event_type','synthetic_issued_invoice.policy_issued')->orderByDesc('id')->first();
@@ -574,6 +581,62 @@ final class SyntheticPolicyInvoiceIssue
             return ['companyId'=>$companyId,'kind'=>'issued_invoice','documentId'=>$invoiceId,
                 'items'=>$source['items'],'sourceFingerprint'=>hash('sha256',json_encode([$p['issuedFingerprint'],$linked],JSON_THROW_ON_ERROR)),
                 'syntheticOnly'=>true];
+        },1);
+    }
+
+    private function verifyRecurringDraft(int $company,int $actor,object $row,iterable $lines): ?string
+    {
+        $reserved=preg_match('/^SYN-OUT-97[0-9]{10}$/D',(string)$row->external_ref)===1;
+        $events=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','issued_invoice')
+            ->where('entity_id',(string)$row->id)->where('event_type','synthetic_issued_invoice.recurring_linked')->limit(2)->get();
+        if (!$reserved && $events->isEmpty()) return null;
+        if (!$reserved || $events->count()!==1 || $row->sales_order_id!==null || $row->service_date!==null)
+            throw new \DomainException('Recurring source missing or ambiguous.');
+        $meta=json_decode($events->first()->metadata,true,24,JSON_THROW_ON_ERROR);
+        if (!is_int($meta['sourceInvoiceId']??null) || $meta['sourceInvoiceId']===(int)$row->id ||
+            !is_string($meta['planReference']??null) || !is_int($meta['occurrence']??null))
+            throw new \DomainException('Invalid recurring source.');
+        $proof=app(\App\Application\Documents\SyntheticCommercialAdjustmentPlans::class)
+            ->recurringOccurrence($company,$actor,$meta['sourceInvoiceId'],$meta['planReference'],$meta['occurrence'],false);
+        if ($meta!==$proof || $row->external_ref!==$proof['reference'])
+            throw new \DomainException('Recurring proof changed.');
+        [$header,$expected]=$this->draftValues($company,$proof['partnerId'],$proof['reference'],$proof['issueDate'],$proof['dueDate'],$proof['items']);
+        foreach (['partner_id','external_ref','issue_date','due_date','currency'] as $field)
+            if ((string)$row->$field!==(string)$header[$field]) throw new \DomainException('Recurring header changed.');
+        foreach (['net_amount','tax_amount','gross_amount'] as $field)
+            if (abs((float)$row->$field-(float)$header[$field])>0.00001) throw new \DomainException('Recurring total changed.');
+        if (count($lines)!==count($expected)) throw new \DomainException('Recurring line count changed.');
+        foreach ($lines as $i=>$line) {
+            if ((int)$line->line_no!==$expected[$i]['line_no'] || $line->description!==$expected[$i]['description'])
+                throw new \DomainException('Recurring line changed.');
+            foreach (['quantity','unit_price','discount_percent','tax_rate','net_amount','tax_amount','gross_amount'] as $field)
+                if (abs((float)$line->$field-(float)$expected[$i][$field])>0.00001)
+                    throw new \DomainException('Recurring amount changed.');
+        }
+        if (DB::table('issued_invoices')->where('company_id',$company)->where('external_ref',$proof['reference'])->count()!==1)
+            throw new \DomainException('Duplicate recurring occurrence.');
+        return hash('sha256',json_encode([$events->first()->id,$proof],JSON_THROW_ON_ERROR));
+    }
+
+    /** Explicit creation of a single saved recurrence. No scheduler or automatic issue. */
+    public function createRecurringDraft(int $company,int $actor,int $sourceId,string $planReference,int $index,string $planSnapshot): array
+    {
+        $this->guard($company,$actor,'invoices.write');
+        return DB::transaction(function() use($company,$actor,$sourceId,$planReference,$index,$planSnapshot) {
+            $this->lockCompany($company,$actor);
+            $proof=app(\App\Application\Documents\SyntheticCommercialAdjustmentPlans::class)
+                ->recurringOccurrence($company,$actor,$sourceId,$planReference,$index,true);
+            if (!hash_equals($proof['planSnapshot'],$planSnapshot)) throw new \DomainException('Recurring plan changed.');
+            if (DB::table('issued_invoices')->where('company_id',$company)->where('external_ref',$proof['reference'])->exists())
+                throw new \DomainException('Recurring occurrence already exists.');
+            [$header,$lines]=$this->draftValues($company,$proof['partnerId'],$proof['reference'],$proof['issueDate'],$proof['dueDate'],$proof['items']);
+            $id=DB::table('issued_invoices')->insertGetId($header+['company_id'=>$company,'created_by'=>$actor,
+                'status'=>'draft','created_at'=>now(),'updated_at'=>now()]);
+            DB::table('issued_invoice_lines')->insert(array_map(fn($line)=>$line+['issued_invoice_id'=>$id],$lines));
+            $this->record($company,$actor,$id,'synthetic_issued_invoice.draft_created',['syntheticOnly'=>true]);
+            $this->record($company,$actor,$id,'synthetic_issued_invoice.recurring_linked',$proof);
+            return ['invoiceId'=>$id,'syntheticOnly'=>true,'status'=>'draft','recurringSource'=>true]+
+                $this->snapshot($company,$id,$actor,'invoices.write');
         },1);
     }
 }
