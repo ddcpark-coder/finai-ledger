@@ -183,12 +183,12 @@ final class SyntheticCommercialAdjustmentPlans
     }
 
     /** Read independent, posted QA journal evidence; never post or allocate a payment. */
-    public function journalEvidence(int $company,int $actor,string $sourceKind,int $sourceId,string $reference): array
+    public function journalEvidence(int $company,int $actor,string $sourceKind,int $sourceId,string $reference,bool $allowDraft=false): array
     {
         $this->require(CrmQaDatabase::allowed() && config('finai.synthetic_commercial_adjustment_plans_enabled',false) &&
             config('finai.synthetic_open_item_settlement_enabled',false) &&
             preg_match('/^SYN-PLAN-[0-9]{1,12}$/D',$reference)===1);
-        return DB::transaction(function() use($company,$actor,$sourceKind,$sourceId,$reference) {
+        return DB::transaction(function() use($company,$actor,$sourceKind,$sourceId,$reference,$allowDraft) {
             $source=$this->source($company,$actor,$sourceKind,$sourceId,false);
             \App\Application\Accounting\LedgerPostingGuard::requireWriter($company,$actor);
             // The source read guard also enforces active membership, verified user and privileged MFA.
@@ -227,8 +227,11 @@ final class SyntheticCommercialAdjustmentPlans
             }
             $this->require($journals->count()===1);
             $journal=$journals->first();
-            $this->require($journal->status==='posted' && $journal->posted_by!==null && $journal->posted_at!==null &&
-                (int)$journal->posted_by!==(int)$event->actor_user_id && $journal->reversal_of_id===null &&
+            $draft=$journal->status==='draft';
+            $this->require((($draft && $allowDraft && $journal->posted_by===null && $journal->posted_at===null) ||
+                ($journal->status==='posted' && $journal->posted_by!==null && $journal->posted_at!==null &&
+                (int)$journal->posted_by!==(int)$event->actor_user_id && (int)$journal->posted_by!==(int)$journal->created_by)) &&
+                $journal->reversal_of_id===null &&
                 $journal->description==='Synthetic isolated journal' && $journal->posting_date===$date &&
                 preg_match('/^SYN-ADJ-[0-9]{1,12}$/D',$journal->number)===1 &&
                 !DB::table('journals')->where('reversal_of_id',$journal->id)->exists());
@@ -239,7 +242,8 @@ final class SyntheticCommercialAdjustmentPlans
             $this->require($period!==null);
             $audit=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','journal')
                 ->where('entity_id',(string)$journal->id)->where('event_type','journal.posted')->limit(2)->get();
-            $this->require($audit->count()===1 && (int)$audit->first()->actor_user_id===(int)$journal->posted_by &&
+            if ($draft) $this->require($audit->isEmpty());
+            else $this->require($audit->count()===1 && (int)$audit->first()->actor_user_id===(int)$journal->posted_by &&
                 json_decode($audit->first()->metadata,true,16,JSON_THROW_ON_ERROR)===['number'=>$journal->number,'period_id'=>(int)$journal->accounting_period_id]);
             $lines=\App\Application\Accounting\LedgerPostingGuard::journalEntries($company,(int)$journal->id);
             $this->require(count($lines)===count($expected));
@@ -252,8 +256,8 @@ final class SyntheticCommercialAdjustmentPlans
                 $actual[]=[$a->type,$this->ledgerCents($line->debit),$this->ledgerCents($line->credit),$line->counterparty_ref];
             }
             $this->require($actual===$expected);
-            $body+=['status'=>'matched_synthetic_journal','journalId'=>(int)$journal->id,
-                'journalFingerprint'=>$this->hash([(array)$journal,$lines,(int)$audit->first()->id])];
+            $body+=['status'=>$draft?'draft_prepared':'matched_synthetic_journal','journalId'=>(int)$journal->id,
+                'journalFingerprint'=>$this->hash([(array)$journal,$lines,$draft?null:(int)$audit->first()->id])];
             return $body+['snapshot'=>$this->hash($body)];
         },1);
     }
@@ -289,5 +293,126 @@ final class SyntheticCommercialAdjustmentPlans
                 'lines'=>$kind==='advance'?[]:$result['lines'],'syntheticOnly'=>true,'bankConfirmed'=>false,
                 'taxFiled'=>false,'stockMovementAllowed'=>false,'invoiceCreated'=>false,'sent'=>false];
         },1);
+    }
+
+    private function workflowEvent(int $company,int $eventId): object
+    {
+        $event=DB::table('audit_logs')->where('company_id',$company)->where('id',$eventId)
+            ->where('entity_type','synthetic_commercial_plan')->where('event_type','synthetic_commercial.plan_saved')->first();
+        $this->require($event!==null);
+        return $event;
+    }
+    private function approvalPermission(int $company,int $actor): void
+    {
+        $this->require(DB::table('company_user as m')->join('users as u','u.id','=','m.user_id')
+            ->join('roles as r','r.id','=','m.role_id')->join('permission_role as pr','pr.role_id','=','r.id')
+            ->join('permissions as p','p.id','=','pr.permission_id')->where('m.company_id',$company)
+            ->where('m.user_id',$actor)->where('m.status','active')->where('u.active',true)->whereNotNull('u.email_verified_at')
+            ->where('p.key','invoices.approve')
+            ->where(fn($q)=>$q->whereNotIn('r.key',['owner','admin'])->orWhereNotNull('u.two_factor_confirmed_at'))->exists());
+    }
+    private function draftIdentity(object $j,array $lines): string
+    {
+        return $this->hash([(int)$j->id,(int)$j->company_id,(int)$j->fiscal_year_id,(int)$j->accounting_period_id,
+            $j->number,$j->document_ref,$j->posting_date,$j->description,(int)$j->created_by,$lines]);
+    }
+    /** Explicit managed adjustment journal preparation, optional approval and readback. */
+    public function journalWorkflow(int $company,int $actor,int $eventId,string $action='preview',?string $expected=null): array
+    {
+        $this->require(CrmQaDatabase::allowed() && config('finai.synthetic_commercial_adjustment_plans_enabled',false) &&
+            config('finai.synthetic_open_item_settlement_enabled',false) && $eventId>0 && $eventId<=999999999999 &&
+            in_array($action,['preview','prepare','approve'],true) && ($action==='preview'?$expected===null:is_string($expected)));
+        return DB::transaction(function() use($company,$actor,$eventId,$action,$expected) {
+            $event=$this->workflowEvent($company,$eventId);
+            $plan=json_decode($event->metadata,true,24,JSON_THROW_ON_ERROR);
+            $kind=$plan['sourceKind']??null;$id=$plan['sourceId']??null;$ref=$plan['reference']??null;
+            $this->require(is_string($kind) && is_int($id) && is_string($ref) && $event->entity_id===$kind.'-'.$id);
+            $source=$this->source($company,$actor,$kind,$id,$action==='prepare');
+            $evidence=$this->journalEvidence($company,$actor,$kind,$id,$ref,true);
+            $this->require($evidence['documentRef']==='SYN-ADJ-PLAN-'.$eventId && $evidence['planSnapshot']===$plan['snapshot']);
+            $policy=\App\Domain\Documents\DocumentApprovalPolicy::forCompany($company);
+            $type=$evidence['kind']==='advance'?'advance_invoice':'credit_note';
+            $approvalRequired=\App\Domain\Documents\DocumentApprovalPolicy::requiresApproval($type,$policy['defaultMode'],$policy['overrides']);
+            $body=['companyId'=>$company,'eventId'=>$eventId,'kind'=>$evidence['kind'],'documentType'=>$type,
+                'policy'=>$policy,'requiresApproval'=>$approvalRequired,'evidence'=>$evidence,
+                'preparedSnapshot'=>null,'approved'=>false,'syntheticOnly'=>true,'paymentAllowed'=>false,'postingAllowed'=>false];
+            $date=$plan['input']['date'];$number='SYN-ADJ-'.$eventId;
+            $jid=$evidence['journalId'];
+            if ($jid!==null) {
+                $journal=DB::table('journals')->where('company_id',$company)->where('id',$jid)->first();
+                $this->require($journal!==null && $journal->number===$number);
+                $identity=$this->draftIdentity($journal,\App\Application\Accounting\LedgerPostingGuard::journalEntries($company,$jid));
+                $records=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_adjustment_workflow')
+                    ->where('entity_id',(string)$jid)->where('event_type','synthetic_adjustment.prepared')->limit(2)->get();
+                $prepared=['eventId'=>$eventId,'planSnapshot'=>$plan['snapshot'],'policy'=>$policy,'draftIdentity'=>$identity];
+                $this->require($records->count()===1 && (int)$records->first()->actor_user_id===(int)$journal->created_by &&
+                    json_decode($records->first()->metadata,true,24,JSON_THROW_ON_ERROR)===$prepared);
+                $body['preparedSnapshot']=$this->hash($prepared);
+                $approvals=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_adjustment_workflow')
+                    ->where('entity_id',(string)$jid)->where('event_type','synthetic_adjustment.approved')->limit(2)->get();
+                $this->require($approvals->count()<=1);
+                if ($approvals->isNotEmpty()) {
+                    $approval=$approvals->first();$approver=(int)$approval->actor_user_id;
+                    $this->require($approvalRequired && $approver!==(int)$journal->created_by && $approver!==(int)$event->actor_user_id &&
+                        json_decode($approval->metadata,true,16,JSON_THROW_ON_ERROR)===['preparedSnapshot'=>$body['preparedSnapshot']]);
+                    $this->approvalPermission($company,$approver);
+                    $body['approved']=true;
+                }
+                if ($evidence['status']==='matched_synthetic_journal')
+                    $this->require(!$approvalRequired||$body['approved']);
+            }
+            $snapshot=$this->hash($body);
+            if ($action==='preview') return $body+['snapshot'=>$snapshot];
+            $this->require(hash_equals($snapshot,$expected));
+            if ($action==='prepare') {
+                $this->require($evidence['status']==='awaiting_journal' &&
+                    !DB::table('journals')->where('company_id',$company)->where('number',$number)->exists());
+                $periods=DB::table('accounting_periods as p')->join('fiscal_years as y','y.id','=','p.fiscal_year_id')
+                    ->where('y.company_id',$company)->where('p.starts_on','<=',$date)->where('p.ends_on','>=',$date)
+                    ->where('y.starts_on','<=',$date)->where('y.ends_on','>=',$date)->limit(2)->get(['p.id','p.fiscal_year_id']);
+                $this->require($periods->count()===1);$period=$periods->first();
+                \App\Application\Accounting\LedgerPostingGuard::openPeriod($company,(int)$period->fiscal_year_id,(int)$period->id);
+                $lines=[];
+                foreach ($evidence['expectedLines'] as $i=>$line) {
+                    $accounts=DB::table('accounts')->where('company_id',$company)->where('type',$line['accountType'])
+                        ->where('active',true)->where('postable',true)->limit(2)->get();
+                    $this->require($accounts->count()===1);$account=$accounts->first();
+                    $this->require(preg_match('/^[0-9]{3,8}$/D',$account->code)===1 && $account->name==='Synthetic account '.$account->code);
+                    $money=static fn(int $n):string=>intdiv($n,100).'.'.str_pad((string)($n%100),2,'0',STR_PAD_LEFT);
+                    $lines[]=['line_no'=>$i+1,'account_id'=>$account->id,'debit'=>$money($line['debitCents']),
+                        'credit'=>$money($line['creditCents']),'counterparty_ref'=>$line['counterparty'],'created_at'=>now(),'updated_at'=>now()];
+                }
+                $jid=DB::table('journals')->insertGetId(['company_id'=>$company,'fiscal_year_id'=>$period->fiscal_year_id,
+                    'accounting_period_id'=>$period->id,'number'=>$number,'document_ref'=>$evidence['documentRef'],
+                    'posting_date'=>$date,'description'=>'Synthetic isolated journal','status'=>'draft',
+                    'created_by'=>$actor,'created_at'=>now(),'updated_at'=>now()]);
+                DB::table('journal_entries')->insert(array_map(fn($l)=>$l+['journal_id'=>$jid],$lines));
+                $journal=DB::table('journals')->where('id',$jid)->first();
+                $identity=$this->draftIdentity($journal,\App\Application\Accounting\LedgerPostingGuard::journalEntries($company,$jid));
+                $meta=['eventId'=>$eventId,'planSnapshot'=>$plan['snapshot'],'policy'=>$policy,'draftIdentity'=>$identity];
+                $auditType='synthetic_adjustment.prepared';
+            } else {
+                $this->require($evidence['status']==='draft_prepared' && $approvalRequired && !$body['approved'] &&
+                    $actor!==(int)$journal->created_by && $actor!==(int)$event->actor_user_id);
+                $this->approvalPermission($company,$actor);
+                $meta=['preparedSnapshot'=>$body['preparedSnapshot']];$auditType='synthetic_adjustment.approved';
+            }
+            DB::table('audit_logs')->insert(['company_id'=>$company,'actor_user_id'=>$actor,'entity_type'=>'synthetic_adjustment_workflow',
+                'entity_id'=>(string)$jid,'event_type'=>$auditType,'metadata'=>json_encode($meta,JSON_THROW_ON_ERROR),'created_at'=>now()]);
+            return $this->journalWorkflow($company,$actor,$eventId);
+        },1);
+    }
+
+    /** Invoked by the existing posting service before writing a reserved adjustment journal. */
+    public function assertAdjustmentPostingAllowed(object $journal,int $actor): void
+    {
+        $this->require($journal->status==='draft' && $actor!==(int)$journal->created_by &&
+            preg_match('/^SYN-ADJ-PLAN-([1-9][0-9]{0,11})$/D',(string)$journal->document_ref,$m)===1);
+        $company=(int)$journal->company_id;$eventId=(int)$m[1];
+        $event=$this->workflowEvent($company,$eventId);
+        $this->require($actor!==(int)$event->actor_user_id);
+        $proof=$this->journalWorkflow($company,$actor,$eventId);
+        $this->require($proof['evidence']['status']==='draft_prepared' && $proof['evidence']['journalId']===(int)$journal->id &&
+            (!$proof['requiresApproval']||$proof['approved']));
     }
 }
