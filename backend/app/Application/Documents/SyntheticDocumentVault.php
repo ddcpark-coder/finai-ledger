@@ -139,7 +139,9 @@ final class SyntheticDocumentVault
 
     private function archiveState(int $company,int $actor,string $kind,int $id,bool $write): array
     {
-        $source=app(SyntheticCommercialDocumentChain::class)->archiveSourceProof($company,$actor,$kind,$id,$write);
+        $source=$kind==='issued_invoice'?
+            app(\App\Application\IssuedInvoices\SyntheticPolicyInvoiceIssue::class)->archiveSourceProof($company,$actor,$id,$write):
+            app(SyntheticCommercialDocumentChain::class)->archiveSourceProof($company,$actor,$kind,$id,$write);
         $name='synthetic-archive-'.$kind.'-'.$id.'.pdf';
         $pdf=$this->archivePdf($source);
         $body=['companyId'=>$company,'kind'=>$kind,'documentId'=>$id,'sourceFingerprint'=>$source['sourceFingerprint'],
@@ -175,6 +177,8 @@ final class SyntheticDocumentVault
         return DB::transaction(function() use($company,$actor,$kind,$id) {
             [$proof,$pdf]=$this->archiveState($company,$actor,$kind,$id,false);
             $link=$this->linkedArchive($company,$proof,$pdf);
+            if ($kind==='quote_released' && $link===null && DB::table('quotes')->where('company_id',$company)->where('id',$id)->value('status')==='synthetic_accepted')
+                throw new \DomainException('Historical archive not found.');
             return $proof+['archiveId'=>$link['archiveId']??null];
         },1);
     }
