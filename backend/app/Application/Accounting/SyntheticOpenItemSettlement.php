@@ -58,6 +58,9 @@ final class SyntheticOpenItemSettlement
             $j->description==='Synthetic isolated journal' &&
             (bool)preg_match($kind==='source'?'/^SYN-INV-[0-9]{1,12}$/D':'/^SYN-PAY-[0-9]{1,12}$/D',$j->number) &&
             !DB::table('journals')->where('reversal_of_id',$j->id)->exists());
+        if ($kind==='payment') $this->require(!str_starts_with((string)$j->document_ref,'SYN-ADJ-PLAN-') &&
+            !DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_adjustment_workflow')
+                ->where('entity_id',(string)$j->id)->where('event_type','synthetic_adjustment.prepared')->exists());
         $account=DB::table('accounts')->where('id',$e->account_id)->where('company_id',$company)->where('active',true)
             ->where('postable',true)->where('requires_open_item',true)->first();
         $this->require($account!==null && (bool)preg_match('/^[0-9]{3,8}$/D',$account->code) &&
@@ -274,6 +277,9 @@ final class SyntheticOpenItemSettlement
             foreach ($itemIds as $id) {
                 $i=$this->item($company,$id);
                 $this->require($i['source']['postingDate']>=$start && $i['source']['postingDate']<=$end);
+                // This earlier year-end contract enumerates only payment allocations.
+                // Do not silently omit correction applications from a carry-forward.
+                $this->require($this->correctionHistory($company,$i)['count']===0);
                 $items[$id]=$i;$remaining[$id]=$i['originalCents'];
             }
             foreach ($paymentIds as $id) {
