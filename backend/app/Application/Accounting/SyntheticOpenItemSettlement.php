@@ -1450,7 +1450,7 @@ final class SyntheticOpenItemSettlement
             'quoteId'=>$delivery['quoteId'],'itemId'=>$item['id'],'itemSnapshot'=>$item['snapshot'],
             'invoiceFingerprint'=>$original['source']['sourceFingerprint'],'invoiceJournalFingerprint'=>$original['journalFingerprint'],
             'proformaFingerprint'=>$proforma['sourceFingerprint'],'receiptSnapshot'=>$receipt['snapshot'],
-            'advanceJournalId'=>$a['journalId'],'amountCents'=>$amount,'effectiveDate'=>$date,
+            'advanceJournalId'=>$a['journalId'],'amountCents'=>$amount,'originalGrossCents'=>$item['originalCents'],'effectiveDate'=>$date,
             'yearId'=>(int)$period->fiscal_year_id,'periodId'=>(int)$period->id,'policy'=>$policy,
             'lines'=>[
                 ['accountId'=>(int)$account->id,'debitCents'=>$amount,'creditCents'=>0,'counterparty'=>$item['source']['counterparty']],
