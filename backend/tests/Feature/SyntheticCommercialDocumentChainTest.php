@@ -1851,13 +1851,17 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
     public function test_source_bound_adjustment_and_recurring_plans(): void
     {
         config(['finai.synthetic_commercial_adjustment_plans_enabled'=>true,'finai.synthetic_issued_invoice_policy_enabled'=>true]);
+        // The inventory migration adds delivery line columns; finish schema setup before any source fingerprint.
+        $this->artisan('migrate',['--path'=>'database/migrations/2026_11_03_000016_create_inventory_tables.php','--force'=>true])->assertExitCode(0);
+        config(['finai.synthetic_warehouse_transfer_enabled'=>true,'finai.synthetic_persistent_valuation_enabled'=>true]);
+        $this->artisan('migrate',['--path'=>'tests/fixtures/valuation-migrations/2026_12_02_000001_create_qa_valuation_tables.php','--force'=>true])->assertExitCode(0);
         $company=Company::create(['name'=>'Synthetic adjustment plans','active'=>true]);
         $other=Company::create(['name'=>'Synthetic adjustment foreign','active'=>true]);
         $writer=$this->actor($company,'plan-writer',['quotes.read','quotes.write','orders.read','orders.write','invoices.read','invoices.write']);
         $reader=$this->actor($company,'plan-reader',['quotes.read','invoices.read']);
         $outsider=$this->actor($other,'plan-outsider',['quotes.read','quotes.write','invoices.read','invoices.write']);
         $c=$company->id;$a=$writer->id;$partner=$this->partner($company);
-        DB::table('company_document_approval_policies')->insert(['company_id'=>$c,'default_mode'=>'direct','overrides'=>'{"credit_note":"approval_required"}','version'=>1]);
+        DB::table('company_document_approval_policies')->insert(['company_id'=>$c,'default_mode'=>'direct','overrides'=>'{"credit_note":"approval_required","receipt_note":"approval_required"}','version'=>1]);
         DB::table('invoice_sequences')->insert(['company_id'=>$c,'key'=>'sales_invoice','year'=>2026,'prefix'=>'SYN-OUT-','next_number'=>1,'padding'=>4]);
         $s=app(SyntheticCommercialDocumentChain::class);
         $invoices=app(\App\Application\IssuedInvoices\SyntheticPolicyInvoiceIssue::class);
@@ -1989,6 +1993,30 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
             "SYN-BTX-6303,2026-11-12,SYN-PART-".$partner.",,30000,EUR";
         $bankPreview=$settlement->importBankStatement($c,$bankWriter->id,$bank,'SYN-BST-6301',$csv,'preview');
         $settlement->importBankStatement($c,$bankWriter->id,$bank,'SYN-BST-6301',$csv,'apply',$bankPreview['snapshot']);
+        $stockWriter=$this->actor($company,'return-stock-writer',['inventory.read','inventory.write','orders.read','invoices.read','invoices.write','ledger.post']);
+        $stockReader=$this->actor($company,'return-stock-reader',['inventory.read','orders.read','invoices.read','ledger.post']);
+        $stockApprover=$this->actor($company,'return-stock-approver',['inventory.read','inventory.approve','inventory.write','orders.read','invoices.read','invoices.write','ledger.post']);
+        $stock=app(\App\Application\Inventory\SyntheticWarehouseTransfer::class);
+        $unit=DB::table('units_of_measure')->insertGetId(['company_id'=>$c,'code'=>'SYN-KOS','name'=>'Synthetic unit']);
+        $products=[];
+        foreach ([1,2] as $idx) $products[]=DB::table('products')->insertGetId(['company_id'=>$c,'unit_of_measure_id'=>$unit,
+            'sku'=>'SYN-STOCK-'.$idx,'name'=>'Synthetic inventory product','track_inventory'=>true]);
+        $wh=DB::table('warehouses')->insertGetId(['company_id'=>$c,'code'=>'SYN-WH-1','name'=>'Synthetic A']);
+        $loc=DB::table('warehouse_locations')->insertGetId(['warehouse_id'=>$wh,'code'=>'SYN-LOC-1']);
+        $map=array_map(fn($id)=>['product'=>$id,'warehouse'=>$wh,'location'=>$loc],$products);
+        // Original inventory costs deliberately differ from sales prices; retain exact eight-decimal values.
+        foreach ([[3,123],[2,1234567]] as $idx=>[$qty,$cost]) {
+            $args=[$c,$stockWriter->id,$products[$idx],'receipt',$wh,$loc,$qty*10000,$cost,null,null,'SYN-VAL-640'.($idx+1)];
+            $opening=$stock->qaPreview(...$args);
+            $approveArgs=$args;$approveArgs[1]=$stockApprover->id;
+            $stock->qaApprove(...[...$approveArgs,$opening['snapshot']]);
+            $stock->qaApply(...[...$args,$opening['snapshot']]);
+        }
+        $issueArgs=[$c,$stockWriter->id,'delivery_note',$d['documentId'],'1',$map,[3,2]];
+        $issuePlan=$stock->qaDocumentBatch(...[...$issueArgs,'preview']);
+        $issueApplied=$stock->qaDocumentBatch(...[...$issueArgs,'apply',$issuePlan['snapshot']]);
+        $this->assertSame([3690000,24691340000],array_column($issueApplied['lines'],'movementValue'));
+        $this->assertSame(0,$stock->qaReadPosition($c,$stockReader->id,$products[0],$wh,$loc)['quantity']);
         $correctionEvents=[];
         foreach ([
             ['proforma_invoice',$pid,'SYN-PLAN-1','2026-11-12',30000],
@@ -2149,6 +2177,47 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
                 $this->assertSame($index===1?33557:0,$applied['remainingAfterCents']);
                 $this->assertSame($applied['remainingAfterCents'],$settlement->ageing($c,$reviewer->id,[$item],$date)['rows'][0]['remainingCents']);
                 $this->denied(fn()=>$settlement->applyReceivableCorrection($c,$documentWriter->id,$item,$eventId,'apply',$p['snapshot']));
+                if ($index===1) {
+                    $this->denied(fn()=>$stock->qaReturnReceipt($c,$stockWriter->id,$eventId));
+                } else {
+                    $previewReturn=$stock->qaReturnReceipt($c,$stockReader->id,$eventId);
+                    $this->assertSame([2,1],$previewReturn['input']['source']['quantities']);
+                    $this->assertSame([2460000,12345670000],array_column($previewReturn['lines'],'movementValue'));
+                    $this->assertFalse($previewReturn['stockChanged']);
+                    $this->denied(fn()=>$stock->qaReturnReceipt($c,$stockReader->id,$eventId,'apply',$previewReturn['snapshot']));
+                    $this->denied(fn()=>$stock->qaReturnReceipt($c,$outsider->id,$eventId));
+                    $this->denied(fn()=>$stock->qaReturnReceipt($c,$stockWriter->id,$eventId,'apply',str_repeat('0',64)));
+                    $this->assertTrue($previewReturn['requiresApproval']);
+                    $this->denied(fn()=>$stock->qaReturnReceipt($c,$stockWriter->id,$eventId,'apply',$previewReturn['snapshot']));
+                    $this->denied(fn()=>$stock->qaReturnReceipt($c,$stockWriter->id,$eventId,'approve',$previewReturn['snapshot']));
+                    $approvedReturn=$stock->qaReturnReceipt($c,$stockApprover->id,$eventId,'approve',$previewReturn['snapshot']);
+                    $this->assertSame('approved',$approvedReturn['status']);
+                    $this->denied(fn()=>$stock->qaReturnReceipt($c,$stockApprover->id,$eventId,'apply',$previewReturn['snapshot']));
+                    $this->flushSession();
+                    \Illuminate\Support\Facades\Auth::forgetGuards();
+                    $this->actingAs($stockWriter,'web')->withSession(['active_company_id'=>$c]);
+                    $returnUrl='/api/companies/'.$c.'/demo/archive-evidence/adjustment_document/'.$eventId.'/stock-return';
+                    $this->getJson($returnUrl)->assertOk()->assertJsonPath('data.status','approved')
+                        ->assertJsonPath('data.snapshot',$previewReturn['snapshot']);
+                    $this->postJson($returnUrl,['action'=>'apply','snapshot'=>$previewReturn['snapshot'],'confirmed'=>true,'product'=>999])->assertUnprocessable();
+                    $result=$this->postJson($returnUrl,['action'=>'apply','snapshot'=>$previewReturn['snapshot'],'confirmed'=>true])->assertOk()->json('data');
+                    $this->flushSession();
+                    \Illuminate\Support\Facades\Auth::forgetGuards();
+                    $this->actingAs($documentWriter,'web')->withSession(['active_company_id'=>$c]);
+                    $this->assertTrue($result['qaLedgerChanged']);
+                    $this->assertTrue($stock->qaReturnReceipt($c,$stockWriter->id,$eventId,'apply',$previewReturn['snapshot'])['replayed']);
+                    $this->assertSame(20000,$stock->qaReadPosition($c,$stockReader->id,$products[0],$wh,$loc)['quantity']);
+                    $this->assertSame(2460000,$stock->qaReadPosition($c,$stockReader->id,$products[0],$wh,$loc)['value']);
+                    $this->assertSame(10000,$stock->qaReadPosition($c,$stockReader->id,$products[1],$wh,$loc)['quantity']);
+                    $this->assertSame(12345670000,$stock->qaReadPosition($c,$stockReader->id,$products[1],$wh,$loc)['value']);
+                    $this->assertDatabaseCount('inventory_movements',0);
+                    $this->assertDatabaseCount('inventory_balances',0);
+                    $originalRow=DB::table('qa_valuation_operations')->where('reference',$issueApplied['input']['reference'])->first();
+                    DB::table('qa_valuation_operations')->where('id',$originalRow->id)->update(['snapshot'=>str_repeat('0',64)]);
+                    $this->denied(fn()=>$stock->qaReturnReceipt($c,$stockReader->id,$eventId));
+                    DB::table('qa_valuation_operations')->where('id',$originalRow->id)->update(['snapshot'=>$originalRow->snapshot]);
+                }
+
             }
 
         }

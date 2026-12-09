@@ -54,6 +54,31 @@ function advanceProof(d,c,n,account,reference){
   p.netCents+p.taxCents===p.grossCents&&p.previousGrossCents+p.grossCents===p.cumulativeGrossCents&&p.cumulativeGrossCents<=p.sourceGrossCents);
  return d;
 }
+function stockReturnProof(d,c,n){
+ const s=d?.input?.source;
+ const whole=v=>Number.isSafeInteger(v)&&v>=0;
+ need(d?.companyId===c&&s?.eventId===n&&id(s.invoiceId)&&id(s.deliveryId)&&
+  d.input.reference==="SYN-VAL-RET-"+s.deliveryId+"-"+n&&hash(s.issueSnapshot)&&hash(s.adjustmentFingerprint)&&hash(s.deliveryFingerprint)&&hash(d.snapshot)&&
+  d.syntheticOnly===true&&d.stockChanged===false&&d.posted===false&&typeof d.qaLedgerChanged==="boolean"&&typeof d.replayed==="boolean"&&
+  ["preview","approved","applied"].includes(d.status)&&typeof d.requiresApproval==="boolean"&&
+  (!d.qaLedgerChanged||d.status==="applied")&&(!d.replayed||d.status==="applied")&&Array.isArray(s.original)&&s.original.length>0&&s.original.length<=100&&
+  [s.quantities,d.previousQuantities,d.cumulativeQuantities].every(a=>Array.isArray(a)&&a.length===s.original.length&&a.every(whole))&&
+  Array.isArray(d.priorSnapshots)&&d.priorSnapshots.every(hash)&&Array.isArray(d.lines));
+ let k=0;
+ s.original.forEach((o,i)=>{
+  const q=s.quantities[i],prev=d.previousQuantities[i],cum=d.cumulativeQuantities[i],m=o.mapping;
+  need(o.lineNo===i+1&&id(m?.product)&&id(m.warehouse)&&id(m.location)&&whole(o.issuedUnits)&&o.issuedUnits>0&&whole(o.issuedValue)&&cum===q+prev&&cum*10000<=o.issuedUnits);
+  if(!q)return;
+  const l=d.lines[k++],b=l?.before,a=l?.after;
+  need(l?.lineNo===i+1&&l.product===m.product&&l.quantity===q&&b?.warehouseId===m.warehouse&&b.locationId===m.location&&
+   [b.quantity,b.value,b.version,a?.quantity,a?.value,l.movementValue].every(whole)&&
+   a.quantity===b.quantity+q*10000&&a.value===b.value+l.movementValue);
+  const cumulative=x=>{const v=BigInt(o.issuedValue)*BigInt(x)*10000n,den=BigInt(o.issuedUnits);return (v+den/2n)/den};
+  need(BigInt(l.movementValue)===cumulative(cum)-cumulative(prev));
+ });
+ need(k===d.lines.length&&k>0);
+ return d;
+}
 export function createArchiveQaClient({base=DMS_QA_BASE,origin=typeof location==="undefined"?"":location.origin,
  fetcher=globalThis.fetch,cookie=()=>typeof document==="undefined"?"":document.cookie,cryptoProvider=globalThis.crypto}={}){
  need(archiveQaAvailable(base,origin));
@@ -108,6 +133,18 @@ export function createArchiveQaClient({base=DMS_QA_BASE,origin=typeof location==
    advanceProof(p,c,n,account,reference);need(!p.linked);
    const d=advanceProof((await (await req(c,"adjustment_document",n,"/advance/"+account+"/"+reference,{snapshot:p.snapshot,confirmed:true})).json()).data,c,n,account,reference);
    need(d.linked&&d.snapshot===p.snapshot&&d.target.transactionSnapshot===p.target.transactionSnapshot&&d.target.adjustmentFingerprint===p.target.adjustmentFingerprint&&JSON.stringify(d.target.taxProjection)===JSON.stringify(p.target.taxProjection));
+   return d;
+  },
+  async stockReturn(c,n){
+   return stockReturnProof((await (await req(c,"adjustment_document",n,"/stock-return")).json()).data,c,n);
+  },
+  async confirmStockReturn(c,n,action,p){
+   stockReturnProof(p,c,n);
+   need((action==="approve"&&p.requiresApproval&&p.status==="preview")||
+    (action==="apply"&&((p.requiresApproval&&p.status==="approved")||(!p.requiresApproval&&p.status==="preview"))));
+   const d=stockReturnProof((await (await req(c,"adjustment_document",n,"/stock-return",{action,snapshot:p.snapshot,confirmed:true})).json()).data,c,n);
+   need(d.snapshot===p.snapshot&&d.input.source.issueSnapshot===p.input.source.issueSnapshot&&
+    d.status===(action==="approve"?"approved":"applied")&&d.qaLedgerChanged===(action==="apply"));
    return d;
   },
   async pdf(c,k,n,p){
