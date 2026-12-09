@@ -174,4 +174,87 @@ final class SyntheticCommercialAdjustmentPlans
                 'partnerId'=>$source['partnerId'],'issueDate'=>$date,'dueDate'=>$nextDue,'items'=>$source['items']];
         },1);
     }
+
+    private function ledgerCents(mixed $value): int
+    {
+        $s=(string)$value;
+        $this->require(preg_match('/^[0-9]{1,10}(?:\.[0-9]{1,2})?$/D',$s)===1);
+        return \App\Domain\Accounting\BalanceCalculator::toCents($s);
+    }
+
+    /** Read independent, posted QA journal evidence; never post or allocate a payment. */
+    public function journalEvidence(int $company,int $actor,string $sourceKind,int $sourceId,string $reference): array
+    {
+        $this->require(CrmQaDatabase::allowed() && config('finai.synthetic_commercial_adjustment_plans_enabled',false) &&
+            config('finai.synthetic_open_item_settlement_enabled',false) &&
+            preg_match('/^SYN-PLAN-[0-9]{1,12}$/D',$reference)===1);
+        return DB::transaction(function() use($company,$actor,$sourceKind,$sourceId,$reference) {
+            $source=$this->source($company,$actor,$sourceKind,$sourceId,false);
+            \App\Application\Accounting\LedgerPostingGuard::requireWriter($company,$actor);
+            // The source read guard also enforces active membership, verified user and privileged MFA.
+            [,,,$refs]=$this->history($company,$source);
+            $plan=$refs[$reference]??null;
+            $kind=$plan['input']['kind']??null;
+            $this->require(is_array($plan) && in_array($kind,['advance','credit','return'],true));
+            $saved=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_commercial_plan')
+                ->where('entity_id',$sourceKind.'-'.$sourceId)->where('event_type','synthetic_commercial.plan_saved')
+                ->orderBy('id')->limit(101)->get()->filter(fn($r)=>(json_decode($r->metadata,true,24,JSON_THROW_ON_ERROR)['reference']??null)===$reference);
+            $this->require($saved->count()===1);
+            $event=$saved->first();
+            $documentRef='SYN-ADJ-PLAN-'.$event->id;
+            $party='SYN-PART-'.$source['partnerId'];
+            $date=$plan['input']['date'];
+            $output=$plan['result'];
+            if ($kind==='advance') {
+                $amount=$output['requestedGrossCents'];
+                $expected=[['synthetic_bank',$amount,0,null],['synthetic_customer_advance',0,$amount,$party]];
+            } else {
+                $amount=-$output['grossCents'];
+                $expected=[['synthetic_revenue',-$output['netCents'],0,null]];
+                if ($output['taxCents']!==0) $expected[]=['synthetic_vat_output',-$output['taxCents'],0,null];
+                $expected[]=['synthetic_receivable',0,$amount,$party];
+            }
+            $body=['companyId'=>$company,'sourceKind'=>$sourceKind,'sourceId'=>$sourceId,'planReference'=>$reference,
+                'planSnapshot'=>$plan['snapshot'],'documentRef'=>$documentRef,'kind'=>$kind,'amountCents'=>$amount,
+                'expectedLines'=>array_map(fn($l)=>['accountType'=>$l[0],'debitCents'=>$l[1],'creditCents'=>$l[2],'counterparty'=>$l[3]],$expected),
+                'syntheticOnly'=>true,'bankConfirmed'=>false,'taxFiled'=>false,'stockMovementAllowed'=>false,
+                'postingAllowed'=>false,'paymentAllowed'=>false,'invoiceCreated'=>false];
+            $journals=DB::table('journals')->where('company_id',$company)->where('document_ref',$documentRef)
+                ->limit(2)->lockForUpdate()->get();
+            if ($journals->isEmpty()) {
+                $body+=['status'=>'awaiting_journal','journalId'=>null,'journalFingerprint'=>null];
+                return $body+['snapshot'=>$this->hash($body)];
+            }
+            $this->require($journals->count()===1);
+            $journal=$journals->first();
+            $this->require($journal->status==='posted' && $journal->posted_by!==null && $journal->posted_at!==null &&
+                (int)$journal->posted_by!==(int)$event->actor_user_id && $journal->reversal_of_id===null &&
+                $journal->description==='Synthetic isolated journal' && $journal->posting_date===$date &&
+                preg_match('/^SYN-ADJ-[0-9]{1,12}$/D',$journal->number)===1 &&
+                !DB::table('journals')->where('reversal_of_id',$journal->id)->exists());
+            $period=DB::table('accounting_periods as p')->join('fiscal_years as y','y.id','=','p.fiscal_year_id')
+                ->where('p.id',$journal->accounting_period_id)->where('y.id',$journal->fiscal_year_id)->where('y.company_id',$company)
+                ->where('p.starts_on','<=',$date)->where('p.ends_on','>=',$date)->where('y.starts_on','<=',$date)
+                ->where('y.ends_on','>=',$date)->first(['p.id']);
+            $this->require($period!==null);
+            $audit=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','journal')
+                ->where('entity_id',(string)$journal->id)->where('event_type','journal.posted')->limit(2)->get();
+            $this->require($audit->count()===1 && (int)$audit->first()->actor_user_id===(int)$journal->posted_by &&
+                json_decode($audit->first()->metadata,true,16,JSON_THROW_ON_ERROR)===['number'=>$journal->number,'period_id'=>(int)$journal->accounting_period_id]);
+            $lines=\App\Application\Accounting\LedgerPostingGuard::journalEntries($company,(int)$journal->id);
+            $this->require(count($lines)===count($expected));
+            $actual=[];
+            foreach ($lines as $i=>$line) {
+                $a=DB::table('accounts')->where('company_id',$company)->where('id',$line->account_id)->first();
+                $this->require($a!==null && preg_match('/^[0-9]{3,8}$/D',$a->code)===1 && $a->name==='Synthetic account '.$a->code &&
+                    (int)$line->line_no===$i+1 && $line->tax_code_id===null && $line->cost_center_id===null &&
+                    $line->open_item_ref===null && $line->description===null);
+                $actual[]=[$a->type,$this->ledgerCents($line->debit),$this->ledgerCents($line->credit),$line->counterparty_ref];
+            }
+            $this->require($actual===$expected);
+            $body+=['status'=>'matched_synthetic_journal','journalId'=>(int)$journal->id,
+                'journalFingerprint'=>$this->hash([(array)$journal,$lines,(int)$audit->first()->id])];
+            return $body+['snapshot'=>$this->hash($body)];
+        },1);
+    }
 }
