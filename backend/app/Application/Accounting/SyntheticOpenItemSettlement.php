@@ -480,6 +480,7 @@ final class SyntheticOpenItemSettlement
 
     private function bankPayment(int $company,array $tx,int $paymentId): array
     {
+        $this->require(!$this->advanceBankMarker($company,$tx['id']));
         $p=$this->entry($company,$paymentId,'payment');$d=$tx['data'];$signed=$d['signedCents'];
         $this->require($p['amountCents']===abs($signed) && $p['counterparty']===$d['partner'] &&
             $p['postingDate']===$d['date'] && ($signed>0)===($p['direction']==='receivable'));
@@ -687,7 +688,7 @@ final class SyntheticOpenItemSettlement
     private function bankReviewProposal(int $company,int $actor,array $tx,string $asOf): ?array
     {
         $d=$tx['data'];$ref=$d['itemReference'];$signed=$d['signedCents'];
-        if ($ref===null || $d['date']>$asOf || $this->bankLinkStored($company,$tx)!==null) return null;
+        if ($this->advanceBankMarker($company,$tx['id']) || $ref===null || $d['date']>$asOf || $this->bankLinkStored($company,$tx)!==null) return null;
         $type=$signed>0?'synthetic_receivable':'synthetic_payable';
         // Never break an ambiguous reference tie by amount or query order.
         $ids=DB::table('open_items as i')->join('accounts as a','a.id','=','i.account_id')
@@ -867,6 +868,24 @@ final class SyntheticOpenItemSettlement
                 $this->require((int)$stored->account_id===(int)$r->account_id && $stored->reference===$d['reference'] &&
                     json_decode($stored->plan,true,32,JSON_THROW_ON_ERROR)===$data && $this->hash($data)===$stored->snapshot);
                 $tx=['id'=>(int)$stored->id,'data'=>$data,'snapshot'=>$stored->snapshot];
+                if ($this->advanceBankMarker($company,$tx['id'])) {
+                    $markers=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_advance_bank')
+                        ->where('entity_id',(string)$tx['id'])->where('event_type','synthetic_advance.bank_linked')->limit(2)->get();
+                    $this->require($markers->count()===1);
+                    $saved=json_decode($markers->first()->metadata,true,32,JSON_THROW_ON_ERROR);
+                    $advance=$this->advanceReceipt($company,$actor,$saved['target']['eventId'],$data['accountId'],$d['reference']);
+                    $this->require($advance['linked'] && ($asOf===null||$d['date']<=$asOf));
+                    $amount=$d['signedCents'];
+                    $totals['inflowCents']+=$amount;$totals['linkedInflowCents']+=$amount;
+                    $totals['advanceInflowCents']=($totals['advanceInflowCents']??0)+$amount;
+                    $row=$d+['status'=>'advance_linked','paymentId'=>null,'advanceEventId'=>$advance['target']['eventId']];
+                    if ($asOf!==null) {
+                        $reviewTotals['advanceLinkedCents']=($reviewTotals['advanceLinkedCents']??0)+$amount;
+                        $row+=['reviewState'=>'advance_linked','allocatedCents'=>0,'unassignedCents'=>0,'reviewSnapshot'=>$advance['snapshot']];
+                    }
+                    $rows[]=$row;
+                    continue;
+                }
                 $link=$this->bankLinkStored($company,$tx);
                 $direction=$d['signedCents']>0?'Inflow':'Outflow';$amount=abs($d['signedCents']);
                 $totals[lcfirst($direction).'Cents']+=$amount;
@@ -1274,6 +1293,88 @@ final class SyntheticOpenItemSettlement
                     'metadata'=>json_encode($body+['snapshot'=>$snapshot],JSON_THROW_ON_ERROR),'created_at'=>now()]);
             }
             return $body+['snapshot'=>$snapshot,'applied'=>$action==='apply'];
+        });
+    }
+
+    private function advanceBankMarker(int $company,int $transactionId): bool
+    {
+        return DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_advance_bank')
+            ->where('entity_id',(string)$transactionId)->where('event_type','synthetic_advance.bank_linked')->exists();
+    }
+
+    private function advanceReceiptTarget(int $company,int $actor,int $eventId,array $tx,int $priorGross,bool $write): array
+    {
+        $service=app(\App\Application\Documents\SyntheticCommercialAdjustmentPlans::class);
+        $proof=$service->adjustmentDocumentProof($company,$actor,$eventId,$write);
+        $d=$tx['data'];
+        $this->require($proof['adjustmentKind']==='advance' && $proof['sourceKind']==='proforma_invoice' &&
+            $d['signedCents']>0 && $d['signedCents']===$proof['grossCents'] && $d['itemReference']===null &&
+            $d['date']===$proof['date'] && $d['partner']==='SYN-PART-'.$proof['partnerId'] &&
+            $d['currency']==='EUR' && $this->bankLinkHistory($company,'transaction_id',$tx['id'])['count']===0 &&
+            $this->bankReviewStored($company,$tx)===null);
+        $this->bankAccount($company,$d['accountId']);
+        $lines=LedgerPostingGuard::journalEntries($company,$proof['journalId']);
+        $this->require(count($lines)===2);
+        $bank=$lines[0];
+        $this->require((int)$bank->account_id===$d['accountId'] && $this->cents($bank->debit)===$d['signedCents'] &&
+            $this->cents($bank->credit)===0 && $bank->counterparty_ref===null);
+        return ['companyId'=>$company,'eventId'=>$eventId,'proformaId'=>$proof['sourceId'],'partnerId'=>$proof['partnerId'],
+            'transactionId'=>$tx['id'],'transactionReference'=>$d['reference'],'transactionSnapshot'=>$tx['snapshot'],
+            'bankAccountId'=>$d['accountId'],'date'=>$d['date'],'journalId'=>$proof['journalId'],
+            'adjustmentFingerprint'=>$proof['sourceFingerprint'],'taxProjection'=>$service->advanceTaxProjection($company,$actor,$eventId,$priorGross),
+            'syntheticOnly'=>true,'bankConfirmed'=>false,'taxFiled'=>false,'paymentAllowed'=>false,'invoiceCreated'=>false];
+    }
+
+    /** Explicitly link a posted managed advance to one imported synthetic inflow. */
+    public function advanceReceipt(int $company,int $actor,int $eventId,int $account,string $reference,
+        string $action='preview',?string $expected=null): array
+    {
+        $this->require($eventId>0 && $account>0 && preg_match('/^SYN-BTX-[0-9]{1,12}$/D',$reference)===1 &&
+            in_array($action,['preview','apply'],true) && ($action==='preview'?$expected===null:is_string($expected)));
+        return $this->bankTransaction($company,$actor,$action==='apply',function() use($company,$actor,$eventId,$account,$reference,$action,$expected) {
+            $tx=$this->bankTx($company,$account,$reference);
+            $proof=app(\App\Application\Documents\SyntheticCommercialAdjustmentPlans::class)
+                ->adjustmentDocumentProof($company,$actor,$eventId,$action==='apply');
+            $this->require($proof['adjustmentKind']==='advance');
+            $rows=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_advance_bank')
+                ->where('event_type','synthetic_advance.bank_linked')->orderBy('id')->limit(101)->get();
+            $this->require($rows->count()<=100);
+            $used=0;$latest=null;$seenEvents=[];$seenTx=[];$seenJournals=[];$stored=null;
+            foreach ($rows as $row) {
+                $m=json_decode($row->metadata,true,32,JSON_THROW_ON_ERROR);
+                $t=$m['target']??null;$id=$t['eventId']??null;$tid=$t['transactionId']??null;$jid=$t['journalId']??null;
+                $this->require(is_int($id) && $id>0 && is_int($tid) && $tid>0 && is_int($jid) && $jid>0 &&
+                    $row->entity_id===(string)$tid && !isset($seenEvents[$id]) && !isset($seenTx[$tid]) && !isset($seenJournals[$jid]) &&
+                    ($t['companyId']??null)===$company && is_int($t['proformaId']??null) &&
+                    is_string($m['snapshot']??null) && hash_equals($this->hash(['target'=>$t]),$m['snapshot']));
+                $seenEvents[$id]=true;$seenTx[$tid]=true;$seenJournals[$jid]=true;
+                if ($id===$eventId || $tid===$tx['id'] || $jid===$proof['journalId'])
+                    $this->require($id===$eventId && $tid===$tx['id'] && $jid===$proof['journalId'] &&
+                        $t['proformaId']===$proof['sourceId']);
+                if ($t['proformaId']!==$proof['sourceId']) continue;
+                $savedTx=$this->bankTx($company,$t['bankAccountId'],$t['transactionReference']);
+                $fresh=$this->advanceReceiptTarget($company,$actor,$id,$savedTx,$used,false);
+                $this->require($fresh===$t && ($latest===null||$t['date']>=$latest));
+                $used=$t['taxProjection']['cumulativeGrossCents'];$latest=$t['date'];
+                if ($id===$eventId) $stored=$m;
+            }
+            if ($stored!==null) {
+                $this->require($action==='preview'||hash_equals($stored['snapshot'],$expected));
+                return $stored+['linked'=>true,'replayed'=>true];
+            }
+            $this->require($rows->count()<100 && !isset($seenEvents[$eventId]) && !isset($seenTx[$tx['id']]) &&
+                !isset($seenJournals[$proof['journalId']]) && ($latest===null||$tx['data']['date']>=$latest));
+            $target=$this->advanceReceiptTarget($company,$actor,$eventId,$tx,$used,$action==='apply');
+            $body=['target'=>$target];$snapshot=$this->hash($body);
+            if ($action==='apply') {
+                $this->require(hash_equals($snapshot,$expected));
+                $j=DB::table('journals')->where('company_id',$company)->where('id',$target['journalId'])->first();
+                LedgerPostingGuard::openPeriod($company,(int)$j->fiscal_year_id,(int)$j->accounting_period_id);
+                DB::table('audit_logs')->insert(['company_id'=>$company,'actor_user_id'=>$actor,'entity_type'=>'synthetic_advance_bank',
+                    'entity_id'=>(string)$tx['id'],'event_type'=>'synthetic_advance.bank_linked',
+                    'metadata'=>json_encode($body+['snapshot'=>$snapshot],JSON_THROW_ON_ERROR),'created_at'=>now()]);
+            }
+            return $body+['snapshot'=>$snapshot,'linked'=>$action==='apply','replayed'=>false];
         });
     }
 }

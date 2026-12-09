@@ -416,4 +416,31 @@ final class SyntheticCommercialAdjustmentPlans
         $this->require($proof['evidence']['status']==='draft_prepared' && $proof['evidence']['journalId']===(int)$journal->id &&
             (!$proof['requiresApproval']||$proof['approved']));
     }
+
+    /** QA-only proportional VAT projection for one uniform-rate source. No fiscal document or tax posting. */
+    public function advanceTaxProjection(int $company,int $actor,int $eventId,int $previousGross): array
+    {
+        $this->require(CrmQaDatabase::allowed() && $previousGross>=0);
+        return DB::transaction(function() use($company,$actor,$eventId,$previousGross) {
+            $proof=$this->adjustmentDocumentProof($company,$actor,$eventId,false);
+            $this->require($proof['adjustmentKind']==='advance' && $proof['sourceKind']==='proforma_invoice');
+            $source=$this->source($company,$actor,'proforma_invoice',$proof['sourceId'],false);
+            $rates=array_values(array_unique(array_column($source['items'],'taxPermille')));
+            $this->require(count($rates)===1 && in_array($rates[0],[0,95,220],true));
+            $net=$vat=0;
+            foreach ($source['items'] as $item) {
+                $a=$this->amounts($item,$item['quantity']);$net+=$a['netCents'];$vat+=$a['taxCents'];
+            }
+            $gross=$net+$vat;$amount=$proof['grossCents'];
+            // Bound multiplication to integer-safe values; round cumulative proportional VAT.
+            $this->require($gross>0 && $gross<=1000000000 && $amount>0 && $previousGross+$amount<=$gross);
+            $before=intdiv($previousGross*$vat+intdiv($gross,2),$gross);
+            $after=intdiv(($previousGross+$amount)*$vat+intdiv($gross,2),$gross);
+            $tax=$after-$before;
+            return ['ratePermille'=>$rates[0],'sourceGrossCents'=>$gross,'sourceNetCents'=>$net,'sourceTaxCents'=>$vat,
+                'previousGrossCents'=>$previousGross,'cumulativeGrossCents'=>$previousGross+$amount,
+                'grossCents'=>$amount,'netCents'=>$amount-$tax,'taxCents'=>$tax,
+                'method'=>'synthetic_source_proportional_cumulative','syntheticOnly'=>true,'taxFiled'=>false,'taxPosted'=>false];
+        },1);
+    }
 }

@@ -166,6 +166,11 @@ Route::middleware(['auth:web','verified',RequirePrivilegedTwoFactor::class,'thro
         [\App\Http\Controllers\Api\SyntheticJournalPreviewController::class, 'show'])
         ->whereNumber('companyId')->whereNumber('journalId');
 
+    // R63: synthetic advance bank evidence and tax control, no actual payment or tax filing.
+    Route::match(['get','post'],'/companies/{companyId}/demo/archive-evidence/adjustment_document/{documentId}/advance/{accountId}/{reference}',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'advanceReceipt'])
+        ->whereNumber('companyId')->whereNumber('documentId')->whereNumber('accountId')->where('reference','SYN-BTX-[0-9]{1,12}');
+
     // R62: correction capacity application, never bank payment or journal posting.
     Route::match(['get','post'],'/companies/{companyId}/demo/archive-evidence/adjustment_document/{documentId}/receivable/{itemId}',
         [\App\Http\Controllers\Api\SyntheticCommercialController::class,'correctionReceivable'])

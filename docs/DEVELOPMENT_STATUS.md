@@ -460,3 +460,6 @@ Explicit preparation of balanced synthetic draft after confirmed three-way match
 
 ## Package 09 — R61 accepted; R62 candidate
 #334 7/7 CI PASS, merged 90d15fbea874ee39d11f5bbe1af475f26dc18d4d. R62 candidate: posted source-bound correction linked to original receivable, shared capacity with existing allocations, guarded API and DMS panel. No bank classification or second posting. Exact-head CI pending. 3/5 package 09 criteria accepted; 8/20 packages overall. Actual invoice issuance, advance settlement, stock/VAT links, correction reversal/year-end and multi-request integrated acceptance remain open. Native/mobile execution remains open; R60 scope unchanged. See docs/academy/r62-correction-receivable-qa.md.
+
+## Package 09 — R62 accepted; R63 candidate
+#335 7/7 CI PASS, merged ab2e535973965cf577d2e78fbfd4931f462bcc66. R63 candidate: verified imported synthetic inflow linked to one managed posted advance, separate bank overview status, uniform-rate cumulative proportional tax control, guarded API and DMS panel. Exact-head CI pending. No new fiscal document, actual tax posting, bank confirmation, final invoice allocation or hosted migrations. 3/5 package 09 criteria accepted; 8/20 packages overall. Windows/mobile R60 scope unchanged; independent native/offline advance execution open. See docs/academy/r63-advance-bank-tax-evidence.md.

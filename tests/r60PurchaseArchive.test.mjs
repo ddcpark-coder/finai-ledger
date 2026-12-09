@@ -88,3 +88,23 @@ test("correction allocation has fixed original invoice, amount and remaining rec
   data={...preview,...invalid};await assert.rejects(api.correction(1,2,5));
  }
 });
+
+test("advance evidence checks fixed bank identity and exact synthetic tax projection",async()=>{
+ const taxProjection={ratePermille:220,sourceGrossCents:67111,sourceNetCents:55009,sourceTaxCents:12102,
+  previousGrossCents:0,cumulativeGrossCents:30000,grossCents:30000,netCents:24590,taxCents:5410,
+  method:"synthetic_source_proportional_cumulative",syntheticOnly:true,taxFiled:false,taxPosted:false};
+ const target={companyId:1,eventId:2,proformaId:3,partnerId:4,transactionId:5,transactionReference:"SYN-BTX-6301",
+  transactionSnapshot:snapshot,bankAccountId:6,journalId:7,adjustmentFingerprint:snapshot,taxProjection,
+  syntheticOnly:true,bankConfirmed:false,taxFiled:false,paymentAllowed:false,invoiceCreated:false};
+ const before={target,snapshot,linked:false,replayed:false};
+ let data=before;const calls=[];
+ const api=createArchiveQaClient({origin,base,cookie:()=>"XSRF-TOKEN=x",fetcher:async(url,options)=>{calls.push({url,options});return response(data)}});
+ const p=await api.advance(1,2,6,"SYN-BTX-6301");
+ await assert.rejects(api.confirmAdvance(1,2,7,"SYN-BTX-6301",p));
+ assert.equal(calls.length,1);
+ data={...before,linked:true};await api.confirmAdvance(1,2,6,"SYN-BTX-6301",p);
+ assert.deepEqual(JSON.parse(calls[2].options.body),{snapshot,confirmed:true});
+ for(const change of [{bankConfirmed:true},{transactionReference:"SYN-BTX-6302"},{taxProjection:{...taxProjection,taxCents:5409}},{taxProjection:{...taxProjection,taxPosted:true}}]){
+  data={...before,target:{...target,...change}};await assert.rejects(api.advance(1,2,6,"SYN-BTX-6301"));
+ }
+});
