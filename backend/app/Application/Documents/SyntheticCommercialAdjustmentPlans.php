@@ -278,7 +278,8 @@ final class SyntheticCommercialAdjustmentPlans
             $source=$this->source($company,$actor,$sourceKind,$sourceId,$write);
             [,,,$refs]=$this->history($company,$source);
             $this->require(isset($refs[$reference]) && $refs[$reference]===$plan);
-            $journal=$this->journalEvidence($company,$actor,$sourceKind,$sourceId,$reference);
+            $workflow=$this->journalWorkflow($company,$actor,$planEventId);
+            $journal=$workflow['evidence'];
             $this->require($journal['status']==='matched_synthetic_journal' &&
                 $journal['documentRef']==='SYN-ADJ-PLAN-'.$planEventId &&
                 $journal['planSnapshot']===$plan['snapshot']);
