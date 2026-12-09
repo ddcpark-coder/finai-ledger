@@ -2087,7 +2087,17 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
                 $this->assertFalse($receipt['target']['taxFiled']);
                 $this->denied(fn()=>$settlement->advanceReceipt($c,$bankReader->id,$eventId,$bank,'SYN-BTX-6301','apply',$receipt['snapshot']));
                 $this->denied(fn()=>$settlement->advanceReceipt($c,$bankWriter->id,$eventId,$bank,'SYN-BTX-6301','apply',str_repeat('0',64)));
-                $linked=$settlement->advanceReceipt($c,$bankWriter->id,$eventId,$bank,'SYN-BTX-6301','apply',$receipt['snapshot']);
+                // Switch to a fresh authenticated test session; preserve real middleware.
+                $this->flushSession();
+                \Illuminate\Support\Facades\Auth::forgetGuards();
+                $this->actingAs($bankWriter,'web')->withSession(['active_company_id'=>$c]);
+                $advanceUrl='/api/companies/'.$c.'/demo/archive-evidence/adjustment_document/'.$eventId.'/advance/'.$bank.'/SYN-BTX-6301';
+                $this->getJson($advanceUrl)->assertOk()->assertJsonPath('data.snapshot',$receipt['snapshot']);
+                $this->postJson($advanceUrl,['snapshot'=>$receipt['snapshot'],'confirmed'=>true,'amount'=>1])->assertUnprocessable();
+                $linked=$this->postJson($advanceUrl,['snapshot'=>$receipt['snapshot'],'confirmed'=>true])->assertOk()->json('data');
+                $this->flushSession();
+                \Illuminate\Support\Facades\Auth::forgetGuards();
+                $this->actingAs($documentWriter,'web')->withSession(['active_company_id'=>$c]);
                 $this->assertTrue($linked['linked']);
                 $this->assertTrue($settlement->advanceReceipt($c,$bankReader->id,$eventId,$bank,'SYN-BTX-6301')['replayed']);
                 $this->denied(fn()=>$settlement->advanceReceipt($c,$bankWriter->id,$eventId,$bank,'SYN-BTX-6303'));
@@ -2099,7 +2109,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
                 $this->assertSame(59999,$overview['assignmentTotals']['unassignedInflowCents']);
                 $this->assertSame(0,$overview['assignmentTotals']['allocatedInflowCents']);
                 $this->denied(fn()=>$settlement->linkBankPayment($c,$bankWriter->id,$bank,'SYN-BTX-6301',$receivableEntry,'preview'));
-                // The old payment path must refuse even a valid matching payment entry.
+                // The reserved advance transaction must not create an ordinary payment link.
                 $this->assertDatabaseCount('qa_bank_payment_links',0);
                 $bankLine=(int)DB::table('journal_entries')->where('journal_id',$jid)->where('line_no',1)->value('id');
                 DB::table('journal_entries')->where('id',$bankLine)->update(['debit'=>299.99]);
