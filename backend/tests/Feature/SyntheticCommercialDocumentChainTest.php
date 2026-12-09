@@ -2192,7 +2192,17 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
                     $approvedReturn=$stock->qaReturnReceipt($c,$stockApprover->id,$eventId,'approve',$previewReturn['snapshot']);
                     $this->assertSame('approved',$approvedReturn['status']);
                     $this->denied(fn()=>$stock->qaReturnReceipt($c,$stockApprover->id,$eventId,'apply',$previewReturn['snapshot']));
-                    $result=$stock->qaReturnReceipt($c,$stockWriter->id,$eventId,'apply',$previewReturn['snapshot']);
+                    $this->flushSession();
+                    \Illuminate\Support\Facades\Auth::forgetGuards();
+                    $this->actingAs($stockWriter,'web')->withSession(['active_company_id'=>$c]);
+                    $returnUrl='/api/companies/'.$c.'/demo/archive-evidence/adjustment_document/'.$eventId.'/stock-return';
+                    $this->getJson($returnUrl)->assertOk()->assertJsonPath('data.status','approved')
+                        ->assertJsonPath('data.snapshot',$previewReturn['snapshot']);
+                    $this->postJson($returnUrl,['action'=>'apply','snapshot'=>$previewReturn['snapshot'],'confirmed'=>true,'product'=>999])->assertUnprocessable();
+                    $result=$this->postJson($returnUrl,['action'=>'apply','snapshot'=>$previewReturn['snapshot'],'confirmed'=>true])->assertOk()->json('data');
+                    $this->flushSession();
+                    \Illuminate\Support\Facades\Auth::forgetGuards();
+                    $this->actingAs($documentWriter,'web')->withSession(['active_company_id'=>$c]);
                     $this->assertTrue($result['qaLedgerChanged']);
                     $this->assertTrue($stock->qaReturnReceipt($c,$stockWriter->id,$eventId,'apply',$previewReturn['snapshot'])['replayed']);
                     $this->assertSame(20000,$stock->qaReadPosition($c,$stockReader->id,$products[0],$wh,$loc)['quantity']);
