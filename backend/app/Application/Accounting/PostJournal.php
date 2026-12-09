@@ -14,6 +14,13 @@ final class PostJournal
                 throw new \DomainException('Only draft journals can be posted.');
             }
             LedgerPostingGuard::requireWriter((int) $journal->company_id, $userId);
+            // Reserved purchase QA documents cannot bypass source and separation-of-duty checks.
+            if (preg_match('/^SYN-INV-96[0-9]{10}$/D',(string)$journal->number) ||
+                str_starts_with((string)$journal->document_ref,'SYN-PUR-MATCH-') ||
+                DB::table('audit_logs')->where('entity_type','synthetic_purchase_payable')
+                    ->where('entity_id',(string)$journalId)->where('event_type','synthetic_purchase.journal_prepared')->exists()) {
+                app(SyntheticOpenItemSettlement::class)->assertPurchasePostingAllowed($journal,$userId);
+            }
             $period = LedgerPostingGuard::openPeriod(
                 (int) $journal->company_id, (int) $journal->fiscal_year_id,
                 (int) $journal->accounting_period_id
