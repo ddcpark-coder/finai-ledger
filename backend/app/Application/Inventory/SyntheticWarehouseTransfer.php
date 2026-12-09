@@ -2011,7 +2011,7 @@ final class SyntheticWarehouseTransfer
             if ($old) $this->require(DB::table('qa_valuation_operations')->where('id',$old->id)->where('status','approved')
                 ->update(['status'=>'applied','applied_by'=>$actor,'updated_at'=>now()])===1);
             else DB::table('qa_valuation_operations')->insert($record+['status'=>'applied','applied_by'=>$actor]);
-            $this->qaAudit($company,$actor,$reference,'return_applied',$expected);
+            $this->qaAudit($company,$actor,$reference,'synthetic_inventory.return_applied',$expected);
             return $plan+['status'=>'applied','qaLedgerChanged'=>true,'replayed'=>false];
         });
     }
