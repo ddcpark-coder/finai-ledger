@@ -1793,6 +1793,12 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
             $evidence=$plans->journalEvidence($c,$reviewer->id,$sourceKind,$sourceId,$ref);
             $this->assertSame('awaiting_journal',$evidence['status']);
             $this->assertSame($amount,$evidence['amountCents']);
+            $independent=match($index) {
+                0=>[['synthetic_bank',30000,0,null],['synthetic_customer_advance',0,30000,'SYN-PART-'.$partner]],
+                1=>[['synthetic_revenue',27503,0,null],['synthetic_vat_output',6051,0,null],['synthetic_receivable',0,33554,'SYN-PART-'.$partner]],
+                2=>[['synthetic_revenue',27506,0,null],['synthetic_vat_output',6051,0,null],['synthetic_receivable',0,33557,'SYN-PART-'.$partner]],
+            };
+            $this->assertSame($independent,array_map(fn($l)=>[$l['accountType'],$l['debitCents'],$l['creditCents'],$l['counterparty']],$evidence['expectedLines']));
             $jid=DB::table('journals')->insertGetId(['company_id'=>$c,'fiscal_year_id'=>$fy,'accounting_period_id'=>$period,
                 'number'=>'SYN-ADJ-'.($index+541),'document_ref'=>$evidence['documentRef'],'posting_date'=>$date,
                 'description'=>'Synthetic isolated journal','status'=>'draft','created_by'=>$poster->id]);
