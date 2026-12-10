@@ -34,6 +34,9 @@ final class ReverseJournal
                 $clearing=app(SyntheticOpenItemSettlement::class)->assertAdvanceClearingReversalAllowed(
                     $original,$userId,$reversalNumber,$postingDate,$managedSnapshot);
             } elseif ($managedSnapshot!==null || str_starts_with($reversalNumber,'SYN-ADV-REV-') ||
+                str_starts_with($reversalNumber,'SYN-COR-REV-') ||
+                str_starts_with((string)$original->number,'SYN-COR-REV-') ||
+                str_starts_with((string)$original->document_ref,'SYN-COR-REV-') ||
                 str_starts_with((string)$original->number,'SYN-ADJ-') ||
                 str_starts_with((string)$original->document_ref,'SYN-ADJ-PLAN-') ||
                 str_starts_with((string)$original->document_ref,'SYN-ADJ-SOURCE-') ||
