@@ -1733,7 +1733,12 @@ final class SyntheticOpenItemSettlement
     {
         $number='SYN-COR-REV-'.$target['eventId'];
         $journals=DB::table('journals')->where('company_id',$company)->where(fn($q)=>$q->where('number',$number)->orWhere('document_ref',$number))->limit(2)->get();
-        if ($journals->isEmpty()) return null;
+        $records=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_correction_compensation')
+            ->where('entity_id',(string)$target['eventId'])->where('event_type','synthetic_adjustment.compensation_posted')->limit(2)->get();
+        if ($journals->isEmpty()) {
+            $this->require($records->isEmpty());
+            return null;
+        }
         $this->require($journals->count()===1);$j=$journals->first();
         $this->require($j->number===$number && $j->document_ref===$number && $j->description==='Synthetic correction compensation' &&
             $j->status==='posted' && $j->posted_at!==null && $j->reversal_of_id===null &&
@@ -1745,8 +1750,6 @@ final class SyntheticOpenItemSettlement
         $date=$this->date($j->posting_date);
         $this->require(DB::table('accounting_periods')->where('id',$j->accounting_period_id)->where('fiscal_year_id',$j->fiscal_year_id)
             ->where('starts_on','<=',$date)->where('ends_on','>=',$date)->exists());
-        $records=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_correction_compensation')
-            ->where('entity_id',(string)$j->id)->where('event_type','synthetic_adjustment.compensation_posted')->limit(2)->get();
         $audit=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','journal')
             ->where('entity_id',(string)$j->id)->where('event_type','journal.posted')->limit(2)->get();
         $this->require($records->count()===1 && $audit->count()===1 && (int)$records->first()->actor_user_id===(int)$j->posted_by &&
@@ -1804,8 +1807,10 @@ final class SyntheticOpenItemSettlement
             $applied=$matched->first();$saved=json_decode($applied->metadata,true,32,JSON_THROW_ON_ERROR);
             $this->require($saved['target']===$target && $this->correctionCompensationEvidence($company,$target,$saved['snapshot'])===null);
             $j=DB::table('journals')->where('company_id',$company)->where('id',$target['adjustmentJournalId'])->first();
-            $this->require($j!==null && $actor!==(int)$j->created_by && $actor!==(int)$j->posted_by &&
-                $actor!==(int)$applied->actor_user_id);
+            $planAuthor=DB::table('audit_logs')->where('company_id',$company)->where('id',$eventId)
+                ->where('entity_type','synthetic_commercial_plan')->where('event_type','synthetic_commercial.plan_saved')->first();
+            $this->require($j!==null && $planAuthor!==null && $actor!==(int)$planAuthor->actor_user_id &&
+                $actor!==(int)$j->created_by && $actor!==(int)$j->posted_by && $actor!==(int)$applied->actor_user_id);
             $this->require(!DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_adjustment_workflow')
                 ->where('entity_id',(string)$j->id)->where('event_type','synthetic_adjustment.approved')->where('actor_user_id',$actor)->exists());
             $h=$this->history($company,'open_item_id',$itemId,$item,'item');
@@ -1841,7 +1846,7 @@ final class SyntheticOpenItemSettlement
             DB::table('audit_logs')->insert([
                 ['company_id'=>$company,'actor_user_id'=>$actor,'entity_type'=>'journal','entity_id'=>(string)$jid,
                     'event_type'=>'journal.posted','metadata'=>json_encode(['number'=>$number,'period_id'=>$pid],JSON_THROW_ON_ERROR),'created_at'=>now()],
-                ['company_id'=>$company,'actor_user_id'=>$actor,'entity_type'=>'synthetic_correction_compensation','entity_id'=>(string)$jid,
+                ['company_id'=>$company,'actor_user_id'=>$actor,'entity_type'=>'synthetic_correction_compensation','entity_id'=>(string)$eventId,
                     'event_type'=>'synthetic_adjustment.compensation_posted','metadata'=>json_encode(['plan'=>$p,'journalId'=>$jid],JSON_THROW_ON_ERROR),'created_at'=>now()],
             ]);
             if ($stock!==null) app(\App\Application\Inventory\SyntheticWarehouseTransfer::class)
