@@ -1,0 +1,29 @@
+{
+  "schema": "finai.advance.clearing.qa.v1",
+  "syntheticOnly": true,
+  "currency": "EUR",
+  "grossCents": 67111,
+  "advanceCents": 30000,
+  "steps": [
+    {
+      "kind": "clear",
+      "amountCents": 30000,
+      "expectedRemainingCents": 37111
+    },
+    {
+      "kind": "payment",
+      "amountCents": 37111,
+      "expectedRemainingCents": 0
+    },
+    {
+      "kind": "reverse",
+      "amountCents": 30000,
+      "expectedRemainingCents": 30000
+    },
+    {
+      "kind": "payment",
+      "amountCents": 1,
+      "expectedRemainingCents": 29999
+    }
+  ]
+}
