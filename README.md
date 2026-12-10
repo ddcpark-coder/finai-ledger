@@ -6,13 +6,13 @@ FinAI Ledger je modularna AI-podprta poslovno-računovodska platforma za slovens
 - Next.js 16/React frontend: funkcionalen demonstracijski vmesnik; isti statični izvoz je predviden za Hiper M splet in offline Windows namestitev.
 - Laravel 13/PHP 8.4 backend: dejanski zagon in osnovni identitetni/preferences API je dodan pod backend/ ter preverjen v CI.
 - Obsežnejši ERP backend moduli (računovodstvo, eDavki, banka, zaloge itd.) še niso integrirani v popolnoma delujoče HTTP API-je.
-- Dejanska MariaDB na Hiper M, migracije vseh ERP področij, 2FA in sinhronizacija z Vercelom še niso aktivirani.
+- Dejanska MariaDB na Hiper M, migracije vseh ERP področij in 2FA še niso bili aktivirani ob pripravi tega novembrskega pregleda.
 - Ne uporabljaj demonstracijskega okolja za resnične poslovne, finančne ali osebne podatke.
 
 ## Arhitektura
 - **Produkcijski spletni sistem:** Hiper M (Next.js statični `out/` + Laravel 13 + MariaDB 10.11).
 - **Namizna Windows aplikacija brez interneta:** nativni .NET/WebView2 z vgrajenim statičnim UI in lokalno SQLite zbirko; prvo testno hranjenje osnutkov je v pripravi, pravo računovodsko jedro in sinhronizacija še nista izdelana.
-- Vercel: samo zaščiten predogled, nikoli produkcijsko gostovanje.
+- Vercel ni del razvojnega toka ali ciljnega gostovanja. Samodejne gradnje iz Gita so izključene.
 - Backend: Laravel 13, PHP 8.4, Sanctum + session auth.
 - Ciljna produkcijska podatkovna baza: MariaDB 10.11 na Hiper M.
 - Tenant izolacija: company_id, članstvo company_user in obvezno strežniško preverjanje pravic.
@@ -30,7 +30,7 @@ FinAI Ledger je modularna AI-podprta poslovno-računovodska platforma za slovens
 - docs/UX_CONTEXT_04.md — navigacija, neposredne povezave, priljubljeni.
 
 ## Razvoj
-Izvorna koda se verzionira v GitHub. GitHub Actions gradi UI in Windows offline namestitveni paket; Vercel je ločen razvojni predogled.
+Izvorna koda se verzionira v GitHub. GitHub Actions gradi statični spletni paket in Windows offline izdajo ter preverja mobilno PWA. Ciljni testi se izvajajo v izolaciji, brez Vercela.
 Zaledni Laravel testni pipeline ne uporablja produkcijske baze. Skrivnosti, certifikati in produkcijske poverilnice nikoli ne sodijo v repozitorij.
 
 Vsa produkcijska namestitev Hiper M je ločen varovan korak z obnovitveno točko, minimalnimi testi in izrecno potrditvijo ciljne infrastrukture.
