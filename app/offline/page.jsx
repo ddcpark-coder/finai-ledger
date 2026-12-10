@@ -1,5 +1,6 @@
 "use client";
 import OfflinePurchaseReview from "../procurement/OfflinePurchaseReview";
+import OfflineAdvanceReview from "../documents/OfflineAdvanceReview";
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -257,6 +258,7 @@ export default function OfflinePage() {
           </div>
         </section>
         <OfflinePurchaseReview/>
+        <OfflineAdvanceReview/>
 
         <p className="footer">Offline-first zasnova · Testni osnutki se ne pošiljajo na strežnik · <Link href="/">Predogled ostalih FinAI modulov</Link> · Produkcijsko knjiženje še ni omogočeno.</p>
       </div>

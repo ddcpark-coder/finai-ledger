@@ -2178,6 +2178,12 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
                 $this->assertSame($applied['remainingAfterCents'],$settlement->ageing($c,$reviewer->id,[$item],$date)['rows'][0]['remainingCents']);
                 $this->denied(fn()=>$settlement->applyReceivableCorrection($c,$documentWriter->id,$item,$eventId,'apply',$p['snapshot']));
                 if ($index===1) {
+                    $year=$settlement->yearEndEvidence($c,$reviewer->id,[$item],[],'2026-01-01','2026-12-31');
+                    $this->assertSame(33557,$year['remainingByItem'][$item]);
+                    $this->assertCount(1,$year['corrections']);
+                    $this->assertSame($eventId,$year['corrections'][0]['eventId']);
+                    $this->assertSame([], $year['advanceClearings']);
+                    $this->denied(fn()=>$settlement->yearEndEvidence($c,$reviewer->id,[$item],[],'2026-01-01','2026-11-14'));
                     $this->denied(fn()=>$stock->qaReturnReceipt($c,$stockWriter->id,$eventId));
                 } else {
                     $previewReturn=$stock->qaReturnReceipt($c,$stockReader->id,$eventId);

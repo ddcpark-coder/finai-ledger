@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\DB;
 final class ReverseJournal
 {
     public function execute(int $journalId, int $userId, string $reversalNumber,
-        string $postingDate): int
+        string $postingDate, ?string $managedSnapshot=null): int
     {
         $reversalNumber = trim($reversalNumber);
         $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $postingDate);
@@ -17,7 +17,7 @@ final class ReverseJournal
             throw new \InvalidArgumentException('Invalid reversal number or date.');
         }
         return DB::transaction(function () use ($journalId, $userId,
-            $reversalNumber, $postingDate): int {
+            $reversalNumber, $postingDate, $managedSnapshot): int {
             $original = DB::table('journals')->lockForUpdate()->find($journalId);
             if (! $original || $original->status !== 'posted'
                 || $original->reversal_of_id !== null) {
@@ -25,6 +25,22 @@ final class ReverseJournal
             }
 
             LedgerPostingGuard::requireWriter((int) $original->company_id, $userId);
+            // Reserved QA clearing requires its own current subledger evidence.
+            $clearing=null;
+            if (str_starts_with((string)$original->number,'SYN-ADV-CLR-') ||
+                str_starts_with((string)$original->document_ref,'SYN-ADV-CLR-') ||
+                DB::table('audit_logs')->where('entity_type','synthetic_advance_clearing')
+                    ->where('entity_id',(string)$journalId)->where('event_type','synthetic_advance.clearing_prepared')->exists()) {
+                $clearing=app(SyntheticOpenItemSettlement::class)->assertAdvanceClearingReversalAllowed(
+                    $original,$userId,$reversalNumber,$postingDate,$managedSnapshot);
+            } elseif ($managedSnapshot!==null || str_starts_with($reversalNumber,'SYN-ADV-REV-') ||
+                str_starts_with((string)$original->number,'SYN-ADJ-') ||
+                str_starts_with((string)$original->document_ref,'SYN-ADJ-PLAN-') ||
+                str_starts_with((string)$original->document_ref,'SYN-ADJ-SOURCE-') ||
+                DB::table('audit_logs')->where('entity_type','synthetic_adjustment_workflow')
+                    ->where('entity_id',(string)$journalId)->where('event_type','synthetic_adjustment.prepared')->exists()) {
+                throw new \DomainException('Managed synthetic journal requires its dedicated reversal workflow.');
+            }
             $period = LedgerPostingGuard::openPeriod(
                 (int) $original->company_id, (int) $original->fiscal_year_id,
                 (int) $original->accounting_period_id
@@ -109,6 +125,12 @@ final class ReverseJournal
                     'number' => $reversalNumber,
                 ], JSON_THROW_ON_ERROR),
                 'created_at' => now(),
+            ]);
+            if ($clearing!==null) DB::table('audit_logs')->insert([
+                'company_id'=>$original->company_id,'actor_user_id'=>$userId,
+                'entity_type'=>'synthetic_advance_clearing','entity_id'=>(string)$journalId,
+                'event_type'=>'synthetic_advance.clearing_reversed',
+                'metadata'=>json_encode(['plan'=>$clearing,'reversalJournalId'=>$reversalId],JSON_THROW_ON_ERROR),'created_at'=>now(),
             ]);
             return $reversalId;
         }, 3);

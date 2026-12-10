@@ -144,7 +144,7 @@ final class SyntheticOpenItemSettlement
             if ($corrections['latestDate']!==null && ($latestDate===null || $corrections['latestDate']>$latestDate))
                 $latestDate=$corrections['latestDate'];
             $advances=$this->advanceClearingHistory($company,$source);
-            $used+=$advances['used'];$count+=$advances['count'];$active+=$advances['count'];
+            $used+=$advances['used'];$count+=$advances['count'];$active+=$advances['active'];
             $snapshots=array_merge($snapshots,$advances['snapshots']);
             if ($advances['latestDate']!==null && ($latestDate===null || $advances['latestDate']>$latestDate))
                 $latestDate=$advances['latestDate'];
@@ -281,14 +281,24 @@ final class SyntheticOpenItemSettlement
         }
         return $this->transaction($company,$actor,function() use($company,$itemIds,$paymentIds,$start,$end) {
             $this->require(!DB::table('qa_open_item_reversals')->where('company_id',$company)->exists());
-            $items=[];$payments=[];$remaining=[];$used=[];
+            $items=[];$payments=[];$remaining=[];$used=[];$correctionEvidence=[];$clearingEvidence=[];
             foreach ($itemIds as $id) {
                 $i=$this->item($company,$id);
                 $this->require($i['source']['postingDate']>=$start && $i['source']['postingDate']<=$end);
-                // This earlier year-end contract enumerates only payment allocations.
-                // Do not silently omit correction applications from a carry-forward.
-                $this->require($this->correctionHistory($company,$i)['count']===0 && $this->advanceClearingHistory($company,$i)['count']===0);
-                $items[$id]=$i;$remaining[$id]=$i['originalCents'];
+                $correction=$this->correctionHistory($company,$i);$clearing=$this->advanceClearingHistory($company,$i);
+                $this->require(($correction['latestDate']===null||$correction['latestDate']<=$end) &&
+                    ($clearing['latestDate']===null||$clearing['latestDate']<=$end));
+                foreach ($correction['details'] as $detail) {
+                    $this->require($detail['effectiveDate']>=$start);
+                    $correctionEvidence[]=['itemId'=>$id]+$detail;
+                }
+                foreach ($clearing['details'] as $detail) {
+                    $this->require($detail['effectiveDate']>=$start &&
+                        ($detail['reversal']===null||$detail['reversal']['date']<=$end));
+                    $clearingEvidence[]=['itemId'=>$id]+$detail;
+                }
+                $items[$id]=$i;$remaining[$id]=$i['originalCents']-$correction['used']-$clearing['used'];
+                $this->require($remaining[$id]>=0);
             }
             foreach ($paymentIds as $id) {
                 $p=$this->entry($company,$id,'payment');
@@ -330,8 +340,16 @@ final class SyntheticOpenItemSettlement
                 $this->require($used[$id]===$p['amountCents'] && $h['remaining']===0 &&
                     $h['latestDate']!==null && $h['latestDate']<=$end);
             }
-            return ['remainingByItem'=>$remaining,'payments'=>array_values($payments),'allocations'=>$evidence,
+            // No silently omitted non-bank settlement records in this bounded company-wide evidence.
+            foreach ([
+                ['synthetic_adjustment_receivable','synthetic_adjustment.receivable_applied',count($correctionEvidence)],
+                ['synthetic_advance_clearing','synthetic_advance.clearing_applied',count($clearingEvidence)],
+            ] as [$type,$event,$count]) $this->require(DB::table('audit_logs')->where('company_id',$company)
+                ->where('entity_type',$type)->where('event_type',$event)->count()===$count);
+            $result=['remainingByItem'=>$remaining,'payments'=>array_values($payments),'allocations'=>$evidence,
                 'syntheticOnly'=>true,'posted'=>false];
+            if ($correctionEvidence!==[] || $clearingEvidence!==[]) $result+=['corrections'=>$correctionEvidence,'advanceClearings'=>$clearingEvidence];
+            return $result;
         });
     }
 
@@ -1268,7 +1286,7 @@ final class SyntheticOpenItemSettlement
             ->where('entity_id',(string)$item['id'])->where('event_type','synthetic_adjustment.receivable_applied')
             ->orderBy('id')->limit(101)->get();
         $this->require($rows->count()<=100);
-        $used=0;$snapshots=[];$latestDate=null;$seen=[];
+        $used=0;$snapshots=[];$latestDate=null;$seen=[];$details=[];
         foreach ($rows as $row) {
             $m=json_decode($row->metadata,true,32,JSON_THROW_ON_ERROR);
             $eventId=$m['target']['eventId']??null;
@@ -1282,9 +1300,11 @@ final class SyntheticOpenItemSettlement
             $snapshot=$m['snapshot']??null;unset($m['snapshot']);
             $this->require(is_string($snapshot) && hash_equals($this->hash($m),$snapshot));
             $seen[$eventId]=true;$used+=$target['amountCents'];$snapshots[]=$snapshot;
+            $details[]=['eventId'=>$eventId,'journalId'=>$target['adjustmentJournalId'],'effectiveDate'=>$target['effectiveDate'],
+                'amountCents'=>$target['amountCents'],'snapshot'=>$snapshot];
             if ($latestDate===null || $target['effectiveDate']>$latestDate) $latestDate=$target['effectiveDate'];
         }
-        return ['used'=>$used,'count'=>$rows->count(),'snapshots'=>$snapshots,'latestDate'=>$latestDate,'events'=>$seen];
+        return ['used'=>$used,'count'=>$rows->count(),'snapshots'=>$snapshots,'latestDate'=>$latestDate,'events'=>$seen,'details'=>$details];
     }
 
     /** Apply one whole managed correction, without any second journal or bank allocation. */
@@ -1468,13 +1488,13 @@ final class SyntheticOpenItemSettlement
         return $body+['snapshot'=>$this->hash($body)];
     }
 
-    private function clearingPrepared(int $company,object $journal,array $target): array
+    private function clearingPrepared(int $company,object $journal,array $target,bool $reversed=false): array
     {
         $this->require((int)$journal->company_id===$company && $journal->number==='SYN-ADV-CLR-'.$target['eventId'] &&
             $journal->document_ref===$journal->number && $journal->description==='Synthetic isolated journal' &&
             $journal->posting_date===$target['effectiveDate'] && (int)$journal->fiscal_year_id===$target['yearId'] &&
             (int)$journal->accounting_period_id===$target['periodId'] && $journal->reversal_of_id===null &&
-            !DB::table('journals')->where('reversal_of_id',$journal->id)->exists());
+            ($reversed || !DB::table('journals')->where('reversal_of_id',$journal->id)->exists()));
         $rows=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_advance_clearing')
             ->where('entity_id',(string)$journal->id)->where('event_type','synthetic_advance.clearing_prepared')->limit(2)->get();
         $this->require($rows->count()===1 && (int)$rows->first()->actor_user_id===(int)$journal->created_by);
@@ -1502,25 +1522,31 @@ final class SyntheticOpenItemSettlement
             ->where('entity_id',(string)$item['id'])->where('event_type','synthetic_advance.clearing_applied')
             ->orderBy('id')->limit(101)->get();
         $this->require($rows->count()<=100);
-        $used=0;$snapshots=[];$latestDate=null;$seen=[];
+        $used=0;$snapshots=[];$latestDate=null;$seen=[];$details=[];$active=0;$count=0;
         foreach ($rows as $row) {
             $m=json_decode($row->metadata,true,32,JSON_THROW_ON_ERROR);
             $eventId=$m['eventId']??null;$journalId=$m['journalId']??null;
             $this->require(is_int($eventId) && is_int($journalId) && !isset($seen[$eventId]));
             $t=$this->advanceClearingTarget($company,(int)$row->actor_user_id,$item,$eventId,false);
             $j=DB::table('journals')->where('company_id',$company)->where('id',$journalId)->first();
-            $this->require($j!==null && $j->status==='posted' && $j->posted_at!==null &&
+            $this->require($j!==null && in_array($j->status,['posted','reversed'],true) && $j->posted_at!==null &&
                 (int)$j->posted_by===(int)$row->actor_user_id && (int)$j->created_by!==(int)$j->posted_by);
-            $p=$this->clearingPrepared($company,$j,$t);
+            $p=$this->clearingPrepared($company,$j,$t,$j->status==='reversed');
             $audit=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','journal')
                 ->where('entity_id',(string)$journalId)->where('event_type','journal.posted')->limit(2)->get();
             $this->require($audit->count()===1 && (int)$audit->first()->actor_user_id===(int)$j->posted_by &&
                 json_decode($audit->first()->metadata,true,16,JSON_THROW_ON_ERROR)===['number'=>$j->number,'period_id'=>$t['periodId']] &&
                 $m===['eventId'=>$eventId,'journalId'=>$journalId,'preparedSnapshot'=>$p['snapshot']]);
-            $used+=$t['amountCents'];$seen[$eventId]=true;$snapshots[]=$this->hash($m);
-            if ($latestDate===null || $t['effectiveDate']>$latestDate) $latestDate=$t['effectiveDate'];
+            $seen[$eventId]=true;$snapshots[]=$this->hash($m);$count++;
+            $reversal=$this->clearingReversalEvidence($company,$j,$t,$p);
+            if ($reversal===null) {$used+=$t['amountCents'];$active++;}
+            else {$snapshots[]=$reversal['snapshot'];$count++;}
+            $date=$reversal['date']??$t['effectiveDate'];
+            $details[]=['eventId'=>$eventId,'journalId'=>$journalId,'effectiveDate'=>$t['effectiveDate'],
+                'amountCents'=>$t['amountCents'],'snapshot'=>$p['snapshot'],'reversal'=>$reversal];
+            if ($latestDate===null || $date>$latestDate) $latestDate=$date;
         }
-        return ['used'=>$used,'count'=>$rows->count(),'snapshots'=>$snapshots,'latestDate'=>$latestDate,'events'=>$seen];
+        return ['used'=>$used,'count'=>$count,'active'=>$active,'snapshots'=>$snapshots,'latestDate'=>$latestDate,'events'=>$seen,'details'=>$details];
     }
 
     /** Preview or prepare one whole advance clearing. Posting is a separate guarded action. */
@@ -1533,14 +1559,14 @@ final class SyntheticOpenItemSettlement
             $target=$this->advanceClearingTarget($company,$actor,$item,$eventId,$action==='prepare');
             $number='SYN-ADV-CLR-'.$eventId;
             $rows=DB::table('journals')->where('company_id',$company)
-                ->where(fn($q)=>$q->where('number',$number)->orWhere('document_ref',$number))->limit(2)->get();
+                ->whereNull('reversal_of_id')->where(fn($q)=>$q->where('number',$number)->orWhere('document_ref',$number))->limit(2)->get();
             $this->require($rows->count()<=1);
             $h=$this->history($company,'open_item_id',$itemId,$item,'item');
             if ($rows->isNotEmpty()) {
-                $this->require($action==='preview');$j=$rows->first();$p=$this->clearingPrepared($company,$j,$target);
-                if ($j->status==='posted') {
+                $this->require($action==='preview');$j=$rows->first();$p=$this->clearingPrepared($company,$j,$target,$j->status==='reversed');
+                if (in_array($j->status,['posted','reversed'],true)) {
                     $this->require(isset($this->advanceClearingHistory($company,$item)['events'][$eventId]));
-                    return $p+['status'=>'applied','journalId'=>(int)$j->id,'currentRemainingCents'=>$h['remaining']];
+                    return $p+['status'=>$j->status==='reversed'?'reversed':'applied','journalId'=>(int)$j->id,'currentRemainingCents'=>$h['remaining']];
                 }
                 $this->require($j->status==='draft' && $j->posted_by===null && $j->posted_at===null &&
                     $p===$this->clearingPlan($target,$h));
@@ -1584,5 +1610,108 @@ final class SyntheticOpenItemSettlement
                 !isset($this->advanceClearingHistory($company,$item)['events'][$eventId]));
             return ['itemId'=>$itemId,'metadata'=>['eventId'=>$eventId,'journalId'=>(int)$journal->id,'preparedSnapshot'=>$p['snapshot']]];
         });
+    }
+
+    /** A reversed clearing is retained, never silently re-used. Validate both journals and both audit records. */
+    private function clearingReversalEvidence(int $company,object $j,array $t,array $p): ?array
+    {
+        $rows=DB::table('journals')->where('reversal_of_id',$j->id)->limit(2)->get();
+        $records=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_advance_clearing')
+            ->where('entity_id',(string)$j->id)->where('event_type','synthetic_advance.clearing_reversed')->limit(2)->get();
+        if ($j->status==='posted') {
+            $this->require($rows->isEmpty() && $records->isEmpty());
+            return null;
+        }
+        $this->require($j->status==='reversed' && $rows->count()===1 && $records->count()===1);
+        $rev=$rows->first();$record=$records->first();
+        $date=$this->date($rev->posting_date);
+        $this->require((int)$rev->company_id===$company && $rev->status==='posted' &&
+            $rev->number==='SYN-ADV-REV-'.$t['eventId'] && $rev->document_ref===$j->document_ref &&
+            $rev->description==='STORNO: Synthetic isolated journal' && $rev->posted_at!==null &&
+            (int)$rev->posted_by===(int)$record->actor_user_id && (int)$rev->created_by===(int)$rev->posted_by &&
+            (int)$rev->posted_by!==(int)$j->posted_by && (int)$rev->posted_by!==(int)$j->created_by &&
+            (int)$rev->fiscal_year_id===$t['yearId'] && (int)$rev->accounting_period_id===$t['periodId'] &&
+            $date>=$t['effectiveDate'] && !DB::table('journals')->where('reversal_of_id',$rev->id)->exists());
+        $period=DB::table('accounting_periods')->where('id',$t['periodId'])->where('fiscal_year_id',$t['yearId'])
+            ->where('starts_on','<=',$date)->where('ends_on','>=',$date)->exists();
+        $this->require($period);
+        $lines=LedgerPostingGuard::journalEntries($company,(int)$rev->id);
+        $this->require(count($lines)===2);
+        foreach ($lines as $i=>$line) {
+            $e=$t['lines'][$i];
+            $this->require((int)$line->line_no===$i+1 && (int)$line->account_id===$e['accountId'] &&
+                $this->cents($line->debit)===$e['creditCents'] && $this->cents($line->credit)===$e['debitCents'] &&
+                $line->counterparty_ref===$e['counterparty'] && $line->open_item_ref===null && $line->tax_code_id===null &&
+                $line->cost_center_id===null && $line->description===null);
+        }
+        $audit=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','journal')
+            ->where('entity_id',(string)$j->id)->where('event_type','journal.reversed')->limit(2)->get();
+        $m=json_decode($record->metadata,true,32,JSON_THROW_ON_ERROR);
+        $body=$m['plan']??null;
+        $this->require($audit->count()===1 && (int)$audit->first()->actor_user_id===(int)$rev->posted_by &&
+            json_decode($audit->first()->metadata,true,16,JSON_THROW_ON_ERROR)===['reversal_journal_id'=>(int)$rev->id,'number'=>$rev->number] &&
+            ($m['reversalJournalId']??null)===(int)$rev->id && is_array($body) &&
+            ($body['companyId']??null)===$company && ($body['eventId']??null)===$t['eventId'] &&
+            ($body['journalId']??null)===(int)$j->id && ($body['itemId']??null)===$t['itemId'] &&
+            ($body['preparedSnapshot']??null)===$p['snapshot'] && ($body['date']??null)===$date &&
+            ($body['amountCents']??null)===$t['amountCents'] && is_int($body['remainingBeforeCents']??null) &&
+            ($body['remainingAfterCents']??null)===$body['remainingBeforeCents']+$t['amountCents'] &&
+            $body['remainingAfterCents']<=$t['originalGrossCents'] && is_array($body['priorSnapshots']??null));
+        $snapshot=$body['snapshot']??null;unset($body['snapshot']);
+        $this->require(is_string($snapshot) && hash_equals($this->hash($body),$snapshot));
+        return ['journalId'=>(int)$rev->id,'date'=>$date,'snapshot'=>$snapshot];
+    }
+
+    /** Snapshot-bound full storno of a managed clearing, not a refund or revocation of the received advance. */
+    public function advanceClearingReversal(int $company,int $actor,int $itemId,int $eventId,string $date,
+        string $action='preview',?string $expected=null): array
+    {
+        $this->date($date);
+        $this->require(\App\Application\CRM\CrmQaDatabase::allowed() && $itemId>0 && $eventId>0 &&
+            in_array($action,['preview','apply'],true) && ($action==='preview'?$expected===null:is_string($expected)));
+        return $this->transaction($company,$actor,function() use($company,$actor,$itemId,$eventId,$date,$action,$expected) {
+            $item=$this->item($company,$itemId);
+            $t=$this->advanceClearingTarget($company,$actor,$item,$eventId,$action==='apply');
+            $rows=DB::table('journals')->where('company_id',$company)->where('number','SYN-ADV-CLR-'.$eventId)->limit(2)->get();
+            $this->require($rows->count()===1);$j=$rows->first();
+            $this->require($j->status==='posted' && $actor!==(int)$j->created_by && $actor!==(int)$j->posted_by);
+            $p=$this->clearingPrepared($company,$j,$t);
+            $history=$this->history($company,'open_item_id',$itemId,$item,'item');
+            $this->require(isset($this->advanceClearingHistory($company,$item)['events'][$eventId]) &&
+                $history['count']<100 && $date>=($history['latestDate']??$t['effectiveDate']) &&
+                $date>=$t['effectiveDate'] && $history['remaining']+$t['amountCents']<=$item['originalCents']);
+            $period=LedgerPostingGuard::openPeriod($company,$t['yearId'],$t['periodId']);
+            $this->require($date>=$period->starts_on && $date<=$period->ends_on &&
+                !DB::table('journals')->where('company_id',$company)->where('number','SYN-ADV-REV-'.$eventId)->exists());
+            $body=['companyId'=>$company,'eventId'=>$eventId,'itemId'=>$itemId,'journalId'=>(int)$j->id,
+                'preparedSnapshot'=>$p['snapshot'],'date'=>$date,'amountCents'=>$t['amountCents'],
+                'remainingBeforeCents'=>$history['remaining'],'remainingAfterCents'=>$history['remaining']+$t['amountCents'],
+                'priorSnapshots'=>$history['snapshots'],'syntheticOnly'=>true,'paymentAllowed'=>false,'taxFiled'=>false];
+            $plan=$body+['snapshot'=>$this->hash($body)];
+            if ($action==='preview') return $plan+['reversalJournalId'=>null,'applied'=>false];
+            $this->require(hash_equals($plan['snapshot'],$expected));
+            $rid=app(ReverseJournal::class)->execute((int)$j->id,$actor,'SYN-ADV-REV-'.$eventId,$date,$plan['snapshot']);
+            return $plan+['reversalJournalId'=>$rid,'applied'=>true];
+        });
+    }
+
+    /** Called by ReverseJournal in its own transaction before it changes the original journal. */
+    public function assertAdvanceClearingReversalAllowed(object $journal,int $actor,string $number,string $date,?string $snapshot): array
+    {
+        $company=(int)$journal->company_id;
+        $this->require(is_string($snapshot) && preg_match('/^[a-f0-9]{64}$/D',$snapshot)===1 &&
+            preg_match('/^SYN-ADV-CLR-([1-9][0-9]{0,11})$/D',(string)$journal->number,$m)===1 &&
+            $number==='SYN-ADV-REV-'.$m[1]);
+        $rows=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_advance_clearing')
+            ->where('entity_id',(string)$journal->id)->where('event_type','synthetic_advance.clearing_prepared')->limit(2)->get();
+        $this->require($rows->count()===1);
+        $p=json_decode($rows->first()->metadata,true,32,JSON_THROW_ON_ERROR);$itemId=$p['target']['itemId']??null;
+        $this->require(is_int($itemId) && $itemId>0);
+        // Enforce invoice write even when called directly, outside the intended API wrapper.
+        $this->advanceClearingTarget($company,$actor,$this->item($company,$itemId),(int)$m[1],true);
+        $plan=$this->advanceClearingReversal($company,$actor,$itemId,(int)$m[1],$date);
+        $this->require(hash_equals($plan['snapshot'],$snapshot));
+        unset($plan['applied'],$plan['reversalJournalId']);
+        return $plan;
     }
 }

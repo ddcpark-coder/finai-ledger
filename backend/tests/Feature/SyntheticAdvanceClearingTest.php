@@ -69,6 +69,7 @@ final class SyntheticAdvanceClearingTest extends TestCase
         $poster=$this->actor($company,'clearing-poster',['quotes.read','invoices.read','ledger.post','bank.read']);
         $reader=$this->actor($company,'clearing-reader',['quotes.read','invoices.read','ledger.post','bank.read']);
         $unscoped=$this->actor($company,'clearing-unscoped',['ledger.post']);
+        $reverser=$this->actor($company,'clearing-reverser',['quotes.read','invoices.read','invoices.write','ledger.post','bank.read']);
         $outsider=$this->actor($other,'clearing-outsider',['quotes.read','invoices.read','invoices.write','ledger.post','bank.read']);
         $a=$writer->id;
         DB::table('company_document_approval_policies')->insert(['company_id'=>$c,'default_mode'=>'direct','overrides'=>'{}','version'=>1]);
@@ -170,6 +171,21 @@ final class SyntheticAdvanceClearingTest extends TestCase
         $this->denied(fn()=>$settlement->advanceClearing($c,$a,$wrongItem,$event));
         $entry=(int)DB::table('journal_entries')->where('journal_id',$jid)->where('line_no',2)->value('id');
         $this->denied(fn()=>$settlement->paymentReconciliation($c,$reader->id,[$entry]));
+        $year=$settlement->yearEndEvidence($c,$reader->id,[$item,$wrongItem],[],'2026-01-01','2026-12-31');
+        $shared=json_decode(file_get_contents(base_path('../tests/fixtures/r66-advance-clearing.json')),true,32,JSON_THROW_ON_ERROR);
+        $this->assertSame('finai.advance.clearing.qa.v1',$shared['schema']);
+        $this->assertTrue($shared['syntheticOnly']);
+        $this->assertSame($shared['grossCents'],$p['target']['originalGrossCents']);
+        $this->assertSame($shared['advanceCents'],$p['target']['amountCents']);
+        $this->assertSame($shared['steps'][0]['expectedRemainingCents'],$year['remainingByItem'][$item]);
+        $this->assertCount(1,$year['advanceClearings']);
+        $this->assertNull($year['advanceClearings'][0]['reversal']);
+        $this->denied(fn()=>$settlement->yearEndEvidence($c,$reader->id,[$wrongItem],[],'2026-01-01','2026-12-31'));
+        $reverse=app(\App\Application\Accounting\ReverseJournal::class);
+        $this->denied(fn()=>$reverse->execute($jid,$reverser->id,'SYN-ADV-REV-'.$event,'2026-11-14'));
+        $this->denied(fn()=>$settlement->advanceClearingReversal($c,$a,$item,$event,'2026-11-14'));
+        $this->denied(fn()=>$settlement->advanceClearingReversal($c,$poster->id,$item,$event,'2026-11-14'));
+        $oldReversal=$settlement->advanceClearingReversal($c,$reverser->id,$item,$event,'2026-11-14');
         // A later synthetic payment cannot allocate more than the remaining receivable.
         $payment=DB::table('journals')->insertGetId(['company_id'=>$c,'fiscal_year_id'=>$fy,'accounting_period_id'=>$period,
             'number'=>'SYN-PAY-6501','posting_date'=>'2026-11-13','description'=>'Synthetic isolated journal','status'=>'draft','created_by'=>$a]);
@@ -180,10 +196,43 @@ final class SyntheticAdvanceClearingTest extends TestCase
         $this->denied(fn()=>$settlement->allocate($c,$a,$item,$pe,37112,'SYN-SET-6501','preview'));
         $allocation=$settlement->allocate($c,$a,$item,$pe,37111,'SYN-SET-6501','preview');
         $settlement->allocate($c,$a,$item,$pe,37111,'SYN-SET-6501','apply',$allocation['snapshot']);
-        $this->assertSame(0,$settlement->advanceClearing($c,$reader->id,$item,$event)['currentRemainingCents']);
+        $this->assertSame($shared['steps'][1]['expectedRemainingCents'],$settlement->advanceClearing($c,$reader->id,$item,$event)['currentRemainingCents']);
         $this->assertSame(0,$settlement->ageing($c,$reader->id,[$item],'2026-11-30')['rows'][0]['remainingCents']);
         $this->assertSame(1,DB::table('audit_logs')->where('event_type','synthetic_advance.clearing_applied')->count());
         $this->denied(fn()=>$settlement->yearEndEvidence($c,$reader->id,[$item],[$pe],'2026-01-01','2026-12-31'));
+        $this->denied(fn()=>$settlement->advanceClearingReversal($c,$reverser->id,$item,$event,'2026-11-14','apply',$oldReversal['snapshot']));
+        $this->denied(fn()=>$settlement->advanceClearingReversal($c,$reverser->id,$item,$event,'2026-11-12'));
+        $this->denied(fn()=>$settlement->advanceClearingReversal($c,$reverser->id,$item,$event,'2026-12-01'));
+        $reversal=$settlement->advanceClearingReversal($c,$reader->id,$item,$event,'2026-11-14');
+        $this->assertSame(0,$reversal['remainingBeforeCents']);$this->assertSame(30000,$reversal['remainingAfterCents']);
+        $this->denied(fn()=>$settlement->advanceClearingReversal($c,$reader->id,$item,$event,'2026-11-14','apply',$reversal['snapshot']));
+        $this->denied(fn()=>$settlement->advanceClearingReversal($c,$outsider->id,$item,$event,'2026-11-14'));
+        $this->flushSession();
+        \Illuminate\Support\Facades\Auth::forgetGuards();
+        $this->actingAs($reverser,'web')->withSession(['active_company_id'=>$c]);
+        $reverseUrl=$url.'/reverse/2026-11-14';
+        $this->getJson($reverseUrl)->assertOk()->assertJsonPath('data.snapshot',$reversal['snapshot']);
+        $this->postJson($reverseUrl,['snapshot'=>$reversal['snapshot'],'confirmed'=>true,'amount'=>1])->assertUnprocessable();
+        $applied=$this->postJson($reverseUrl,['snapshot'=>$reversal['snapshot'],'confirmed'=>true])->assertOk()->json('data');
+        $rid=$applied['reversalJournalId'];
+        $this->assertTrue($applied['applied']);
+        $this->assertDatabaseHas('journals',['id'=>$jid,'status'=>'reversed']);
+        $this->assertDatabaseHas('journals',['id'=>$rid,'reversal_of_id'=>$jid,'status'=>'posted']);
+        $this->assertSame('reversed',$settlement->advanceClearing($c,$reader->id,$item,$event)['status']);
+        $this->assertSame($shared['steps'][2]['expectedRemainingCents'],$settlement->ageing($c,$reader->id,[$item],'2026-11-30')['rows'][0]['remainingCents']);
+        $this->assertSame(1,DB::table('audit_logs')->where('event_type','synthetic_advance.clearing_reversed')->count());
+        $this->denied(fn()=>$settlement->advanceClearingReversal($c,$reverser->id,$item,$event,'2026-11-14','apply',$reversal['snapshot']));
+        $this->denied(fn()=>$settlement->advanceClearing($c,$a,$item,$event,'prepare',$p['snapshot']));
+        // Finish allocating the previously unassigned cent. Year-end evidence must include the storno.
+        $last=$settlement->allocate($c,$a,$item,$pe,1,'SYN-SET-6502','preview',null,'2026-11-14',$fy,$period);
+        $settlement->allocate($c,$a,$item,$pe,1,'SYN-SET-6502','apply',$last['snapshot'],'2026-11-14',$fy,$period);
+        $year=$settlement->yearEndEvidence($c,$reader->id,[$item,$wrongItem],[$pe],'2026-01-01','2026-12-31');
+        $this->assertSame($shared['steps'][3]['expectedRemainingCents'],$year['remainingByItem'][$item]);
+        $this->assertSame($rid,$year['advanceClearings'][0]['reversal']['journalId']);
+        $this->denied(fn()=>$settlement->yearEndEvidence($c,$reader->id,[$item,$wrongItem],[$pe],'2026-01-01','2026-11-13'));
+        DB::table('journal_entries')->where('journal_id',$rid)->where('line_no',1)->update(['credit'=>299.99]);
+        $this->denied(fn()=>$settlement->ageing($c,$reader->id,[$item],'2026-11-30'));
+        DB::table('journal_entries')->where('journal_id',$rid)->where('line_no',1)->update(['credit'=>300]);
         DB::table('journal_entries')->where('journal_id',$jid)->where('line_no',1)->update(['debit'=>299.99]);
         $this->denied(fn()=>$settlement->ageing($c,$reader->id,[$item],'2026-11-30'));
     }
