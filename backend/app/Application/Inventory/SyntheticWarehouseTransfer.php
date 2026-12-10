@@ -1923,16 +1923,22 @@ final class SyntheticWarehouseTransfer
     }
 
     /** Explicit synthetic return receipt into the original applied delivery locations only. */
-    public function qaReturnReceipt(int $company,int $actor,int $eventId,string $action='preview',?string $expected=null): array
+    public function qaReturnReceipt(int $company,int $actor,int $eventId,string $action='preview',?string $expected=null,bool $historical=false): array
     {
         $this->qaGuard();
         $this->require(\App\Application\CRM\CrmQaDatabase::allowed() && $eventId>0 &&
             in_array($action,['preview','approve','apply'],true) &&
-            ($action==='preview'?$expected===null:is_string($expected) && preg_match('/^[a-f0-9]{64}$/D',$expected)===1));
+            ($action==='preview'?$expected===null:is_string($expected) && preg_match('/^[a-f0-9]{64}$/D',$expected)===1) &&
+            (!$historical||$action==='preview'));
         $permission=match($action) {'preview'=>'inventory.read','approve'=>'inventory.approve','apply'=>'inventory.write'};
-        return $this->transaction($company,$actor,$permission,function() use($company,$actor,$eventId,$action,$expected) {
+        return $this->transaction($company,$actor,$permission,function() use($company,$actor,$eventId,$action,$expected,$historical) {
             $source=$this->returnSource($company,$actor,$eventId,$action==='apply');
             $prefix='SYN-VAL-RET-'.$source['deliveryId'].'-';$reference=$prefix.$eventId;
+            // Preserve the original applied evidence, but do not allow replay or another receipt after compensation.
+            $compensated=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_stock_return_compensation')
+                ->where('entity_id',(string)$source['deliveryId'])->where('event_type','synthetic_inventory.return_compensated')->exists();
+            $this->require(!$compensated||$historical);
+
             $input=['reference'=>$reference,'source'=>$source];
             $previous=array_fill(0,count($source['original']),0);$history=[];$old=null;$lastDate=null;
             $rows=DB::table('qa_valuation_operations')->where('company_id',$company)->where('reference','like',$prefix.'%')
@@ -2013,6 +2019,58 @@ final class SyntheticWarehouseTransfer
             else DB::table('qa_valuation_operations')->insert($record+['status'=>'applied','applied_by'=>$actor]);
             $this->qaAudit($company,$actor,$reference,'synthetic_inventory.return_applied',$expected);
             return $plan+['status'=>'applied','qaLedgerChanged'=>true,'replayed'=>false];
+        });
+    }
+
+    /** Deterministic inverse of a single original applied return; never recost or use another location. */
+    public function qaReturnCompensationPlan(int $company,int $actor,int $eventId,bool $current=true): array
+    {
+        $this->qaGuard();
+        $this->require(\App\Application\CRM\CrmQaDatabase::allowed());
+        return $this->transaction($company,$actor,'inventory.read',function() use($company,$actor,$eventId,$current) {
+            $p=$this->qaReturnReceipt($company,$actor,$eventId,'preview',null,!$current);
+            $this->require($p['status']==='applied');
+            $delivery=$p['input']['source']['deliveryId'];
+            $rows=DB::table('qa_valuation_operations')->where('company_id',$company)->where('reference','like','SYN-VAL-RET-'.$delivery.'-%')->limit(2)->get();
+            $this->require($rows->count()===1 && $rows->first()->reference===$p['input']['reference']);
+            $original=$rows->first();
+            $lines=[];
+            foreach ($p['lines'] as $line) {
+                $b=$line['before'];$place=$this->location($company,$b['warehouseId'],$b['locationId']);
+                $before=$place+$line['after']+['version'=>$b['version']+1];
+                $after=StockValuation::state($b['quantity'],$b['value']);
+                $this->require($before['quantity']-$line['quantity']*10000===$after['quantity'] &&
+                    $before['value']-$line['movementValue']===$after['value']);
+                if ($current) $this->require($this->qaPosition($company,$line['product'],$place)===$before);
+                $lines[]=['product'=>$line['product'],'quantity'=>$line['quantity'],'movementValue'=>$line['movementValue'],
+                    'before'=>$before,'after'=>$after];
+            }
+            $body=['companyId'=>$company,'eventId'=>$eventId,'deliveryId'=>$delivery,'returnSnapshot'=>$p['snapshot'],
+                'originalAppliedBy'=>(int)$original->applied_by,'originalApprovedBy'=>$original->approved_by===null?null:(int)$original->approved_by,
+                'lines'=>$lines,'syntheticOnly'=>true,'stockChanged'=>false];
+            return $body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
+        });
+    }
+
+    /** Called within the financial compensation transaction after posting and recording its exact stock plan. */
+    public function qaApplyReturnCompensation(int $company,int $actor,int $eventId,int $journalId,array $expected): void
+    {
+        $this->qaGuard();
+        $this->transaction($company,$actor,'inventory.write',function() use($company,$actor,$eventId,$journalId,$expected) {
+            $this->guard($company,$actor,'inventory.approve');
+            $plan=$this->qaReturnCompensationPlan($company,$actor,$eventId);
+            $this->require($plan===$expected && $actor!==$plan['originalAppliedBy'] && $actor!==$plan['originalApprovedBy']);
+            $j=DB::table('journals')->where('company_id',$company)->where('id',$journalId)->first();
+            $rows=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_correction_compensation')
+                ->where('entity_id',(string)$eventId)->where('event_type','synthetic_adjustment.compensation_posted')->limit(2)->get();
+            $this->require($j!==null && $j->status==='posted' && $j->number==='SYN-COR-REV-'.$eventId &&
+                (int)$j->posted_by===$actor && $rows->count()===1 && (int)$rows->first()->actor_user_id===$actor);
+            $meta=json_decode($rows->first()->metadata,true,32,JSON_THROW_ON_ERROR);
+            $this->require(($meta['plan']['stock']??null)===$plan && ($meta['journalId']??null)===$journalId);
+            foreach ($plan['lines'] as $line) $this->qaSavePosition($company,$line['product'],$line['before'],$line['after']);
+            DB::table('audit_logs')->insert(['company_id'=>$company,'actor_user_id'=>$actor,'entity_type'=>'synthetic_stock_return_compensation',
+                'entity_id'=>(string)$plan['deliveryId'],'event_type'=>'synthetic_inventory.return_compensated',
+                'metadata'=>json_encode(['eventId'=>$eventId,'journalId'=>$journalId,'snapshot'=>$plan['snapshot']],JSON_THROW_ON_ERROR),'created_at'=>now()]);
         });
     }
 }
