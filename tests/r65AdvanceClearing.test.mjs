@@ -28,3 +28,25 @@ test("advance clearing requires fixed source, exact cents and explicit draft con
   data={...before,...invalid};await assert.rejects(api.advanceClearing(1,2,3));
  }
 });
+
+test("managed reversal validates dated immutable source and restored receivable",async()=>{
+ const p={companyId:1,eventId:2,itemId:3,journalId:12,preparedSnapshot:snapshot,date:"2026-11-14",
+  amountCents:30000,remainingBeforeCents:0,remainingAfterCents:30000,priorSnapshots:[snapshot],
+  syntheticOnly:true,paymentAllowed:false,taxFiled:false,snapshot,reversalJournalId:null,applied:false};
+ let data=p;const calls=[];
+ const api=createArchiveQaClient({origin,base,cookie:()=>"XSRF-TOKEN=x",fetcher:async(url,options)=>{
+  calls.push({url,options});return {ok:true,json:async()=>({data})};
+ }});
+ const preview=await api.clearingReversal(1,2,3,"2026-11-14");
+ await assert.rejects(api.confirmClearingReversal(1,2,3,"2026-11-15",preview));
+ assert.equal(calls.length,1);
+ data={...p,applied:true,reversalJournalId:13};
+ assert.equal((await api.confirmClearingReversal(1,2,3,"2026-11-14",preview)).reversalJournalId,13);
+ assert.deepEqual(JSON.parse(calls[2].options.body),{snapshot,confirmed:true});
+ for(const bad of [{remainingAfterCents:29999},{itemId:4},{paymentAllowed:true},{taxFiled:true},{reversalJournalId:13}]){
+  data={...p,...bad};await assert.rejects(api.clearingReversal(1,2,3,"2026-11-14"));
+ }
+ data={...before,status:"reversed",journalId:12,currentRemainingCents:67111};
+ assert.equal((await api.advanceClearing(1,2,3)).status,"reversed");
+ await assert.rejects(api.prepareAdvanceClearing(1,2,3,data));
+});
