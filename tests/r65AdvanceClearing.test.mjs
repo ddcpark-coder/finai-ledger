@@ -50,3 +50,18 @@ test("managed reversal validates dated immutable source and restored receivable"
  assert.equal((await api.advanceClearing(1,2,3)).status,"reversed");
  await assert.rejects(api.prepareAdvanceClearing(1,2,3,data));
 });
+
+import {readFileSync} from "node:fs";
+import {reviewAdvanceCase} from "../app/documents/offlineAdvanceReview.mjs";
+const fixture=JSON.parse(readFileSync(new URL("./fixtures/r66-advance-clearing.json",import.meta.url),"utf8"));
+test("shared offline clearing and reversal fixture is exact and rejects invalid lifecycle",()=>{
+ assert.equal(reviewAdvanceCase(fixture,0).remainingCents,67111);
+ fixture.steps.forEach((s,i)=>{
+  const result=reviewAdvanceCase(fixture,i+1);
+  assert.equal(result.remainingCents,s.expectedRemainingCents);assert.equal(result.postingAllowed,false);
+ });
+ const duplicate=structuredClone(fixture);duplicate.steps.push({kind:"reverse",amountCents:30000,expectedRemainingCents:59999});
+ assert.throws(()=>reviewAdvanceCase(duplicate,5));
+ const excess=structuredClone(fixture);excess.steps[1].amountCents=37112;
+ assert.throws(()=>reviewAdvanceCase(excess,2));
+});
