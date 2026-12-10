@@ -24,6 +24,10 @@ export default function ArchiveQaPanel({companyId}){
    }else if(["correction","confirmCorrection"].includes(action)){
     const next=action==="correction"?await api.correction(Number(companyId),Number(id),Number(itemId)):await api.confirmCorrection(Number(companyId),Number(id),Number(itemId),previous);
     if(mounted.current)setResult(next);
+   }else if(["correctionCompensation","confirmCorrectionCompensation"].includes(action)){
+    const args=[Number(companyId),Number(id),Number(itemId),reversalDate];
+    const next=action==="correctionCompensation"?await api.correctionCompensation(...args):await api.confirmCorrectionCompensation(...args,previous);
+    if(mounted.current)setResult(next);
    }else if(["clearingReversal","confirmClearingReversal"].includes(action)){
     const args=[Number(companyId),Number(id),Number(itemId),reversalDate];
     const next=action==="clearingReversal"?await api.clearingReversal(...args):await api.confirmClearingReversal(...args,previous);
@@ -65,6 +69,7 @@ export default function ArchiveQaPanel({companyId}){
    <button type="button" className="secondary" disabled={busy||!Number.isSafeInteger(Number(id))||Number(id)<1||!Number.isSafeInteger(Number(itemId))||Number(itemId)<1} onClick={()=>run("advanceClearing")}>Preveri obračun avansa na končnem računu</button>
    <label>Datum storna obračuna<input style={field} type="date" value={reversalDate} disabled={busy} onChange={e=>{setReversalDate(e.target.value);clear()}}/></label>
    <button type="button" className="secondary" disabled={busy||!Number.isSafeInteger(Number(id))||Number(id)<1||!Number.isSafeInteger(Number(itemId))||Number(itemId)<1||!/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(reversalDate)} onClick={()=>run("clearingReversal")}>Preveri storno obračuna</button>
+   <button type="button" className="secondary" disabled={busy||!Number.isSafeInteger(Number(id))||Number(id)<1||!Number.isSafeInteger(Number(itemId))||Number(itemId)<1||!/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(reversalDate)} onClick={()=>run("correctionCompensation")}>Preveri storno dobropisa ali vračila</button>
   </div>}
   {kind==="adjustment_document"&&<div style={{marginTop:12}}>
    <label>ID sintetičnega bančnega konta<input style={field} type="number" min="1" step="1" value={bankId} disabled={busy} onChange={e=>{setBankId(e.target.value);clear()}}/></label>
@@ -102,7 +107,15 @@ export default function ArchiveQaPanel({companyId}){
    {result.status==="draft_prepared"&&<p>Osnutek #{result.journalId} čaka na neodvisnega knjižitelja v namenskem QA postopku.</p>}
    <p style={{fontSize:12,color:"var(--muted)"}}>Brez dodatnega plačila, pošiljanja računa ali davčne oddaje.</p>
   </div>}
-  {result?.target&&!result.target.taxProjection&&!result.target.advanceJournalId&&<div role="status" style={{marginTop:12}}>
+  {result?.target&&result.applicationSnapshot&&<div role="status" style={{marginTop:12}}>
+   <strong>{result.applied?"Kompenzacijska temeljnica knjižena":"Predogled kompenzacije korekcije"}</strong>
+   <p>{result.target.adjustmentKind==="return"?"Vračilo":"Dobropis"} · račun #{result.target.invoiceId} · {result.date}</p>
+   <p>Pred {(result.remainingBeforeCents/100).toFixed(2)} EUR · obnovitev {(result.target.amountCents/100).toFixed(2)} EUR · po {(result.remainingAfterCents/100).toFixed(2)} EUR</p>
+   {result.stock&&<div>{result.stock.lines.map(l=><p key={l.product}>Artikel #{l.product}: −{l.quantity} kos · −{(l.movementValue/100000000).toFixed(8)} EUR testne zaloge</p>)}</div>}
+   {!result.applied&&<button type="button" className="primary" disabled={busy} onClick={()=>run("confirmCorrectionCompensation")}>Potrdi kompenzacijo v sintetični evidenci</button>}
+   <p style={{fontSize:12,color:"var(--muted)"}}>Prvotni dokaz ostane nespremenjen. Pri vračilu sta finančni protizapis in protizapis testne zaloge atomarna. Brez bančnega vračila.</p>
+  </div>}
+  {result?.target&&!result.target.taxProjection&&!result.target.advanceJournalId&&!result.applicationSnapshot&&<div role="status" style={{marginTop:12}}>
    <strong>{result.applied?"Korekcija povezana":"Predogled korekcije"}</strong>
    <p>Terjatev #{result.target.itemId} · račun #{result.target.invoiceId}</p>
    <p>Pred: {(result.remainingBeforeCents/100).toLocaleString("sl-SI",{style:"currency",currency:"EUR"})} · korekcija: {(result.target.amountCents/100).toLocaleString("sl-SI",{style:"currency",currency:"EUR"})} · po: {(result.remainingAfterCents/100).toLocaleString("sl-SI",{style:"currency",currency:"EUR"})}</p>
