@@ -202,7 +202,13 @@ final class SyntheticAdvanceClearingTest extends TestCase
         $this->assertSame(0,$reversal['remainingBeforeCents']);$this->assertSame(30000,$reversal['remainingAfterCents']);
         $this->denied(fn()=>$settlement->advanceClearingReversal($c,$reader->id,$item,$event,'2026-11-14','apply',$reversal['snapshot']));
         $this->denied(fn()=>$settlement->advanceClearingReversal($c,$outsider->id,$item,$event,'2026-11-14'));
-        $applied=$settlement->advanceClearingReversal($c,$reverser->id,$item,$event,'2026-11-14','apply',$reversal['snapshot']);
+        $this->flushSession();
+        \Illuminate\Support\Facades\Auth::forgetGuards();
+        $this->actingAs($reverser,'web')->withSession(['active_company_id'=>$c]);
+        $reverseUrl=$url.'/reverse/2026-11-14';
+        $this->getJson($reverseUrl)->assertOk()->assertJsonPath('data.snapshot',$reversal['snapshot']);
+        $this->postJson($reverseUrl,['snapshot'=>$reversal['snapshot'],'confirmed'=>true,'amount'=>1])->assertUnprocessable();
+        $applied=$this->postJson($reverseUrl,['snapshot'=>$reversal['snapshot'],'confirmed'=>true])->assertOk()->json('data');
         $rid=$applied['reversalJournalId'];
         $this->assertTrue($applied['applied']);
         $this->assertDatabaseHas('journals',['id'=>$jid,'status'=>'reversed']);
