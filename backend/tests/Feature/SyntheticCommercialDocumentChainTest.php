@@ -2245,6 +2245,55 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         DB::table('journal_entries')->where('id',$receivableEntry)->update(['counterparty_ref'=>'SYN-PART-'.$partner]);
         $this->denied(fn()=>$plans->journalEvidence($c,$outsider->id,'issued_invoice',$iid,'SYN-PLAN-3'));
         $this->denied(fn()=>$plans->journalEvidence($c,$reviewer->id,'issued_invoice',$iid,'SYN-PLAN-6'));
+        $compensator=$this->actor($company,'correction-compensator',['quotes.read','orders.read','invoices.read','invoices.write',
+            'invoices.approve','ledger.post','inventory.read','inventory.write','inventory.approve']);
+        [$creditEvent,$returnEvent]=$correctionEvents;
+        $credit=$settlement->compensateCorrection($c,$reviewer->id,$item,$creditEvent,'2026-11-17');
+        $this->assertSame(0,$credit['remainingBeforeCents']);$this->assertSame(33554,$credit['remainingAfterCents']);
+        $this->assertNull($credit['stock']);
+        $this->denied(fn()=>$settlement->compensateCorrection($c,$reviewer->id,$item,$creditEvent,'2026-11-17','apply',$credit['snapshot']));
+        $this->denied(fn()=>$settlement->compensateCorrection($c,$documentWriter->id,$item,$creditEvent,'2026-11-17'));
+        $this->denied(fn()=>$settlement->compensateCorrection($c,$approver->id,$item,$creditEvent,'2026-11-17'));
+        $this->denied(fn()=>$settlement->compensateCorrection($c,$outsider->id,$item,$creditEvent,'2026-11-17'));
+        $this->denied(fn()=>$settlement->compensateCorrection($c,$compensator->id,$item,$creditEvent,'2026-11-17','apply',str_repeat('0',64)));
+        $creditDone=$settlement->compensateCorrection($c,$compensator->id,$item,$creditEvent,'2026-11-17','apply',$credit['snapshot']);
+        $this->assertTrue($creditDone['applied']);
+        $this->assertDatabaseHas('journals',['id'=>$credit['target']['adjustmentJournalId'],'status'=>'posted']);
+        $this->assertDatabaseHas('journals',['id'=>$creditDone['journalId'],'number'=>'SYN-COR-REV-'.$creditEvent,'status'=>'posted']);
+        $this->assertSame(33554,$settlement->ageing($c,$reviewer->id,[$item],'2026-11-30')['rows'][0]['remainingCents']);
+        $this->denied(fn()=>$settlement->compensateCorrection($c,$compensator->id,$item,$creditEvent,'2026-11-17','apply',$credit['snapshot']));
+        $this->denied(fn()=>app(\App\Application\Accounting\ReverseJournal::class)
+            ->execute($creditDone['journalId'],$compensator->id,'SYN-COR-REV-999','2026-11-17'));
+        $return=$settlement->compensateCorrection($c,$compensator->id,$item,$returnEvent,'2026-11-18');
+        $this->assertSame(67111,$return['remainingAfterCents']);
+        $this->assertSame([2460000,12345670000],array_column($return['stock']['lines'],'movementValue'));
+        $pos=DB::table('qa_valuation_positions')->where('company_id',$c)->where('product_id',$products[0])->first();
+        DB::table('qa_valuation_positions')->where('company_id',$c)->where('product_id',$products[0])->update(['version'=>$pos->version+1]);
+        $this->denied(fn()=>$settlement->compensateCorrection($c,$compensator->id,$item,$returnEvent,'2026-11-18','apply',$return['snapshot']));
+        $this->assertDatabaseCount('journals',6);
+        $this->assertSame(33554,$settlement->ageing($c,$reviewer->id,[$item],'2026-11-30')['rows'][0]['remainingCents']);
+        DB::table('qa_valuation_positions')->where('company_id',$c)->where('product_id',$products[0])->update(['version'=>$pos->version]);
+        $this->flushSession();
+        \Illuminate\Support\Facades\Auth::forgetGuards();
+        $this->actingAs($compensator,'web')->withSession(['active_company_id'=>$c]);
+        $compUrl='/api/companies/'.$c.'/demo/archive-evidence/adjustment_document/'.$returnEvent.'/receivable/'.$item.'/compensate/2026-11-18';
+        $this->getJson($compUrl)->assertOk()->assertJsonPath('data.snapshot',$return['snapshot']);
+        $this->postJson($compUrl,['snapshot'=>$return['snapshot'],'confirmed'=>true,'amount'=>1])->assertUnprocessable();
+        $returnDone=$this->postJson($compUrl,['snapshot'=>$return['snapshot'],'confirmed'=>true])->assertOk()->json('data');
+        $this->assertTrue($returnDone['applied']);
+        $this->assertSame(67111,$settlement->ageing($c,$reviewer->id,[$item],'2026-11-30')['rows'][0]['remainingCents']);
+        foreach ($products as $product) {
+            $position=$stock->qaReadPosition($c,$stockReader->id,$product,$wh,$loc);
+            $this->assertSame(0,$position['quantity']);$this->assertSame(0,$position['value']);
+        }
+        $this->denied(fn()=>$stock->qaReturnReceipt($c,$stockWriter->id,$returnEvent,'apply',$previewReturn['snapshot']));
+        $this->assertDatabaseCount('journals',7);
+        $this->assertDatabaseCount('inventory_movements',0);
+        $this->assertSame(2,DB::table('audit_logs')->where('event_type','synthetic_adjustment.compensation_posted')->count());
+        $this->assertSame(1,DB::table('audit_logs')->where('event_type','synthetic_inventory.return_compensated')->count());
+        DB::table('journal_entries')->where('journal_id',$returnDone['journalId'])->where('line_no',1)->update(['credit'=>0]);
+        $this->denied(fn()=>$settlement->ageing($c,$reviewer->id,[$item],'2026-11-30'));
+
         DB::table('delivery_note_lines')->where('delivery_note_id',$d['documentId'])->where('line_no',1)->update(['quantity'=>4]);
         $this->denied(fn()=>$plans->plan($c,$a,'issued_invoice',$iid,'SYN-PLAN-6',$recurring));
         $this->denied(fn()=>$invoices->issue($c,$secondDraft['invoiceId'],$a,$secondDraft['snapshot']));
