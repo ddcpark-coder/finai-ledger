@@ -42,6 +42,15 @@ function correctionProof(d,c,n,item,applied){
   d.applied===applied&&hash(d.snapshot));
  return d;
 }
+function clearingReversalProof(d,c,n,item,date,applied){
+ const cents=v=>Number.isSafeInteger(v)&&v>=0;
+ need(d?.companyId===c&&d.eventId===n&&d.itemId===item&&id(d.journalId)&&d.date===date&&
+  hash(d.preparedSnapshot)&&hash(d.snapshot)&&d.syntheticOnly===true&&d.paymentAllowed===false&&d.taxFiled===false&&
+  cents(d.amountCents)&&d.amountCents>0&&cents(d.remainingBeforeCents)&&cents(d.remainingAfterCents)&&
+  d.remainingBeforeCents+d.amountCents===d.remainingAfterCents&&Array.isArray(d.priorSnapshots)&&d.priorSnapshots.every(hash)&&
+  d.applied===applied&&(applied?id(d.reversalJournalId)&&d.reversalJournalId!==d.journalId:d.reversalJournalId===null));
+ return d;
+}
 function advanceClearingProof(d,c,n,item){
  const t=d?.target;
  const cents=v=>Number.isSafeInteger(v)&&v>=0;
@@ -50,8 +59,8 @@ function advanceClearingProof(d,c,n,item){
   t.syntheticOnly===true&&t.bankConfirmed===false&&t.taxFiled===false&&t.paymentAllowed===false&&
   cents(t.amountCents)&&t.amountCents>0&&cents(t.originalGrossCents)&&[d.remainingBeforeCents,d.remainingAfterCents,d.currentRemainingCents].every(cents)&&d.remainingBeforeCents<=t.originalGrossCents&&
   d.remainingBeforeCents-t.amountCents===d.remainingAfterCents&&Array.isArray(d.priorSnapshots)&&d.priorSnapshots.every(hash)&&
-  ["preview","draft_prepared","applied"].includes(d.status)&&(d.status==="preview"?d.journalId===null:id(d.journalId))&&
-  (d.status==="applied"?d.currentRemainingCents<=t.originalGrossCents-t.amountCents:d.currentRemainingCents===d.remainingBeforeCents)&&
+  ["preview","draft_prepared","applied","reversed"].includes(d.status)&&(d.status==="preview"?d.journalId===null:id(d.journalId))&&
+  (d.status==="reversed"?d.currentRemainingCents<=t.originalGrossCents:d.status==="applied"?d.currentRemainingCents<=t.originalGrossCents-t.amountCents:d.currentRemainingCents===d.remainingBeforeCents)&&
   Array.isArray(t.lines)&&t.lines.length===2&&t.lines.every(l=>id(l.accountId)&&typeof l.counterparty==="string"&&/^SYN-PART-[0-9]{1,12}$/.test(l.counterparty))&&
   t.lines[0].accountId!==t.lines[1].accountId&&t.lines[0].counterparty===t.lines[1].counterparty&&
   t.lines[0].debitCents===t.amountCents&&t.lines[0].creditCents===0&&t.lines[1].creditCents===t.amountCents&&t.lines[1].debitCents===0);
@@ -137,6 +146,18 @@ export function createArchiveQaClient({base=DMS_QA_BASE,origin=typeof location==
    const d=correctionProof((await (await req(c,"adjustment_document",n,"/receivable/"+item,{snapshot:p.snapshot,confirmed:true})).json()).data,c,n,item,true);
    need(d.snapshot===p.snapshot&&d.target.adjustmentFingerprint===p.target.adjustmentFingerprint&&
     d.remainingBeforeCents===p.remainingBeforeCents&&d.remainingAfterCents===p.remainingAfterCents&&d.target.amountCents===p.target.amountCents);
+   return d;
+  },
+  async clearingReversal(c,n,item,date){
+   need(id(item)&&typeof date==="string"&&/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(date));
+   return clearingReversalProof((await (await req(c,"adjustment_document",n,"/advance-clearing/"+item+"/reverse/"+date)).json()).data,c,n,item,date,false);
+  },
+  async confirmClearingReversal(c,n,item,date,p){
+   need(id(item)&&typeof date==="string"&&/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(date));
+   clearingReversalProof(p,c,n,item,date,false);
+   const d=clearingReversalProof((await (await req(c,"adjustment_document",n,"/advance-clearing/"+item+"/reverse/"+date,{snapshot:p.snapshot,confirmed:true})).json()).data,c,n,item,date,true);
+   need(d.snapshot===p.snapshot&&d.preparedSnapshot===p.preparedSnapshot&&d.journalId===p.journalId&&
+    d.remainingBeforeCents===p.remainingBeforeCents&&d.remainingAfterCents===p.remainingAfterCents&&d.amountCents===p.amountCents);
    return d;
   },
   async advanceClearing(c,n,item){
