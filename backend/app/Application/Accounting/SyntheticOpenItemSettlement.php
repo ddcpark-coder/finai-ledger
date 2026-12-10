@@ -139,7 +139,7 @@ final class SyntheticOpenItemSettlement
         $count=$rows->count();
         if ($key==='item') {
             $corrections=$this->correctionHistory($company,$source);
-            $used+=$corrections['used'];$count+=$corrections['count'];$active+=$corrections['count'];
+            $used+=$corrections['used'];$count+=$corrections['count'];$active+=$corrections['active'];
             $snapshots=array_merge($snapshots,$corrections['snapshots']);
             if ($corrections['latestDate']!==null && ($latestDate===null || $corrections['latestDate']>$latestDate))
                 $latestDate=$corrections['latestDate'];
@@ -289,7 +289,7 @@ final class SyntheticOpenItemSettlement
                 $this->require(($correction['latestDate']===null||$correction['latestDate']<=$end) &&
                     ($clearing['latestDate']===null||$clearing['latestDate']<=$end));
                 foreach ($correction['details'] as $detail) {
-                    $this->require($detail['effectiveDate']>=$start);
+                    $this->require($detail['effectiveDate']>=$start && ($detail['reversal']===null||$detail['reversal']['date']<=$end));
                     $correctionEvidence[]=['itemId'=>$id]+$detail;
                 }
                 foreach ($clearing['details'] as $detail) {
@@ -1286,7 +1286,7 @@ final class SyntheticOpenItemSettlement
             ->where('entity_id',(string)$item['id'])->where('event_type','synthetic_adjustment.receivable_applied')
             ->orderBy('id')->limit(101)->get();
         $this->require($rows->count()<=100);
-        $used=0;$snapshots=[];$latestDate=null;$seen=[];$details=[];
+        $used=0;$snapshots=[];$latestDate=null;$seen=[];$details=[];$active=0;$count=0;
         foreach ($rows as $row) {
             $m=json_decode($row->metadata,true,32,JSON_THROW_ON_ERROR);
             $eventId=$m['target']['eventId']??null;
@@ -1299,12 +1299,16 @@ final class SyntheticOpenItemSettlement
                 $m['remainingBeforeCents']-$target['amountCents']===$m['remainingAfterCents']);
             $snapshot=$m['snapshot']??null;unset($m['snapshot']);
             $this->require(is_string($snapshot) && hash_equals($this->hash($m),$snapshot));
-            $seen[$eventId]=true;$used+=$target['amountCents'];$snapshots[]=$snapshot;
+            $seen[$eventId]=true;$snapshots[]=$snapshot;$count++;
+            $reversal=$this->correctionCompensationEvidence($company,$target,$snapshot);
+            if ($reversal===null) {$used+=$target['amountCents'];$active++;}
+            else {$snapshots[]=$reversal['snapshot'];$count++;}
+            $date=$reversal['date']??$target['effectiveDate'];
             $details[]=['eventId'=>$eventId,'journalId'=>$target['adjustmentJournalId'],'effectiveDate'=>$target['effectiveDate'],
-                'amountCents'=>$target['amountCents'],'snapshot'=>$snapshot];
-            if ($latestDate===null || $target['effectiveDate']>$latestDate) $latestDate=$target['effectiveDate'];
+                'amountCents'=>$target['amountCents'],'snapshot'=>$snapshot,'reversal'=>$reversal];
+            if ($latestDate===null || $date>$latestDate) $latestDate=$date;
         }
-        return ['used'=>$used,'count'=>$rows->count(),'snapshots'=>$snapshots,'latestDate'=>$latestDate,'events'=>$seen,'details'=>$details];
+        return ['used'=>$used,'count'=>$count,'active'=>$active,'snapshots'=>$snapshots,'latestDate'=>$latestDate,'events'=>$seen,'details'=>$details];
     }
 
     /** Apply one whole managed correction, without any second journal or bank allocation. */
@@ -1713,5 +1717,143 @@ final class SyntheticOpenItemSettlement
         $this->require(hash_equals($plan['snapshot'],$snapshot));
         unset($plan['applied'],$plan['reversalJournalId']);
         return $plan;
+    }
+
+    private function correctionCompensationLines(int $company,array $target): array
+    {
+        $lines=LedgerPostingGuard::journalEntries($company,$target['adjustmentJournalId']);
+        $this->require(count($lines)>=2 && count($lines)<=3);
+        return array_map(fn($l)=>['lineNo'=>(int)$l->line_no,'accountId'=>(int)$l->account_id,
+            'debitCents'=>$this->cents($l->credit),'creditCents'=>$this->cents($l->debit),
+            'counterparty'=>$l->counterparty_ref],$lines);
+    }
+
+    /** Original correction remains posted and immutable; separately verify its compensating journal. */
+    private function correctionCompensationEvidence(int $company,array $target,string $applicationSnapshot): ?array
+    {
+        $number='SYN-COR-REV-'.$target['eventId'];
+        $journals=DB::table('journals')->where('company_id',$company)->where(fn($q)=>$q->where('number',$number)->orWhere('document_ref',$number))->limit(2)->get();
+        $records=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_correction_compensation')
+            ->where('entity_id',(string)$target['eventId'])->where('event_type','synthetic_adjustment.compensation_posted')->limit(2)->get();
+        if ($journals->isEmpty()) {
+            $this->require($records->isEmpty());
+            return null;
+        }
+        $this->require($journals->count()===1);$j=$journals->first();
+        $this->require($j->number===$number && $j->document_ref===$number && $j->description==='Synthetic correction compensation' &&
+            $j->status==='posted' && $j->posted_at!==null && $j->reversal_of_id===null &&
+            (int)$j->created_by===(int)$j->posted_by && !DB::table('journals')->where('reversal_of_id',$j->id)->exists());
+        $original=DB::table('journals')->where('company_id',$company)->where('id',$target['adjustmentJournalId'])->first();
+        $this->require($original!==null && (int)$j->created_by!==(int)$original->created_by &&
+            (int)$j->created_by!==(int)$original->posted_by && (int)$j->fiscal_year_id===(int)$original->fiscal_year_id &&
+            (int)$j->accounting_period_id===(int)$original->accounting_period_id && $j->posting_date>=$target['effectiveDate']);
+        $date=$this->date($j->posting_date);
+        $this->require(DB::table('accounting_periods')->where('id',$j->accounting_period_id)->where('fiscal_year_id',$j->fiscal_year_id)
+            ->where('starts_on','<=',$date)->where('ends_on','>=',$date)->exists());
+        $audit=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','journal')
+            ->where('entity_id',(string)$j->id)->where('event_type','journal.posted')->limit(2)->get();
+        $this->require($records->count()===1 && $audit->count()===1 && (int)$records->first()->actor_user_id===(int)$j->posted_by &&
+            (int)$audit->first()->actor_user_id===(int)$j->posted_by &&
+            json_decode($audit->first()->metadata,true,16,JSON_THROW_ON_ERROR)===['number'=>$number,'period_id'=>(int)$j->accounting_period_id]);
+        $m=json_decode($records->first()->metadata,true,32,JSON_THROW_ON_ERROR);$p=$m['plan']??null;
+        $this->require(($m['journalId']??null)===(int)$j->id && is_array($p) && ($p['target']??null)===$target &&
+            ($p['applicationSnapshot']??null)===$applicationSnapshot && ($p['date']??null)===$date &&
+            ($p['yearId']??null)===(int)$j->fiscal_year_id && ($p['periodId']??null)===(int)$j->accounting_period_id &&
+            ($p['syntheticOnly']??null)===true && ($p['paymentAllowed']??null)===false &&
+            is_int($p['remainingBeforeCents']??null) && is_int($p['remainingAfterCents']??null) &&
+            $p['remainingBeforeCents']>=0 && $p['remainingAfterCents']===$p['remainingBeforeCents']+$target['amountCents'] &&
+            is_array($p['priorSnapshots']??null));
+        $snapshot=$p['snapshot']??null;$body=$p;unset($body['snapshot']);
+        $this->require(is_string($snapshot) && hash_equals($this->hash($body),$snapshot));
+        $expected=$this->correctionCompensationLines($company,$target);
+        $this->require(($p['lines']??null)===$expected);
+        $lines=LedgerPostingGuard::journalEntries($company,(int)$j->id);
+        $this->require(count($lines)===count($expected));
+        foreach ($lines as $i=>$l) {
+            $e=$expected[$i];
+            $this->require((int)$l->line_no===$e['lineNo'] && (int)$l->account_id===$e['accountId'] &&
+                $this->cents($l->debit)===$e['debitCents'] && $this->cents($l->credit)===$e['creditCents'] &&
+                $l->counterparty_ref===$e['counterparty'] && $l->open_item_ref===null && $l->tax_code_id===null &&
+                $l->cost_center_id===null && $l->description===null && ($l->partner_id??null)===null);
+        }
+        if ($target['adjustmentKind']==='return') {
+            $stock=app(\App\Application\Inventory\SyntheticWarehouseTransfer::class)
+                ->qaReturnCompensationPlan($company,(int)$j->posted_by,$target['eventId'],false);
+            $this->require(($p['stock']??null)===$stock);
+            $rows=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_stock_return_compensation')
+                ->where('entity_id',(string)$stock['deliveryId'])->where('event_type','synthetic_inventory.return_compensated')->limit(2)->get();
+            $this->require($rows->count()===1 && (int)$rows->first()->actor_user_id===(int)$j->posted_by &&
+                json_decode($rows->first()->metadata,true,16,JSON_THROW_ON_ERROR)===
+                    ['eventId'=>$target['eventId'],'journalId'=>(int)$j->id,'snapshot'=>$stock['snapshot']]);
+        } else $this->require(array_key_exists('stock',$p) && $p['stock']===null);
+        return ['journalId'=>(int)$j->id,'date'=>$date,'snapshot'=>$snapshot];
+    }
+
+    /** Full correction compensation in one isolated transaction, with exact stock inverse for a return. */
+    public function compensateCorrection(int $company,int $actor,int $itemId,int $eventId,string $date,
+        string $action='preview',?string $expected=null): array
+    {
+        $this->date($date);
+        $this->require(\App\Application\CRM\CrmQaDatabase::allowed() && $itemId>0 && $eventId>0 &&
+            in_array($action,['preview','apply'],true) && ($action==='preview'?$expected===null:is_string($expected)));
+        return $this->transaction($company,$actor,function() use($company,$actor,$itemId,$eventId,$date,$action,$expected) {
+            $item=$this->item($company,$itemId);
+            $target=$this->correctionTarget($company,$actor,$item,$eventId,$action==='apply');
+            $rows=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_adjustment_receivable')
+                ->where('entity_id',(string)$itemId)->where('event_type','synthetic_adjustment.receivable_applied')->limit(101)->get();
+            $this->require($rows->count()<=100);
+            $matched=$rows->filter(fn($r)=>(json_decode($r->metadata,true,32,JSON_THROW_ON_ERROR)['target']['eventId']??null)===$eventId);
+            $this->require($matched->count()===1);
+            $applied=$matched->first();$saved=json_decode($applied->metadata,true,32,JSON_THROW_ON_ERROR);
+            $this->require($saved['target']===$target && $this->correctionCompensationEvidence($company,$target,$saved['snapshot'])===null);
+            $j=DB::table('journals')->where('company_id',$company)->where('id',$target['adjustmentJournalId'])->first();
+            $planAuthor=DB::table('audit_logs')->where('company_id',$company)->where('id',$eventId)
+                ->where('entity_type','synthetic_commercial_plan')->where('event_type','synthetic_commercial.plan_saved')->first();
+            $this->require($j!==null && $planAuthor!==null && $actor!==(int)$planAuthor->actor_user_id &&
+                $actor!==(int)$j->created_by && $actor!==(int)$j->posted_by && $actor!==(int)$applied->actor_user_id);
+            $this->require(!DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_adjustment_workflow')
+                ->where('entity_id',(string)$j->id)->where('event_type','synthetic_adjustment.approved')->where('actor_user_id',$actor)->exists());
+            $h=$this->history($company,'open_item_id',$itemId,$item,'item');
+            $this->require($h['count']<100 && $date>=($h['latestDate']??$target['effectiveDate']) &&
+                $date>=$target['effectiveDate'] && $h['remaining']+$target['amountCents']<=$item['originalCents']);
+            $year=(int)$j->fiscal_year_id;$pid=(int)$j->accounting_period_id;
+            $period=LedgerPostingGuard::openPeriod($company,$year,$pid);
+            $this->require($date>=$period->starts_on && $date<=$period->ends_on);
+            $stock=$target['adjustmentKind']==='return'?
+                app(\App\Application\Inventory\SyntheticWarehouseTransfer::class)->qaReturnCompensationPlan($company,$actor,$eventId):null;
+            $body=['target'=>$target,'applicationSnapshot'=>$saved['snapshot'],'date'=>$date,'yearId'=>$year,'periodId'=>$pid,
+                'lines'=>$this->correctionCompensationLines($company,$target),'stock'=>$stock,'priorSnapshots'=>$h['snapshots'],
+                'remainingBeforeCents'=>$h['remaining'],'remainingAfterCents'=>$h['remaining']+$target['amountCents'],
+                'syntheticOnly'=>true,'paymentAllowed'=>false,'taxFiled'=>false];
+            $p=$body+['snapshot'=>$this->hash($body)];
+            if ($action==='preview') return $p+['journalId'=>null,'applied'=>false];
+            $this->require(hash_equals($p['snapshot'],$expected));
+            $this->require(DB::table('company_user as m')->join('users as u','u.id','=','m.user_id')
+                ->join('roles as r','r.id','=','m.role_id')->join('permission_role as pr','pr.role_id','=','r.id')
+                ->join('permissions as pe','pe.id','=','pr.permission_id')->where('m.company_id',$company)
+                ->where('m.user_id',$actor)->where('m.status','active')->where('u.active',true)->whereNotNull('u.email_verified_at')
+                ->where('pe.key','invoices.approve')->where(fn($q)=>$q->whereNotIn('r.key',['owner','admin'])
+                    ->orWhereNotNull('u.two_factor_confirmed_at'))->exists());
+            $number='SYN-COR-REV-'.$eventId;
+            $jid=DB::table('journals')->insertGetId(['company_id'=>$company,'fiscal_year_id'=>$year,'accounting_period_id'=>$pid,
+                'number'=>$number,'document_ref'=>$number,'posting_date'=>$date,'description'=>'Synthetic correction compensation',
+                'status'=>'posted','created_by'=>$actor,'posted_by'=>$actor,'posted_at'=>now(),'created_at'=>now(),'updated_at'=>now()]);
+            $money=static fn(int $n):string=>intdiv($n,100).'.'.str_pad((string)($n%100),2,'0',STR_PAD_LEFT);
+            foreach ($p['lines'] as $l) DB::table('journal_entries')->insert(['journal_id'=>$jid,'line_no'=>$l['lineNo'],
+                'account_id'=>$l['accountId'],'debit'=>$money($l['debitCents']),'credit'=>$money($l['creditCents']),
+                'counterparty_ref'=>$l['counterparty'],'created_at'=>now(),'updated_at'=>now()]);
+            LedgerPostingGuard::journalEntries($company,$jid);
+            DB::table('audit_logs')->insert([
+                ['company_id'=>$company,'actor_user_id'=>$actor,'entity_type'=>'journal','entity_id'=>(string)$jid,
+                    'event_type'=>'journal.posted','metadata'=>json_encode(['number'=>$number,'period_id'=>$pid],JSON_THROW_ON_ERROR),'created_at'=>now()],
+                ['company_id'=>$company,'actor_user_id'=>$actor,'entity_type'=>'synthetic_correction_compensation','entity_id'=>(string)$eventId,
+                    'event_type'=>'synthetic_adjustment.compensation_posted','metadata'=>json_encode(['plan'=>$p,'journalId'=>$jid],JSON_THROW_ON_ERROR),'created_at'=>now()],
+            ]);
+            if ($stock!==null) app(\App\Application\Inventory\SyntheticWarehouseTransfer::class)
+                ->qaApplyReturnCompensation($company,$actor,$eventId,$jid,$stock);
+            $this->require($this->correctionCompensationEvidence($company,$target,$saved['snapshot'])!==null &&
+                $this->history($company,'open_item_id',$itemId,$item,'item')['remaining']===$p['remainingAfterCents']);
+            return $p+['journalId'=>$jid,'applied'=>true];
+        });
     }
 }
