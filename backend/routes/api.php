@@ -176,6 +176,11 @@ Route::middleware(['auth:web','verified',RequirePrivilegedTwoFactor::class,'thro
         [\App\Http\Controllers\Api\SyntheticCommercialController::class,'advanceReceipt'])
         ->whereNumber('companyId')->whereNumber('documentId')->whereNumber('accountId')->where('reference','SYN-BTX-[0-9]{1,12}');
 
+    // R67: isolated correction compensation, not a payment/refund.
+    Route::match(['get','post'],'/companies/{companyId}/demo/archive-evidence/adjustment_document/{documentId}/receivable/{itemId}/compensate/{date}',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'correctionCompensation'])
+        ->whereNumber('companyId')->whereNumber('documentId')->whereNumber('itemId')->where('date','20[0-9]{2}-[0-9]{2}-[0-9]{2}');
+
     // R62: correction capacity application, never bank payment or journal posting.
     Route::match(['get','post'],'/companies/{companyId}/demo/archive-evidence/adjustment_document/{documentId}/receivable/{itemId}',
         [\App\Http\Controllers\Api\SyntheticCommercialController::class,'correctionReceivable'])
