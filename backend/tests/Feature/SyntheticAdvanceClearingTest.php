@@ -172,7 +172,12 @@ final class SyntheticAdvanceClearingTest extends TestCase
         $entry=(int)DB::table('journal_entries')->where('journal_id',$jid)->where('line_no',2)->value('id');
         $this->denied(fn()=>$settlement->paymentReconciliation($c,$reader->id,[$entry]));
         $year=$settlement->yearEndEvidence($c,$reader->id,[$item,$wrongItem],[],'2026-01-01','2026-12-31');
-        $this->assertSame(37111,$year['remainingByItem'][$item]);
+        $shared=json_decode(file_get_contents(base_path('../tests/fixtures/r66-advance-clearing.json')),true,32,JSON_THROW_ON_ERROR);
+        $this->assertSame('finai.advance.clearing.qa.v1',$shared['schema']);
+        $this->assertTrue($shared['syntheticOnly']);
+        $this->assertSame($shared['grossCents'],$p['target']['originalGrossCents']);
+        $this->assertSame($shared['advanceCents'],$p['target']['amountCents']);
+        $this->assertSame($shared['steps'][0]['expectedRemainingCents'],$year['remainingByItem'][$item]);
         $this->assertCount(1,$year['advanceClearings']);
         $this->assertNull($year['advanceClearings'][0]['reversal']);
         $this->denied(fn()=>$settlement->yearEndEvidence($c,$reader->id,[$wrongItem],[],'2026-01-01','2026-12-31'));
@@ -191,7 +196,7 @@ final class SyntheticAdvanceClearingTest extends TestCase
         $this->denied(fn()=>$settlement->allocate($c,$a,$item,$pe,37112,'SYN-SET-6501','preview'));
         $allocation=$settlement->allocate($c,$a,$item,$pe,37111,'SYN-SET-6501','preview');
         $settlement->allocate($c,$a,$item,$pe,37111,'SYN-SET-6501','apply',$allocation['snapshot']);
-        $this->assertSame(0,$settlement->advanceClearing($c,$reader->id,$item,$event)['currentRemainingCents']);
+        $this->assertSame($shared['steps'][1]['expectedRemainingCents'],$settlement->advanceClearing($c,$reader->id,$item,$event)['currentRemainingCents']);
         $this->assertSame(0,$settlement->ageing($c,$reader->id,[$item],'2026-11-30')['rows'][0]['remainingCents']);
         $this->assertSame(1,DB::table('audit_logs')->where('event_type','synthetic_advance.clearing_applied')->count());
         $this->denied(fn()=>$settlement->yearEndEvidence($c,$reader->id,[$item],[$pe],'2026-01-01','2026-12-31'));
@@ -214,7 +219,7 @@ final class SyntheticAdvanceClearingTest extends TestCase
         $this->assertDatabaseHas('journals',['id'=>$jid,'status'=>'reversed']);
         $this->assertDatabaseHas('journals',['id'=>$rid,'reversal_of_id'=>$jid,'status'=>'posted']);
         $this->assertSame('reversed',$settlement->advanceClearing($c,$reader->id,$item,$event)['status']);
-        $this->assertSame(30000,$settlement->ageing($c,$reader->id,[$item],'2026-11-30')['rows'][0]['remainingCents']);
+        $this->assertSame($shared['steps'][2]['expectedRemainingCents'],$settlement->ageing($c,$reader->id,[$item],'2026-11-30')['rows'][0]['remainingCents']);
         $this->assertSame(1,DB::table('audit_logs')->where('event_type','synthetic_advance.clearing_reversed')->count());
         $this->denied(fn()=>$settlement->advanceClearingReversal($c,$reverser->id,$item,$event,'2026-11-14','apply',$reversal['snapshot']));
         $this->denied(fn()=>$settlement->advanceClearing($c,$a,$item,$event,'prepare',$p['snapshot']));
@@ -222,7 +227,7 @@ final class SyntheticAdvanceClearingTest extends TestCase
         $last=$settlement->allocate($c,$a,$item,$pe,1,'SYN-SET-6502','preview',null,'2026-11-14',$fy,$period);
         $settlement->allocate($c,$a,$item,$pe,1,'SYN-SET-6502','apply',$last['snapshot'],'2026-11-14',$fy,$period);
         $year=$settlement->yearEndEvidence($c,$reader->id,[$item,$wrongItem],[$pe],'2026-01-01','2026-12-31');
-        $this->assertSame(29999,$year['remainingByItem'][$item]);
+        $this->assertSame($shared['steps'][3]['expectedRemainingCents'],$year['remainingByItem'][$item]);
         $this->assertSame($rid,$year['advanceClearings'][0]['reversal']['journalId']);
         $this->denied(fn()=>$settlement->yearEndEvidence($c,$reader->id,[$item,$wrongItem],[$pe],'2026-01-01','2026-11-13'));
         DB::table('journal_entries')->where('journal_id',$rid)->where('line_no',1)->update(['credit'=>299.99]);
