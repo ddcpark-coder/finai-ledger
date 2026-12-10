@@ -31,6 +31,32 @@ function workflowProof(d,c,n){
   e.expectedLines.reduce((a,l)=>a+l.debitCents,0)===e.amountCents&&e.expectedLines.reduce((a,l)=>a+l.creditCents,0)===e.amountCents);
  return d;
 }
+function compensationProof(d,c,n,item,date,applied){
+ const t=d?.target;
+ const cents=v=>Number.isSafeInteger(v)&&v>=0;
+ need(t?.companyId===c&&t.eventId===n&&t.itemId===item&&id(t.invoiceId)&&id(t.adjustmentJournalId)&&id(t.adjustmentEntryId)&&
+  ["credit","return"].includes(t.adjustmentKind)&&t.syntheticOnly===true&&t.bankConfirmed===false&&t.paymentAllowed===false&&t.postingAllowed===false&&
+  [t.itemSnapshot,t.invoiceSourceFingerprint,t.originalJournalFingerprint,t.adjustmentFingerprint,d.applicationSnapshot,d.snapshot].every(hash)&&
+  d.date===date&&id(d.yearId)&&id(d.periodId)&&d.syntheticOnly===true&&d.paymentAllowed===false&&d.taxFiled===false&&
+  cents(t.amountCents)&&t.amountCents>0&&cents(d.remainingBeforeCents)&&cents(d.remainingAfterCents)&&
+  d.remainingBeforeCents+t.amountCents===d.remainingAfterCents&&Array.isArray(d.priorSnapshots)&&d.priorSnapshots.every(hash)&&
+  d.applied===applied&&(applied?id(d.journalId)&&d.journalId!==t.adjustmentJournalId:d.journalId===null)&&
+  Array.isArray(d.lines)&&[2,3].includes(d.lines.length)&&d.lines.every((l,i)=>l.lineNo===i+1&&id(l.accountId)&&
+   cents(l.debitCents)&&cents(l.creditCents)&&((l.debitCents>0)!==(l.creditCents>0)))&&
+  d.lines.reduce((a,l)=>a+l.debitCents,0)===t.amountCents&&d.lines.reduce((a,l)=>a+l.creditCents,0)===t.amountCents);
+ if(t.adjustmentKind==="credit")need(d.stock===null);
+ else{
+  const s=d.stock;
+  need(s?.companyId===c&&s.eventId===n&&id(s.deliveryId)&&hash(s.returnSnapshot)&&hash(s.snapshot)&&
+   s.syntheticOnly===true&&s.stockChanged===false&&Array.isArray(s.lines)&&s.lines.length>0&&s.lines.length<=100);
+  s.lines.forEach(l=>{const b=l.before,a=l.after;
+   need(id(l.product)&&cents(l.quantity)&&l.quantity>0&&cents(l.movementValue)&&
+    id(b?.warehouseId)&&id(b.locationId)&&[b.quantity,b.value,b.version,a?.quantity,a?.value].every(cents)&&
+    b.quantity-l.quantity*10000===a.quantity&&b.value-l.movementValue===a.value);
+  });
+ }
+ return d;
+}
 function correctionProof(d,c,n,item,applied){
  const t=d?.target;
  const cents=v=>Number.isSafeInteger(v)&&v>=0;
@@ -137,6 +163,17 @@ export function createArchiveQaClient({base=DMS_QA_BASE,origin=typeof location==
     d.policy.version===p.policy.version&&d.requiresApproval===p.requiresApproval&&
     (action==="prepare"?!d.approved:d.approved&&d.preparedSnapshot===p.preparedSnapshot&&d.evidence.journalId===p.evidence.journalId));
    return d;
+  },
+  async correctionCompensation(c,n,item,date){
+   need(id(item)&&typeof date==="string"&&/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(date));
+   return compensationProof((await (await req(c,"adjustment_document",n,"/receivable/"+item+"/compensate/"+date)).json()).data,c,n,item,date,false);
+  },
+  async confirmCorrectionCompensation(c,n,item,date,p){
+   need(id(item)&&typeof date==="string"&&/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(date));
+   compensationProof(p,c,n,item,date,false);
+   const d=compensationProof((await (await req(c,"adjustment_document",n,"/receivable/"+item+"/compensate/"+date,{snapshot:p.snapshot,confirmed:true})).json()).data,c,n,item,date,true);
+   const original={...p},actual={...d};delete original.journalId;delete original.applied;delete actual.journalId;delete actual.applied;
+   need(JSON.stringify(original)===JSON.stringify(actual));return d;
   },
   async correction(c,n,item){
    need(id(item));return correctionProof((await (await req(c,"adjustment_document",n,"/receivable/"+item)).json()).data,c,n,item,false);
