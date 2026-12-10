@@ -31,6 +31,10 @@ final class PostJournal
             if (str_starts_with((string)$journal->number,'SYN-ADV-REV-')) {
                 throw new \DomainException('Managed advance reversal requires the dedicated storno workflow.');
             }
+            if (str_starts_with((string)$journal->number,'SYN-COR-REV-') ||
+                str_starts_with((string)$journal->document_ref,'SYN-COR-REV-')) {
+                throw new \DomainException('Correction compensation requires its dedicated workflow.');
+            }
             // Clearing must consume the advance and the receivable in the same posting transaction.
             $advanceClearing=null;
             if (str_starts_with((string)$journal->number,'SYN-ADV-CLR-') ||
