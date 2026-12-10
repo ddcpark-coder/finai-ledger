@@ -132,3 +132,26 @@ test("stock return must restore exact original value and require approval",async
   data={...before,...invalid};await assert.rejects(api.stockReturn(1,2));
  }
 });
+
+test("correction compensation restores receivable and exact stock value in one proof",async()=>{
+ const target={companyId:1,itemId:3,eventId:2,invoiceId:9,adjustmentJournalId:10,adjustmentEntryId:11,adjustmentKind:"return",
+  itemSnapshot:snapshot,invoiceSourceFingerprint:snapshot,originalJournalFingerprint:snapshot,adjustmentFingerprint:snapshot,
+  amountCents:33557,syntheticOnly:true,bankConfirmed:false,paymentAllowed:false,postingAllowed:false};
+ const stock={companyId:1,eventId:2,deliveryId:4,returnSnapshot:snapshot,snapshot,syntheticOnly:true,stockChanged:false,
+  lines:[{product:5,quantity:2,movementValue:2460000,before:{warehouseId:6,locationId:7,quantity:20000,value:2460000,version:3},after:{quantity:0,value:0}}]};
+ const p={target,applicationSnapshot:snapshot,date:"2026-11-18",yearId:1,periodId:2,stock,priorSnapshots:[snapshot],
+  remainingBeforeCents:33554,remainingAfterCents:67111,syntheticOnly:true,paymentAllowed:false,taxFiled:false,
+  lines:[{lineNo:1,accountId:7,debitCents:0,creditCents:33557},{lineNo:2,accountId:8,debitCents:33557,creditCents:0}],
+  snapshot,journalId:null,applied:false};
+ let data=p;const calls=[];
+ const api=createArchiveQaClient({origin,base,cookie:()=>"XSRF-TOKEN=x",fetcher:async(url,options)=>{calls.push({url,options});return response(data)}});
+ const preview=await api.correctionCompensation(1,2,3,"2026-11-18");
+ await assert.rejects(api.confirmCorrectionCompensation(1,2,4,"2026-11-18",preview));
+ assert.equal(calls.length,1);
+ data={...p,journalId:12,applied:true};
+ assert.equal((await api.confirmCorrectionCompensation(1,2,3,"2026-11-18",preview)).journalId,12);
+ assert.deepEqual(JSON.parse(calls[2].options.body),{snapshot,confirmed:true});
+ for(const bad of [{remainingAfterCents:67110},{stock:null},{taxFiled:true},{stock:{...stock,lines:[{...stock.lines[0],movementValue:2460001}]}}]){
+  data={...p,...bad};await assert.rejects(api.correctionCompensation(1,2,3,"2026-11-18"));
+ }
+});
