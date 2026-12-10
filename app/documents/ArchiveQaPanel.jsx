@@ -24,6 +24,10 @@ export default function ArchiveQaPanel({companyId}){
    }else if(["correction","confirmCorrection"].includes(action)){
     const next=action==="correction"?await api.correction(Number(companyId),Number(id),Number(itemId)):await api.confirmCorrection(Number(companyId),Number(id),Number(itemId),previous);
     if(mounted.current)setResult(next);
+   }else if(["advanceClearing","prepareClearing"].includes(action)){
+    const args=[Number(companyId),Number(id),Number(itemId)];
+    const next=action==="advanceClearing"?await api.advanceClearing(...args):await api.prepareAdvanceClearing(...args,previous);
+    if(mounted.current)setResult(next);
    }else if(["workflow","prepare","approve"].includes(action)){
     const next=action==="workflow"?await api.workflow(Number(companyId),Number(id)):await api.confirmWorkflow(Number(companyId),Number(id),action,previous);
     if(mounted.current)setResult(next);
@@ -54,6 +58,7 @@ export default function ArchiveQaPanel({companyId}){
   {kind==="adjustment_document"&&<div style={{marginTop:12}}>
    <label>ID odprte terjatve<input style={field} type="number" min="1" step="1" value={itemId} disabled={busy} onChange={e=>{setItemId(e.target.value);clear()}}/></label>
    <button type="button" className="secondary" disabled={busy||!Number.isSafeInteger(Number(id))||Number(id)<1||!Number.isSafeInteger(Number(itemId))||Number(itemId)<1} onClick={()=>run("correction")}>Preveri povezavo korekcije s terjatvijo</button>
+   <button type="button" className="secondary" disabled={busy||!Number.isSafeInteger(Number(id))||Number(id)<1||!Number.isSafeInteger(Number(itemId))||Number(itemId)<1} onClick={()=>run("advanceClearing")}>Preveri obračun avansa na končnem računu</button>
   </div>}
   {kind==="adjustment_document"&&<div style={{marginTop:12}}>
    <label>ID sintetičnega bančnega konta<input style={field} type="number" min="1" step="1" value={bankId} disabled={busy} onChange={e=>{setBankId(e.target.value);clear()}}/></label>
@@ -76,7 +81,15 @@ export default function ArchiveQaPanel({companyId}){
    {!result.linked&&<button type="button" className="primary" disabled={busy} onClick={()=>run("confirmAdvance")}>Potrdi testno povezavo</button>}
    <p style={{fontSize:12,color:"var(--muted)"}}>Sorazmerna sintetična projekcija, ne davčna evidenca ali potrditev dejanskega bančnega plačila.</p>
   </div>}
-  {result?.target&&!result.target.taxProjection&&<div role="status" style={{marginTop:12}}>
+  {result?.target?.advanceJournalId&&<div role="status" style={{marginTop:12}}>
+   <strong>{{preview:"Predogled obračuna avansa",draft_prepared:"Temeljnica pripravljena",applied:"Sintetični avans obračunan"}[result.status]}</strong>
+   <p>Predračun #{result.target.proformaId} · končni račun #{result.target.invoiceId} · terjatev #{result.target.itemId}</p>
+   <p>Avans {(result.target.amountCents/100).toLocaleString("sl-SI",{style:"currency",currency:"EUR"})} · predviden preostanek {(result.remainingAfterCents/100).toFixed(2)} EUR · trenutni preostanek {(result.currentRemainingCents/100).toFixed(2)} EUR</p>
+   {result.status==="preview"&&<button type="button" className="primary" disabled={busy} onClick={()=>run("prepareClearing")}>Potrdi pripravo temeljnice obračuna</button>}
+   {result.status==="draft_prepared"&&<p>Osnutek #{result.journalId} čaka na neodvisnega knjižitelja v namenskem QA postopku.</p>}
+   <p style={{fontSize:12,color:"var(--muted)"}}>Brez dodatnega plačila, pošiljanja računa ali davčne oddaje.</p>
+  </div>}
+  {result?.target&&!result.target.taxProjection&&!result.target.advanceJournalId&&<div role="status" style={{marginTop:12}}>
    <strong>{result.applied?"Korekcija povezana":"Predogled korekcije"}</strong>
    <p>Terjatev #{result.target.itemId} · račun #{result.target.invoiceId}</p>
    <p>Pred: {(result.remainingBeforeCents/100).toLocaleString("sl-SI",{style:"currency",currency:"EUR"})} · korekcija: {(result.target.amountCents/100).toLocaleString("sl-SI",{style:"currency",currency:"EUR"})} · po: {(result.remainingAfterCents/100).toLocaleString("sl-SI",{style:"currency",currency:"EUR"})}</p>

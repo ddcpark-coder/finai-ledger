@@ -28,6 +28,14 @@ final class PostJournal
                     ->where('entity_id',(string)$journalId)->where('event_type','synthetic_adjustment.prepared')->exists()) {
                 app(\App\Application\Documents\SyntheticCommercialAdjustmentPlans::class)->assertAdjustmentPostingAllowed($journal,$userId);
             }
+            // Clearing must consume the advance and the receivable in the same posting transaction.
+            $advanceClearing=null;
+            if (str_starts_with((string)$journal->number,'SYN-ADV-CLR-') ||
+                str_starts_with((string)$journal->document_ref,'SYN-ADV-CLR-') ||
+                DB::table('audit_logs')->where('entity_type','synthetic_advance_clearing')
+                    ->where('entity_id',(string)$journalId)->where('event_type','synthetic_advance.clearing_prepared')->exists()) {
+                $advanceClearing=app(SyntheticOpenItemSettlement::class)->assertAdvanceClearingPostingAllowed($journal,$userId);
+            }
             $period = LedgerPostingGuard::openPeriod(
                 (int) $journal->company_id, (int) $journal->fiscal_year_id,
                 (int) $journal->accounting_period_id
@@ -59,6 +67,12 @@ final class PostJournal
                     'period_id' => (int) $journal->accounting_period_id,
                 ], JSON_THROW_ON_ERROR),
                 'created_at' => now(),
+            ]);
+            if ($advanceClearing!==null) DB::table('audit_logs')->insert([
+                'company_id'=>$journal->company_id,'actor_user_id'=>$userId,
+                'entity_type'=>'synthetic_advance_clearing','entity_id'=>(string)$advanceClearing['itemId'],
+                'event_type'=>'synthetic_advance.clearing_applied',
+                'metadata'=>json_encode($advanceClearing['metadata'],JSON_THROW_ON_ERROR),'created_at'=>now(),
             ]);
         }, 3);
     }

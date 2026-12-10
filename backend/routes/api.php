@@ -181,6 +181,11 @@ Route::middleware(['auth:web','verified',RequirePrivilegedTwoFactor::class,'thro
         [\App\Http\Controllers\Api\SyntheticCommercialController::class,'correctionReceivable'])
         ->whereNumber('companyId')->whereNumber('documentId')->whereNumber('itemId');
 
+    // R65: final invoice advance clearing preview/prepare, never a posting or payment endpoint.
+    Route::match(['get','post'],'/companies/{companyId}/demo/archive-evidence/adjustment_document/{documentId}/advance-clearing/{itemId}',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'advanceClearing'])
+        ->whereNumber('companyId')->whereNumber('documentId')->whereNumber('itemId');
+
     // R61: adjustment workflow does not provide a posting or payment API.
     Route::match(['get','post'],'/companies/{companyId}/demo/archive-evidence/adjustment_document/{documentId}/workflow',
         [\App\Http\Controllers\Api\SyntheticCommercialController::class,'adjustmentWorkflow'])

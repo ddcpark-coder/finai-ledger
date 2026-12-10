@@ -1,0 +1,30 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createArchiveQaClient} from "../app/documents/archiveQaClient.mjs";
+const origin="http://localhost:3000",base=origin+"/api",snapshot="a".repeat(64);
+const target={companyId:1,eventId:2,itemId:3,invoiceId:4,proformaId:5,quoteId:6,advanceJournalId:7,yearId:8,periodId:9,
+ itemSnapshot:snapshot,invoiceFingerprint:snapshot,invoiceJournalFingerprint:snapshot,proformaFingerprint:snapshot,receiptSnapshot:snapshot,
+ syntheticOnly:true,bankConfirmed:false,taxFiled:false,paymentAllowed:false,amountCents:30000,originalGrossCents:67111,
+ lines:[{accountId:10,debitCents:30000,creditCents:0,counterparty:"SYN-PART-1"},{accountId:11,debitCents:0,creditCents:30000,counterparty:"SYN-PART-1"}]};
+const before={target,snapshot,priorSnapshots:[],remainingBeforeCents:67111,remainingAfterCents:37111,currentRemainingCents:67111,status:"preview",journalId:null};
+test("advance clearing requires fixed source, exact cents and explicit draft confirmation",async()=>{
+ const calls=[];let data=before;
+ const api=createArchiveQaClient({origin,base,cookie:()=>"XSRF-TOKEN=x",fetcher:async(url,options)=>{
+  calls.push({url,options});return {ok:true,json:async()=>({data})};
+ }});
+ const preview=await api.advanceClearing(1,2,3);
+ await assert.rejects(api.prepareAdvanceClearing(1,2,4,preview));
+ assert.equal(calls.length,1);
+ data={...before,status:"draft_prepared",journalId:12};
+ await api.prepareAdvanceClearing(1,2,3,preview);
+ assert.deepEqual(JSON.parse(calls[2].options.body),{snapshot,confirmed:true});
+ assert.equal(calls[2].options.redirect,"error");
+ data={...before,status:"applied",journalId:12,currentRemainingCents:37111};
+ const applied=await api.advanceClearing(1,2,3);
+ assert.equal(applied.currentRemainingCents,37111);
+ await assert.rejects(api.prepareAdvanceClearing(1,2,3,applied));
+ for(const invalid of [{remainingAfterCents:37112},{currentRemainingCents:1},{target:{...target,itemId:4}},
+  {target:{...target,taxFiled:true}},{target:{...target,lines:[{...target.lines[0],debitCents:29999},target.lines[1]]}}]){
+  data={...before,...invalid};await assert.rejects(api.advanceClearing(1,2,3));
+ }
+});
