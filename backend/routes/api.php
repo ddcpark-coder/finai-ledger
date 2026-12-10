@@ -181,6 +181,11 @@ Route::middleware(['auth:web','verified',RequirePrivilegedTwoFactor::class,'thro
         [\App\Http\Controllers\Api\SyntheticCommercialController::class,'correctionReceivable'])
         ->whereNumber('companyId')->whereNumber('documentId')->whereNumber('itemId');
 
+    // R66: same-period managed storno; never a bank refund.
+    Route::match(['get','post'],'/companies/{companyId}/demo/archive-evidence/adjustment_document/{documentId}/advance-clearing/{itemId}/reverse/{date}',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'advanceClearingReversal'])
+        ->whereNumber('companyId')->whereNumber('documentId')->whereNumber('itemId')->where('date','20[0-9]{2}-[0-9]{2}-[0-9]{2}');
+
     // R65: final invoice advance clearing preview/prepare, never a posting or payment endpoint.
     Route::match(['get','post'],'/companies/{companyId}/demo/archive-evidence/adjustment_document/{documentId}/advance-clearing/{itemId}',
         [\App\Http\Controllers\Api\SyntheticCommercialController::class,'advanceClearing'])
