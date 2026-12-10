@@ -281,14 +281,24 @@ final class SyntheticOpenItemSettlement
         }
         return $this->transaction($company,$actor,function() use($company,$itemIds,$paymentIds,$start,$end) {
             $this->require(!DB::table('qa_open_item_reversals')->where('company_id',$company)->exists());
-            $items=[];$payments=[];$remaining=[];$used=[];
+            $items=[];$payments=[];$remaining=[];$used=[];$correctionEvidence=[];$clearingEvidence=[];
             foreach ($itemIds as $id) {
                 $i=$this->item($company,$id);
                 $this->require($i['source']['postingDate']>=$start && $i['source']['postingDate']<=$end);
-                // This earlier year-end contract enumerates only payment allocations.
-                // Do not silently omit correction applications from a carry-forward.
-                $this->require($this->correctionHistory($company,$i)['count']===0 && $this->advanceClearingHistory($company,$i)['count']===0);
-                $items[$id]=$i;$remaining[$id]=$i['originalCents'];
+                $correction=$this->correctionHistory($company,$i);$clearing=$this->advanceClearingHistory($company,$i);
+                $this->require(($correction['latestDate']===null||$correction['latestDate']<=$end) &&
+                    ($clearing['latestDate']===null||$clearing['latestDate']<=$end));
+                foreach ($correction['details'] as $detail) {
+                    $this->require($detail['effectiveDate']>=$start);
+                    $correctionEvidence[]=['itemId'=>$id]+$detail;
+                }
+                foreach ($clearing['details'] as $detail) {
+                    $this->require($detail['effectiveDate']>=$start &&
+                        ($detail['reversal']===null||$detail['reversal']['date']<=$end));
+                    $clearingEvidence[]=['itemId'=>$id]+$detail;
+                }
+                $items[$id]=$i;$remaining[$id]=$i['originalCents']-$correction['used']-$clearing['used'];
+                $this->require($remaining[$id]>=0);
             }
             foreach ($paymentIds as $id) {
                 $p=$this->entry($company,$id,'payment');
@@ -330,8 +340,16 @@ final class SyntheticOpenItemSettlement
                 $this->require($used[$id]===$p['amountCents'] && $h['remaining']===0 &&
                     $h['latestDate']!==null && $h['latestDate']<=$end);
             }
-            return ['remainingByItem'=>$remaining,'payments'=>array_values($payments),'allocations'=>$evidence,
+            // No silently omitted non-bank settlement records in this bounded company-wide evidence.
+            foreach ([
+                ['synthetic_adjustment_receivable','synthetic_adjustment.receivable_applied',count($correctionEvidence)],
+                ['synthetic_advance_clearing','synthetic_advance.clearing_applied',count($clearingEvidence)],
+            ] as [$type,$event,$count]) $this->require(DB::table('audit_logs')->where('company_id',$company)
+                ->where('entity_type',$type)->where('event_type',$event)->count()===$count);
+            $result=['remainingByItem'=>$remaining,'payments'=>array_values($payments),'allocations'=>$evidence,
                 'syntheticOnly'=>true,'posted'=>false];
+            if ($correctionEvidence!==[] || $clearingEvidence!==[]) $result+=['corrections'=>$correctionEvidence,'advanceClearings'=>$clearingEvidence];
+            return $result;
         });
     }
 
@@ -1268,7 +1286,7 @@ final class SyntheticOpenItemSettlement
             ->where('entity_id',(string)$item['id'])->where('event_type','synthetic_adjustment.receivable_applied')
             ->orderBy('id')->limit(101)->get();
         $this->require($rows->count()<=100);
-        $used=0;$snapshots=[];$latestDate=null;$seen=[];
+        $used=0;$snapshots=[];$latestDate=null;$seen=[];$details=[];
         foreach ($rows as $row) {
             $m=json_decode($row->metadata,true,32,JSON_THROW_ON_ERROR);
             $eventId=$m['target']['eventId']??null;
@@ -1282,9 +1300,11 @@ final class SyntheticOpenItemSettlement
             $snapshot=$m['snapshot']??null;unset($m['snapshot']);
             $this->require(is_string($snapshot) && hash_equals($this->hash($m),$snapshot));
             $seen[$eventId]=true;$used+=$target['amountCents'];$snapshots[]=$snapshot;
+            $details[]=['eventId'=>$eventId,'journalId'=>$target['adjustmentJournalId'],'effectiveDate'=>$target['effectiveDate'],
+                'amountCents'=>$target['amountCents'],'snapshot'=>$snapshot];
             if ($latestDate===null || $target['effectiveDate']>$latestDate) $latestDate=$target['effectiveDate'];
         }
-        return ['used'=>$used,'count'=>$rows->count(),'snapshots'=>$snapshots,'latestDate'=>$latestDate,'events'=>$seen];
+        return ['used'=>$used,'count'=>$rows->count(),'snapshots'=>$snapshots,'latestDate'=>$latestDate,'events'=>$seen,'details'=>$details];
     }
 
     /** Apply one whole managed correction, without any second journal or bank allocation. */
