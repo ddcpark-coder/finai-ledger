@@ -26,11 +26,11 @@ Ves **razvoj in testiranje** FinAI poteka ob obstoječem skupnem Hiper M računu
 - Vse resnične poslovne operacije, offline davčne evidence, revizijska sled, podjetja, varnostne kopije in sinhronizacija so nadaljnji **OFFLINE-02/03** (issues #43/#44), ne del končanega OFFLINE-01.
 - Namizni namestitveni program je za zdaj nepodpisan **interni QA artefakt**, ne komercialna izdaja (issue #45).
 
-## Vercel — zgolj zaščiten development preview
+## Razvoj brez Vercela (10. 12. 2026)
 
-- Ni produkcijski hosting, nima pravice do resničnih finančnih/osebnih podatkov; SSO = `all`.
-- Prejšnja povezava domene `app.e-integrator.si` v Vercelu je ostanek napačne predpostavke; DNS zanjo ni bil spremenjen. Povezavo je treba odstraniti v namenskem prihodnjem administrativnem koraku, ne usmerjati DNS k Vercelu.
-- `vercel.json` za zdaj onemogoča samodejno objavo na `main`; ne odstrani blokade zaradi samodejnega builda.
+- GitHub Actions izdela statični Next.js izvoz za Hiper M, preveri Laravel ter ločeno preveri Windows in mobilno PWA. Lokalni Windows zagon uporablja vgrajeni UI in ne potrebuje oddaljenega gostitelja.
+- `vercel.json` izključi samodejne Vercel gradnje iz vseh vej. Predogledi Vercela niso del sprejemnih meril. Ta sprememba ne odstrani starih okolij ali nastavitev dostopa.
+- Za zasebni prevzem uporabimo obstoječi izolirani FinAI postopek na Hiper M. Obvezne varnostne kontrole in varovala objave ostanejo. Za pregled uporabimo sintetične podatke: splet/API, Windows brez povezave in mobilna PWA brez povezave. Preverjanje na dejanskih napravah je ločeno od uspeha CI.
 
 ## Tok razvoja
 
