@@ -2062,7 +2062,7 @@ final class SyntheticWarehouseTransfer
             $this->require($plan===$expected && $actor!==$plan['originalAppliedBy'] && $actor!==$plan['originalApprovedBy']);
             $j=DB::table('journals')->where('company_id',$company)->where('id',$journalId)->first();
             $rows=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_correction_compensation')
-                ->where('entity_id',(string)$journalId)->where('event_type','synthetic_adjustment.compensation_posted')->limit(2)->get();
+                ->where('entity_id',(string)$eventId)->where('event_type','synthetic_adjustment.compensation_posted')->limit(2)->get();
             $this->require($j!==null && $j->status==='posted' && $j->number==='SYN-COR-REV-'.$eventId &&
                 (int)$j->posted_by===$actor && $rows->count()===1 && (int)$rows->first()->actor_user_id===$actor);
             $meta=json_decode($rows->first()->metadata,true,32,JSON_THROW_ON_ERROR);
