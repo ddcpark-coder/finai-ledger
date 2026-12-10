@@ -28,6 +28,9 @@ final class PostJournal
                     ->where('entity_id',(string)$journalId)->where('event_type','synthetic_adjustment.prepared')->exists()) {
                 app(\App\Application\Documents\SyntheticCommercialAdjustmentPlans::class)->assertAdjustmentPostingAllowed($journal,$userId);
             }
+            if (str_starts_with((string)$journal->number,'SYN-ADV-REV-')) {
+                throw new \DomainException('Managed advance reversal requires the dedicated storno workflow.');
+            }
             // Clearing must consume the advance and the receivable in the same posting transaction.
             $advanceClearing=null;
             if (str_starts_with((string)$journal->number,'SYN-ADV-CLR-') ||
