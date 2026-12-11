@@ -65,3 +65,25 @@ test("shared offline clearing and reversal fixture is exact and rejects invalid 
  const excess=structuredClone(fixture);excess.steps[1].amountCents=37112;
  assert.throws(()=>reviewAdvanceCase(excess,2));
 });
+
+test("commercial tax evidence is read only, scoped, signed and separated from advance projection",async()=>{
+ const row={eventId:11,sourceInvoiceId:12,journalId:13,sourceFingerprint:snapshot,snapshot,kind:"credit",date:"2026-11-15",netCents:-10000,taxCents:-2200,grossCents:-12200};
+ const p={companyId:1,itemId:3,advanceEventId:2,advanceJournalId:7,start:"2026-11-01",end:"2026-11-30",snapshot,advanceReceiptSnapshot:snapshot,
+  correctionMovements:[row],correctionTotals:{netCents:-10000,taxCents:-2200,grossCents:-12200},
+  advanceProjection:{ratePermille:220,sourceGrossCents:67111,sourceNetCents:55009,sourceTaxCents:12102,previousGrossCents:0,cumulativeGrossCents:30000,grossCents:30000,netCents:24590,taxCents:5410,method:"synthetic_source_proportional_cumulative",syntheticOnly:true,taxPosted:false,taxFiled:false},
+  explicitScopeOnly:true,syntheticOnly:true,completeReturn:false,submissionAllowed:false,postingAllowed:false};
+ let data=p;const calls=[];
+ const api=createArchiveQaClient({origin,base,fetcher:async(url,options)=>{calls.push({url,options});return {ok:true,json:async()=>({data})};}});
+ const args=[1,2,3,4,"SYN-BTX-1","2026-11"];
+ assert.deepEqual(await api.commercialTax(...args),p);
+ assert.equal(calls[0].url,base+"/companies/1/demo/archive-evidence/adjustment_document/2/advance/4/SYN-BTX-1/tax-evidence/3/2026-11");
+ assert.equal(calls[0].options.method,"GET");assert.equal(calls[0].options.cache,"no-store");assert.equal(calls[0].options.body,undefined);
+ await assert.rejects(api.commercialTax(1,2,3,4,"SYN-BTX-1","2026-13"));assert.equal(calls.length,1);
+ for(const bad of [{companyId:2},{itemId:4},{submissionAllowed:true},{correctionTotals:{...p.correctionTotals,taxCents:5410}},
+  {correctionMovements:[row,row]},{correctionMovements:[{...row,date:"2026-12-01"}]},
+  {advanceProjection:{...p.advanceProjection,taxPosted:true}}]){
+  data={...p,...bad};await assert.rejects(api.commercialTax(...args));
+ }
+ data={...p,correctionMovements:[row,{...row,kind:"compensation",date:"2026-11-17",journalId:14,netCents:10000,taxCents:2200,grossCents:12200}],correctionTotals:{netCents:0,taxCents:0,grossCents:0}};
+ assert.equal((await api.commercialTax(...args)).correctionTotals.taxCents,0);
+});

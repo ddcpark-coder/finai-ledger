@@ -171,6 +171,12 @@ Route::middleware(['auth:web','verified',RequirePrivilegedTwoFactor::class,'thro
         [\App\Http\Controllers\Api\SyntheticCommercialController::class,'stockReturn'])
         ->whereNumber('companyId')->whereNumber('documentId');
 
+    // R70: read-only explicit commercial tax evidence; not an official VAT register.
+    Route::get('/companies/{companyId}/demo/archive-evidence/adjustment_document/{documentId}/advance/{accountId}/{reference}/tax-evidence/{itemId}/{month}',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'commercialTaxEvidence'])
+        ->whereNumber('companyId')->whereNumber('documentId')->whereNumber('accountId')->whereNumber('itemId')
+        ->where('reference','SYN-BTX-[0-9]{1,12}')->where('month','20[0-9]{2}-(0[1-9]|1[0-2])');
+
     // R63: synthetic advance bank evidence and tax control, no actual payment or tax filing.
     Route::match(['get','post'],'/companies/{companyId}/demo/archive-evidence/adjustment_document/{documentId}/advance/{accountId}/{reference}',
         [\App\Http\Controllers\Api\SyntheticCommercialController::class,'advanceReceipt'])
