@@ -1806,6 +1806,68 @@ final class SyntheticOpenItemSettlement
         return ['journalId'=>(int)$j->id,'date'=>$date,'snapshot'=>$snapshot];
     }
 
+    /**
+     * Explicit commercial tax evidence, not a VAT return. Keep posted correction
+     * movements and unposted advance projections in separate buckets.
+     */
+    public function commercialTaxEvidence(int $company,int $actor,int $itemId,int $advanceEvent,int $bankAccount,
+        string $bankReference,string $start,string $end): array
+    {
+        $this->date($start);$this->date($end);
+        $this->require(\App\Application\CRM\CrmQaDatabase::allowed() &&
+            config('finai.synthetic_commercial_adjustment_plans_enabled',false) &&
+            $itemId>0 && $advanceEvent>0 && $bankAccount>0 && $start<=$end &&
+            substr($start,8)==='01' &&
+            (new \DateTimeImmutable($start))->modify('last day of this month')->format('Y-m-d')===$end);
+        return $this->transaction($company,$actor,function() use($company,$actor,$itemId,$advanceEvent,$bankAccount,$bankReference,$start,$end) {
+            foreach (['tax.read','tax.prepare'] as $permission) {
+                $this->require(DB::table('company_user as m')->join('permission_role as pr','pr.role_id','=','m.role_id')
+                    ->join('permissions as p','p.id','=','pr.permission_id')->where('m.company_id',$company)
+                    ->where('m.user_id',$actor)->where('m.status','active')->where('p.key',$permission)->exists());
+            }
+            $item=$this->item($company,$itemId);
+            $this->require($item['source']['direction']==='receivable');
+            $history=$this->correctionHistory($company,$item);
+            $service=app(\App\Application\Documents\SyntheticCommercialAdjustmentPlans::class);
+            $rows=[];$totals=['netCents'=>0,'taxCents'=>0,'grossCents'=>0];$seen=[];
+            foreach ($history['details'] as $detail) {
+                $proof=$service->adjustmentDocumentProof($company,$actor,$detail['eventId'],false);
+                $this->require($proof['journalId']===$detail['journalId'] &&
+                    $proof['date']===$detail['effectiveDate'] && $proof['grossCents']===-$detail['amountCents'] &&
+                    is_int($proof['netCents']) && is_int($proof['taxCents']) &&
+                    $proof['netCents']+$proof['taxCents']===$proof['grossCents']);
+                $movements=[['kind'=>$proof['adjustmentKind'],'date'=>$proof['date'],'journalId'=>$proof['journalId'],
+                    'snapshot'=>$detail['snapshot'],'sign'=>1]];
+                if ($detail['reversal']!==null) $movements[]=['kind'=>'compensation','date'=>$detail['reversal']['date'],
+                    'journalId'=>$detail['reversal']['journalId'],'snapshot'=>$detail['reversal']['snapshot'],'sign'=>-1];
+                foreach ($movements as $m) {
+                    $this->require(!isset($seen[$m['journalId']]));$seen[$m['journalId']]=true;
+                    if ($m['date']<$start || $m['date']>$end) continue;
+                    $r=['eventId'=>$detail['eventId'],'sourceInvoiceId'=>$proof['sourceId'],
+                        'sourceFingerprint'=>$proof['sourceFingerprint'],'kind'=>$m['kind'],'date'=>$m['date'],
+                        'journalId'=>$m['journalId'],'snapshot'=>$m['snapshot']];
+                    foreach ($totals as $field=>$unused) {
+                        $r[$field]=$m['sign']*$proof[$field];$totals[$field]+=$r[$field];
+                    }
+                    $rows[]=$r;
+                }
+            }
+            usort($rows,fn($a,$b)=>strcmp($a['date'],$b['date']) ?: $a['journalId']<=>$b['journalId']);
+            $receipt=$this->advanceReceipt($company,$actor,$advanceEvent,$bankAccount,$bankReference);
+            $this->require($receipt['linked']===true && $receipt['target']['eventId']===$advanceEvent &&
+                $receipt['target']['date']>=$start && $receipt['target']['date']<=$end &&
+                $receipt['target']['taxProjection']['taxPosted']===false &&
+                $receipt['target']['taxProjection']['taxFiled']===false);
+            $body=['companyId'=>$company,'itemId'=>$itemId,'start'=>$start,'end'=>$end,
+                'correctionMovements'=>$rows,'correctionTotals'=>$totals,
+                'advanceProjection'=>$receipt['target']['taxProjection'],'advanceReceiptSnapshot'=>$receipt['snapshot'],
+                'advanceEventId'=>$advanceEvent,'advanceJournalId'=>$receipt['target']['journalId'],
+                'explicitScopeOnly'=>true,'syntheticOnly'=>true,'completeReturn'=>false,
+                'submissionAllowed'=>false,'postingAllowed'=>false];
+            return $body+['snapshot'=>$this->hash($body)];
+        });
+    }
+
     /** Full correction compensation in one isolated transaction, with exact stock inverse for a return. */
     public function compensateCorrection(int $company,int $actor,int $itemId,int $eventId,string $date,
         string $action='preview',?string $expected=null): array
