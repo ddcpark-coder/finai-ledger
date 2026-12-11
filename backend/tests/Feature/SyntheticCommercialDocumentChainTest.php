@@ -2257,6 +2257,21 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame([2,1],array_column($returnEvidence['stockLines'],'returnedPieces'));
         $this->assertSame([0,0],array_column($returnEvidence['stockLines'],'compensatedPieces'));
         $this->assertFalse($returnEvidence['costOfSalesPosted']);
+        $cost=$returnEvidence['costProjection'];
+        $this->assertSame(12348,$cost['receiptCents']);
+        $this->assertSame(130000,$cost['receiptRoundingResidualValue']);
+        $this->assertSame([['role'=>'inventory_stock','debitCents'=>12348,'creditCents'=>0],
+            ['role'=>'cost_of_goods_sold','debitCents'=>0,'creditCents'=>12348]],$cost['receiptLines']);
+        $this->assertSame([],$cost['compensationLines']);
+        $this->assertFalse($cost['originalCostPostingVerified']);
+        $this->assertFalse($cost['accountMappingVerified']);
+        $this->assertFalse($cost['postingAllowed']);
+        $round=\App\Domain\Inventory\ReturnCostJournalProjection::class;
+        $this->assertSame(0,$round::project(499999,false)['receiptCents']);
+        $this->assertSame([], $round::project(499999,true)['compensationLines']);
+        $this->assertSame(1,$round::project(500000,false)['receiptCents']);
+        $this->assertSame(-500000,$round::project(500000,false)['receiptRoundingResidualValue']);
+        $this->denied(fn()=>$round::project(-1,false));
         $this->assertSame($previewReturn['snapshot'],$returnEvidence['returnSnapshot']);
         $this->denied(fn()=>$settlement->commercialReturnEvidence($c,$reviewer->id,$item,$returnEvent));
         $this->denied(fn()=>$settlement->commercialReturnEvidence($c,$outsider->id,$item,$returnEvent));
@@ -2344,6 +2359,12 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $afterReturn=$settlement->commercialReturnEvidence($c,$compensator->id,$item,$returnEvent);
         $this->assertSame(0,$afterReturn['netReceivableReductionCents']);
         $this->assertSame(0,$afterReturn['netRestoredCostValue']);
+        $inverseCost=$afterReturn['costProjection'];
+        $this->assertSame($cost['receiptLines'],$inverseCost['receiptLines']);
+        $this->assertSame([['role'=>'inventory_stock','debitCents'=>0,'creditCents'=>12348],
+            ['role'=>'cost_of_goods_sold','debitCents'=>12348,'creditCents'=>0]],$inverseCost['compensationLines']);
+        $this->assertSame(0,$inverseCost['netStockIncreaseCents']);
+        $this->assertSame(0,$inverseCost['netRoundingResidualValue']);
         $this->assertSame([2,1],array_column($afterReturn['stockLines'],'compensatedPieces'));
         $this->assertSame($returnDone['journalId'],$afterReturn['compensation']['journalId']);
         $this->assertSame($returnEvidence['returnSnapshot'],$afterReturn['returnSnapshot']);

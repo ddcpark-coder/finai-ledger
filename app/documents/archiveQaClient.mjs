@@ -152,6 +152,15 @@ function returnEvidenceProof(d,c,n,item){
   need(cents(value)&&cents(net));
  }
  need(value===d.restoredOriginalCostValue&&net===d.netRestoredCostValue);
+ const q=d.costProjection;
+ const rounded=Math.floor(value/1000000)+(value%1000000>=500000?1:0),residual=value-rounded*1000000;
+ const receipt=rounded===0?[]:[{role:"inventory_stock",debitCents:rounded,creditCents:0},{role:"cost_of_goods_sold",debitCents:0,creditCents:rounded}];
+ const inverse=reversed?receipt.map(l=>({role:l.role,debitCents:l.creditCents,creditCents:l.debitCents})):[];
+ const sameLines=(a,b)=>Array.isArray(a)&&a.length===b.length&&a.every((l,i)=>l?.role===b[i].role&&l.debitCents===b[i].debitCents&&l.creditCents===b[i].creditCents);
+ need(q?.valueScale===100000000&&q.originalCostValue===value&&q.receiptCents===rounded&&q.receiptRoundingResidualValue===residual&&
+  q.compensated===reversed&&q.netStockIncreaseCents===(reversed?0:rounded)&&q.netRoundingResidualValue===(reversed?0:residual)&&
+  sameLines(q.receiptLines,receipt)&&sameLines(q.compensationLines,inverse)&&q.explicitSingleReturnOnly===true&&
+  q.originalCostPostingVerified===false&&q.accountMappingVerified===false&&q.syntheticOnly===true&&q.postingAllowed===false);
  return d;
 }
 function taxMonth(month){
