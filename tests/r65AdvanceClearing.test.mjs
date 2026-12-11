@@ -87,3 +87,20 @@ test("commercial tax evidence is read only, scoped, signed and separated from ad
  data={...p,correctionMovements:[row,{...row,kind:"compensation",date:"2026-11-17",journalId:14,netCents:10000,taxCents:2200,grossCents:12200}],correctionTotals:{netCents:0,taxCents:0,grossCents:0}};
  assert.equal((await api.commercialTax(...args)).correctionTotals.taxCents,0);
 });
+
+test("financial stock return evidence validates separate units, inverse and tenant; GET only",async()=>{
+ const row={lineNo:1,productId:4,warehouseId:5,locationId:6,returnedPieces:2,compensatedPieces:0,originalCostValue:2460000,netRestoredCostValue:2460000};
+ const x={companyId:1,eventId:2,itemId:3,invoiceId:8,deliveryId:9,correctionJournalId:10,date:"2026-11-16",correctionSnapshot:snapshot,issueSnapshot:snapshot,returnSnapshot:snapshot,stockCompensationSnapshot:null,snapshot,
+  compensation:null,grossCorrectionCents:-33557,netReceivableReductionCents:33557,stockLines:[row],stockValueScale:100000000,restoredOriginalCostValue:2460000,netRestoredCostValue:2460000,
+  syntheticOnly:true,explicitScopeOnly:true,costOfSalesPosted:false,postingAllowed:false,stockChanged:false};
+ let data=x;const calls=[];const api=createArchiveQaClient({origin,base,fetcher:async(url,options)=>{calls.push({url,options});return {ok:true,json:async()=>({data})};}});
+ assert.deepEqual(await api.commercialReturn(1,2,3),x);
+ assert.equal(calls[0].url,base+"/companies/1/demo/archive-evidence/adjustment_document/2/receivable/3/return-evidence");
+ assert.equal(calls[0].options.method,"GET");assert.equal(calls[0].options.body,undefined);
+ await assert.rejects(api.commercialReturn(1,2,-1));assert.equal(calls.length,1);
+ for(const bad of [{companyId:2},{itemId:4},{stockValueScale:100},{costOfSalesPosted:true},{netRestoredCostValue:0},{stockLines:[row,row]},{stockLines:[{...row,compensatedPieces:2}]},{grossCorrectionCents:33557}]){
+  data={...x,...bad};await assert.rejects(api.commercialReturn(1,2,3));
+ }
+ data={...x,compensation:{journalId:11,date:"2026-11-18",snapshot},stockCompensationSnapshot:snapshot,netReceivableReductionCents:0,netRestoredCostValue:0,stockLines:[{...row,compensatedPieces:2,netRestoredCostValue:0}]};
+ assert.equal((await api.commercialReturn(1,2,3)).netRestoredCostValue,0);
+});

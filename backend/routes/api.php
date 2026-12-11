@@ -182,6 +182,11 @@ Route::middleware(['auth:web','verified',RequirePrivilegedTwoFactor::class,'thro
         [\App\Http\Controllers\Api\SyntheticCommercialController::class,'advanceReceipt'])
         ->whereNumber('companyId')->whereNumber('documentId')->whereNumber('accountId')->where('reference','SYN-BTX-[0-9]{1,12}');
 
+    // R72: read-only financial and original-cost stock reconciliation.
+    Route::get('/companies/{companyId}/demo/archive-evidence/adjustment_document/{documentId}/receivable/{itemId}/return-evidence',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'commercialReturnEvidence'])
+        ->whereNumber('companyId')->whereNumber('documentId')->whereNumber('itemId');
+
     // R67: isolated correction compensation, not a payment/refund.
     Route::match(['get','post'],'/companies/{companyId}/demo/archive-evidence/adjustment_document/{documentId}/receivable/{itemId}/compensate/{date}',
         [\App\Http\Controllers\Api\SyntheticCommercialController::class,'correctionCompensation'])

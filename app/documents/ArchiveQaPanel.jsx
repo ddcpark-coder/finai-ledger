@@ -18,6 +18,9 @@ export default function ArchiveQaPanel({companyId}){
     const args=[Number(companyId),Number(id)];
     const next=action==="stockReturn"?await api.stockReturn(...args):await api.confirmStockReturn(...args,action==="approveReturn"?"approve":"apply",previous);
     if(mounted.current)setResult(next);
+   }else if(action==="commercialReturn"){
+    const next=await api.commercialReturn(Number(companyId),Number(id),Number(itemId));
+    if(mounted.current)setResult(next);
    }else if(action==="commercialTax"){
     const next=await api.commercialTax(Number(companyId),Number(id),Number(itemId),Number(bankId),bankReference,taxPeriod);
     if(mounted.current)setResult(next);
@@ -71,6 +74,7 @@ export default function ArchiveQaPanel({companyId}){
    <label>ID odprte terjatve<input style={field} type="number" min="1" step="1" value={itemId} disabled={busy} onChange={e=>{setItemId(e.target.value);clear()}}/></label>
    <button type="button" className="secondary" disabled={busy||!Number.isSafeInteger(Number(id))||Number(id)<1||!Number.isSafeInteger(Number(itemId))||Number(itemId)<1} onClick={()=>run("correction")}>Preveri povezavo korekcije s terjatvijo</button>
    <button type="button" className="secondary" disabled={busy||!Number.isSafeInteger(Number(id))||Number(id)<1||!Number.isSafeInteger(Number(itemId))||Number(itemId)<1} onClick={()=>run("advanceClearing")}>Preveri obračun avansa na končnem računu</button>
+   <button type="button" className="secondary" disabled={busy||![id,itemId].every(v=>Number.isSafeInteger(Number(v))&&Number(v)>0)} onClick={()=>run("commercialReturn")}>Preglej finančno-skladiščno uskladitev vračila (QA)</button>
    <label>Datum storna obračuna<input style={field} type="date" value={reversalDate} disabled={busy} onChange={e=>{setReversalDate(e.target.value);clear()}}/></label>
    <button type="button" className="secondary" disabled={busy||!Number.isSafeInteger(Number(id))||Number(id)<1||!Number.isSafeInteger(Number(itemId))||Number(itemId)<1||!/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(reversalDate)} onClick={()=>run("clearingReversal")}>Preveri storno obračuna</button>
    <button type="button" className="secondary" disabled={busy||!Number.isSafeInteger(Number(id))||Number(id)<1||!Number.isSafeInteger(Number(itemId))||Number(itemId)<1||!/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(reversalDate)} onClick={()=>run("correctionCompensation")}>Preveri storno dobropisa ali vračila</button>
@@ -90,6 +94,17 @@ export default function ArchiveQaPanel({companyId}){
    {result.status==="preview"&&result.requiresApproval&&<button type="button" className="primary" disabled={busy} onClick={()=>run("approveReturn")}>Odobri testno vračilo</button>}
    {((result.status==="approved"&&result.requiresApproval)||(result.status==="preview"&&!result.requiresApproval))&&<button type="button" className="primary" disabled={busy} onClick={()=>run("applyReturn")}>Potrdi obnovitev testne zaloge</button>}
    <p style={{fontSize:12,color:"var(--muted)"}}>Samo sintetična vrednostna evidenca; brez fizičnega prevzema in računovodskega knjiženja.</p>
+  </div>}
+  {result?.stockLines&&result.companyId===Number(companyId)&&<div role="status" style={{marginTop:12}}>
+   <strong>Finančno-skladiščna uskladitev · {result.compensation?"Kompenzirano":"Vračilo evidentirano"}</strong>
+   <p>Račun #{result.invoiceId} · dobavnica #{result.deliveryId} · temeljnica #{result.correctionJournalId} · {result.date}</p>
+   <p>Bruto korekcija {(result.grossCorrectionCents/100).toFixed(2)} EUR · neto zmanjšanje terjatve {(result.netReceivableReductionCents/100).toFixed(2)} EUR.</p>
+   <div style={{overflowX:"auto"}}><table style={{width:"100%",fontSize:12,textAlign:"left"}}><thead><tr><th>Artikel / lokacija</th><th>Vrnjeno</th><th>Kompenzirano</th><th>Izvorna vrednost EUR</th><th>Neto obnovljeno EUR</th></tr></thead><tbody>
+    {result.stockLines.map(l=><tr key={l.lineNo}><td>#{l.productId} / {l.warehouseId}:{l.locationId}</td><td>{l.returnedPieces}</td><td>{l.compensatedPieces}</td><td>{(l.originalCostValue/result.stockValueScale).toFixed(8)}</td><td>{(l.netRestoredCostValue/result.stockValueScale).toFixed(8)}</td></tr>)}
+    <tr><th colSpan={3}>Skupaj</th><th>{(result.restoredOriginalCostValue/result.stockValueScale).toFixed(8)}</th><th>{(result.netRestoredCostValue/result.stockValueScale).toFixed(8)}</th></tr>
+   </tbody></table></div>
+   {result.compensation&&<p>Kompenzacijska temeljnica #{result.compensation.journalId} · {result.compensation.date}</p>}
+   <p style={{fontSize:12,color:"var(--muted)"}}>Izvorna vrednost zaloge ni prodajna cena. Sintetična zgodovinska evidenca, ne trenutno stanje fizične zaloge. Brez knjiženja nabavne vrednosti prodanega blaga.</p>
   </div>}
   {result?.correctionMovements&&result.companyId===Number(companyId)&&<div role="status" style={{marginTop:12}}>
    <strong>Komercialna davčna kontrola · {result.start} – {result.end}</strong>
@@ -147,7 +162,7 @@ export default function ArchiveQaPanel({companyId}){
    {result.evidence.status==="draft_prepared"&&result.requiresApproval&&!result.approved&&<button type="button" className="primary" disabled={busy} onClick={()=>run("approve")}>Odobri prikazani osnutek</button>}
    <p style={{fontSize:12,color:"var(--muted)"}}>Knjiženje in plačilo nista dostopna prek tega prikaza. Potrebne so ustrezne pravice.</p>
   </div>}
-  {result&&!result.correctionMovements&&!result.evidence&&!result.target&&!result.input?.source?.issueSnapshot&&!(result.preparedSnapshot&&result.date)&&<div role="status" style={{marginTop:12}}>
+  {result&&!result.stockLines&&!result.correctionMovements&&!result.evidence&&!result.target&&!result.input?.source?.issueSnapshot&&!(result.preparedSnapshot&&result.date)&&<div role="status" style={{marginTop:12}}>
    <p>{result.archiveId===null?"Pripravljeno za arhiv":"Arhiv #"+result.archiveId} · {result.sizeBytes} B</p>
    <p style={{overflowWrap:"anywhere",fontSize:11}}>SHA256: {result.sha256}</p>
    {result.archiveId===null?<button type="button" className="primary" disabled={busy} onClick={()=>run("confirm")}>Potrdi šifrirani arhiv</button>:<button type="button" className="secondary" disabled={busy} onClick={()=>run("download")}>Prenesi preverjeni QA PDF</button>}
