@@ -1166,6 +1166,44 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame(30200,$events['events'][0]['debitCents']);
         $this->assertNull($events['events'][0]['previousEvent']);
         $this->assertSame($events['events'][0]['eventId'],$events['lastEvent']);
+        $mapping=[];
+        foreach (['material_stock'=>'synthetic_inventory','work_in_progress'=>'synthetic_wip','finished_goods'=>'synthetic_inventory',
+            'labor_absorption'=>'synthetic_expense','overhead_absorption'=>'synthetic_expense'] as $role=>$type) {
+            $code=(string)(6000+count($mapping));
+            $mapping[$role]=DB::table('accounts')->insertGetId(['company_id'=>$company->id,'code'=>$code,
+                'name'=>'Synthetic account '.$code,'type'=>$type]);
+        }
+        $year=DB::table('fiscal_years')->insertGetId(['company_id'=>$company->id,'year'=>2026,'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31','status'=>'open']);
+        $period=DB::table('accounting_periods')->insertGetId(['fiscal_year_id'=>$year,'period_no'=>12,'starts_on'=>'2026-12-01','ends_on'=>'2026-12-31','status'=>'open']);
+        $mappedArgs=[$company->id,$writer->id,$ref,$mapping,$year,$period,'2026-12-03'];
+        $mapped=$s->qaProductionMappedJournalPreview(...$mappedArgs);
+        $this->assertTrue($mapped['accountMappingVerified']);
+        $this->assertFalse($mapped['sourceDatesVerified']);
+        $this->assertFalse($mapped['postingAllowed']);
+        $this->assertSame(0,$mapped['wipCents']);
+        $this->assertSame(30200,$mapped['events'][0]['debitCents']);
+        $this->assertSame(30200,$mapped['events'][0]['creditCents']);
+        $this->assertSame($events['events'][0]['eventId'],$mapped['events'][0]['sourceEventId']);
+        $this->assertSame(['debitCents'=>15100,'creditCents'=>15100],$mapped['totalsByRole']['work_in_progress']);
+        $this->assertSame(['debitCents'=>15100,'creditCents'=>0],$mapped['totalsByRole']['finished_goods']);
+        $this->assertSame($mapped,$s->qaProductionMappedJournalPreview(...$mappedArgs));
+        $bad=$mappedArgs;$bad[3]['finished_goods']=$mapping['material_stock'];
+        $this->denied(fn()=>$s->qaProductionMappedJournalPreview(...$bad));
+        $bad=$mappedArgs;$bad[3]['finished_goods']=$mapping['labor_absorption'];
+        $this->denied(fn()=>$s->qaProductionMappedJournalPreview(...$bad));
+        $bad=$mappedArgs;$bad[1]=$approver->id;
+        $this->denied(fn()=>$s->qaProductionMappedJournalPreview(...$bad));
+        $bad=$mappedArgs;$bad[6]='2026-11-30';
+        $this->denied(fn()=>$s->qaProductionMappedJournalPreview(...$bad));
+        $bad=$mappedArgs;$bad[6]='2026-12-32';
+        $this->denied(fn()=>$s->qaProductionMappedJournalPreview(...$bad));
+        DB::table('accounts')->where('id',$mapping['finished_goods'])->update(['active'=>false]);
+        $this->denied(fn()=>$s->qaProductionMappedJournalPreview(...$mappedArgs));
+        DB::table('accounts')->where('id',$mapping['finished_goods'])->update(['active'=>true]);
+        DB::table('accounting_periods')->where('id',$period)->update(['status'=>'locked']);
+        $this->denied(fn()=>$s->qaProductionMappedJournalPreview(...$mappedArgs));
+        DB::table('accounting_periods')->where('id',$period)->update(['status'=>'open']);
+        $this->assertDatabaseCount('journals',0);
         $this->denied(fn()=>$s->qaProductionJournalEvents($company->id,$approver->id,$ref));
         $this->denied(fn()=>$s->qaProductionJournalEvents($other->id,$outsider->id,$ref));
         $this->assertFalse($journal['projection']['postingAllowed']);
