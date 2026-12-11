@@ -129,6 +129,31 @@ function stockReturnProof(d,c,n){
  need(k===d.lines.length&&k>0);
  return d;
 }
+function returnEvidenceProof(d,c,n,item){
+ const cents=v=>Number.isSafeInteger(v)&&v>=0;
+ const date=v=>typeof v==="string"&&/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+ need(d?.companyId===c&&d.eventId===n&&d.itemId===item&&id(d.invoiceId)&&id(d.deliveryId)&&id(d.correctionJournalId)&&date(d.date)&&
+  [d.correctionSnapshot,d.issueSnapshot,d.returnSnapshot,d.snapshot].every(hash)&&
+  d.syntheticOnly===true&&d.explicitScopeOnly===true&&d.costOfSalesPosted===false&&d.postingAllowed===false&&d.stockChanged===false&&
+  d.stockValueScale===100000000&&Number.isSafeInteger(d.grossCorrectionCents)&&d.grossCorrectionCents<0&&
+  cents(d.netReceivableReductionCents)&&cents(d.restoredOriginalCostValue)&&cents(d.netRestoredCostValue)&&
+  Array.isArray(d.stockLines)&&d.stockLines.length>0&&d.stockLines.length<=100);
+ const reversed=d.compensation!==null;
+ if(reversed)need(id(d.compensation?.journalId)&&d.compensation.journalId!==d.correctionJournalId&&date(d.compensation.date)&&
+  d.compensation.date>=d.date&&hash(d.compensation.snapshot)&&hash(d.stockCompensationSnapshot));
+ else need(d.stockCompensationSnapshot===null);
+ need(d.netReceivableReductionCents===(reversed?0:-d.grossCorrectionCents));
+ const seen=new Set(),products=new Set();let value=0,net=0;
+ for(const l of d.stockLines){
+  need([l.lineNo,l.productId,l.warehouseId,l.locationId,l.returnedPieces].every(id)&&!seen.has(l.lineNo)&&!products.has(l.productId)&&
+   cents(l.originalCostValue)&&l.compensatedPieces===(reversed?l.returnedPieces:0)&&
+   l.netRestoredCostValue===(reversed?0:l.originalCostValue));
+  seen.add(l.lineNo);products.add(l.productId);value+=l.originalCostValue;net+=l.netRestoredCostValue;
+  need(cents(value)&&cents(net));
+ }
+ need(value===d.restoredOriginalCostValue&&net===d.netRestoredCostValue);
+ return d;
+}
 function taxMonth(month){
  need(typeof month==="string"&&/^20[0-9]{2}-(0[1-9]|1[0-2])$/.test(month));
  const [y,m]=month.split("-").map(Number);
@@ -239,6 +264,10 @@ export function createArchiveQaClient({base=DMS_QA_BASE,origin=typeof location==
    const d=advanceClearingProof((await (await req(c,"adjustment_document",n,"/advance-clearing/"+item,{snapshot:p.snapshot,confirmed:true})).json()).data,c,n,item);
    need(d.status==="draft_prepared"&&d.snapshot===p.snapshot&&d.remainingBeforeCents===p.remainingBeforeCents&&
     d.remainingAfterCents===p.remainingAfterCents&&JSON.stringify(d.target)===JSON.stringify(p.target));return d;
+  },
+  async commercialReturn(c,n,item){
+   need(id(item));
+   return returnEvidenceProof((await (await req(c,"adjustment_document",n,"/receivable/"+item+"/return-evidence")).json()).data,c,n,item);
   },
   async commercialTax(c,n,item,account,reference,month){
    need(id(item)&&id(account)&&typeof reference==="string"&&/^SYN-BTX-[0-9]{1,12}$/.test(reference));

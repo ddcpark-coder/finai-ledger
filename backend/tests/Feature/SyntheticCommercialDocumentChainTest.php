@@ -2261,6 +2261,22 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->denied(fn()=>$settlement->commercialReturnEvidence($c,$reviewer->id,$item,$returnEvent));
         $this->denied(fn()=>$settlement->commercialReturnEvidence($c,$outsider->id,$item,$returnEvent));
         $this->denied(fn()=>$settlement->commercialReturnEvidence($c,$compensator->id,$item,$creditEvent));
+        $returnEvidenceUrl='/api/companies/'.$c.'/demo/archive-evidence/adjustment_document/'.$returnEvent.'/receivable/'.$item.'/return-evidence';
+        $this->flushSession();
+        \Illuminate\Support\Facades\Auth::forgetGuards();
+        $this->actingAs($compensator,'web')->withSession(['active_company_id'=>$c]);
+        $this->getJson($returnEvidenceUrl)->assertOk()->assertHeader('Cache-Control','no-store, private')
+            ->assertJsonPath('data.snapshot',$returnEvidence['snapshot']);
+        $this->getJson($returnEvidenceUrl.'?amount=1')->assertUnprocessable();
+        $this->postJson($returnEvidenceUrl,['confirmed'=>true])->assertStatus(405);
+        $this->withSession(['active_company_id'=>$other->id])->getJson($returnEvidenceUrl)->assertForbidden();
+        $this->flushSession();
+        \Illuminate\Support\Facades\Auth::forgetGuards();
+        $this->actingAs($reviewer,'web')->withSession(['active_company_id'=>$c]);
+        $this->getJson($returnEvidenceUrl)->assertStatus(409);
+        $this->flushSession();
+        \Illuminate\Support\Facades\Auth::forgetGuards();
+        $this->actingAs($documentWriter,'web')->withSession(['active_company_id'=>$c]);
         $taxReviewer=$this->actor($company,'commercial-tax-reviewer',['quotes.read','invoices.read','ledger.post','bank.read','tax.read','tax.prepare']);
         $taxArgs=[$c,$taxReviewer->id,$item,$advanceEvent,$bank,'SYN-BTX-6301','2026-11-01','2026-11-30'];
         $tax=$settlement->commercialTaxEvidence(...$taxArgs);
@@ -2332,6 +2348,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame($returnDone['journalId'],$afterReturn['compensation']['journalId']);
         $this->assertSame($returnEvidence['returnSnapshot'],$afterReturn['returnSnapshot']);
         $this->assertNotSame($returnEvidence['snapshot'],$afterReturn['snapshot']);
+        $this->getJson($returnEvidenceUrl)->assertOk()->assertJsonPath('data.snapshot',$afterReturn['snapshot']);
         $afterTax=$settlement->commercialTaxEvidence(...$taxArgs);
         $this->assertSame(['netCents'=>0,'taxCents'=>0,'grossCents'=>0],$afterTax['correctionTotals']);
         $this->assertSame(['credit','return','compensation','compensation'],array_column($afterTax['correctionMovements'],'kind'));
