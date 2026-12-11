@@ -270,7 +270,7 @@ final class SyntheticOpenItemSettlement
         });
     }
 
-    /** Complete bounded settlement evidence for one QA closing cut-off. No reversals or unallocated payments. */
+    /** Complete bounded settlement evidence for one QA closing cut-off. Reversed allocations must be reallocated before cut-off. */
     public function yearEndEvidence(int $company,int $actor,array $itemIds,array $paymentIds,string $start,string $end): array
     {
         $this->date($start);$this->date($end);
@@ -280,8 +280,7 @@ final class SyntheticOpenItemSettlement
             foreach ($ids as $id) $this->require(is_int($id) && $id>0);
         }
         return $this->transaction($company,$actor,function() use($company,$itemIds,$paymentIds,$start,$end) {
-            $this->require(!DB::table('qa_open_item_reversals')->where('company_id',$company)->exists());
-            $items=[];$payments=[];$remaining=[];$used=[];$correctionEvidence=[];$clearingEvidence=[];
+            $items=[];$payments=[];$remaining=[];$used=[];$correctionEvidence=[];$clearingEvidence=[];$reversalEvidence=[];
             foreach ($itemIds as $id) {
                 $i=$this->item($company,$id);
                 $this->require($i['source']['postingDate']>=$start && $i['source']['postingDate']<=$end);
@@ -326,10 +325,26 @@ final class SyntheticOpenItemSettlement
                     ->where('fy.company_id',$company)->where('fy.id',$year)->where('ap.id',$period)
                     ->where('ap.starts_on','<=',$date)->where('ap.ends_on','>=',$date)->exists();
                 $this->require($cal);
-                $remaining[$iid]-=(int)$a->cents;$used[$pid]+=(int)$a->cents;
-                $this->require($remaining[$iid]>=0 && $used[$pid]<=$p['amountCents']);
+                $rev=$this->reversal($company,$a);
+                if ($rev===null) {
+                    $remaining[$iid]-=(int)$a->cents;$used[$pid]+=(int)$a->cents;
+                    $this->require($remaining[$iid]>=0 && $used[$pid]<=$p['amountCents']);
+                } else {
+                    $this->require(($rev['allocationReference']??null)===$a->reference &&
+                        ($rev['itemSnapshot']??null)===$i['snapshot'] && ($rev['paymentSnapshot']??null)===$p['snapshot'] &&
+                        ($rev['syntheticOnly']??null)===true && ($rev['posted']??null)===false &&
+                        $rev['effectiveDate']>=$date && $rev['effectiveDate']<=$end &&
+                        is_int($rev['yearId']??null) && is_int($rev['periodId']??null));
+                    $this->require(DB::table('accounting_periods as ap')->join('fiscal_years as fy','fy.id','=','ap.fiscal_year_id')
+                        ->where('fy.company_id',$company)->where('fy.id',$rev['yearId'])->where('ap.id',$rev['periodId'])
+                        ->where('ap.starts_on','<=',$rev['effectiveDate'])->where('ap.ends_on','>=',$rev['effectiveDate'])->exists());
+                    $reversalEvidence[]=['allocationId'=>(int)$a->id,'allocationSnapshot'=>$a->snapshot,
+                        'reference'=>$rev['reference'],'effectiveDate'=>$rev['effectiveDate'],'yearId'=>$rev['yearId'],
+                        'periodId'=>$rev['periodId'],'cents'=>(int)$a->cents,'snapshot'=>$rev['snapshot']];
+                }
                 $evidence[]=['allocationId'=>(int)$a->id,'itemId'=>$iid,'paymentEntryId'=>$pid,'effectiveDate'=>$date,
                     'cents'=>(int)$a->cents,'snapshot'=>$a->snapshot];
+                if ($rev!==null) $evidence[count($evidence)-1]['reversalSnapshot']=$rev['snapshot'];
             }
             foreach ($items as $id=>$i) {
                 $h=$this->history($company,'open_item_id',$id,$i,'item');
@@ -340,6 +355,7 @@ final class SyntheticOpenItemSettlement
                 $this->require($used[$id]===$p['amountCents'] && $h['remaining']===0 &&
                     $h['latestDate']!==null && $h['latestDate']<=$end);
             }
+            $this->require(DB::table('qa_open_item_reversals')->where('company_id',$company)->count()===count($reversalEvidence));
             // No silently omitted non-bank settlement records in this bounded company-wide evidence.
             foreach ([
                 ['synthetic_adjustment_receivable','synthetic_adjustment.receivable_applied',count($correctionEvidence)],
@@ -349,6 +365,7 @@ final class SyntheticOpenItemSettlement
             $result=['remainingByItem'=>$remaining,'payments'=>array_values($payments),'allocations'=>$evidence,
                 'syntheticOnly'=>true,'posted'=>false];
             if ($correctionEvidence!==[] || $clearingEvidence!==[]) $result+=['corrections'=>$correctionEvidence,'advanceClearings'=>$clearingEvidence];
+            if ($reversalEvidence!==[]) $result['allocationReversals']=$reversalEvidence;
             return $result;
         });
     }

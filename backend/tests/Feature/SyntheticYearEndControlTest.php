@@ -154,6 +154,22 @@ final class SyntheticYearEndControlTest extends TestCase
         $this->denied(fn()=>$liquidity->preview($c,$u,$y,'2026-12-31',30,7500,$a['equity'],7000));
         $this->assertDatabaseCount('journals',6);
         $this->assertDatabaseCount('audit_logs',9);
+        // Reverse a payment allocation, refuse an incomplete cut-off, then reallocate exactly.
+        $rev=$settle->reverseAllocation($c,$u,'SYN-SET-1','SYN-REV-1','2026-12-21',$y,$p,'preview');
+        $settle->reverseAllocation($c,$u,'SYN-SET-1','SYN-REV-1','2026-12-21',$y,$p,'apply',$rev['snapshot']);
+        $this->denied(fn()=>$settle->yearEndEvidence($c,$u,$items,$payments,'2026-01-01','2026-12-31'));
+        $again=$settle->allocate($c,$u,$items[0],$payments[0],6000,'SYN-SET-4','preview',null,'2026-12-22',$y,$p);
+        $settle->allocate($c,$u,$items[0],$payments[0],6000,'SYN-SET-4','apply',$again['snapshot'],'2026-12-22',$y,$p);
+        $this->denied(fn()=>$settle->yearEndEvidence($c,$u,$items,$payments,'2026-01-01','2026-12-21'));
+        $e=$settle->yearEndEvidence($c,$u,$items,$payments,'2026-01-01','2026-12-31');
+        $this->assertSame(4000,$e['remainingByItem'][$items[0]]);
+        $this->assertCount(4,$e['allocations']);
+        $this->assertCount(1,$e['allocationReversals']);
+        $this->assertSame($rev['snapshot'],$e['allocationReversals'][0]['snapshot']);
+        $this->assertSame($rev['snapshot'],$e['allocations'][0]['reversalSnapshot']);
+        DB::table('qa_open_item_reversals')->where('reference','SYN-REV-1')->update(['snapshot'=>str_repeat('0',64)]);
+        $this->denied(fn()=>$settle->yearEndEvidence($c,$u,$items,$payments,'2026-01-01','2026-12-31'));
+        DB::table('qa_open_item_reversals')->where('reference','SYN-REV-1')->update(['snapshot'=>$rev['snapshot']]);
         DB::table('accounting_periods')->where('id',$p)->update(['status'=>'closed']);
         DB::table('fiscal_years')->where('id',$y)->update(['status'=>'closed']);
         $s=app(SyntheticYearEndControl::class);$args=[$c,$u,$y,$next,$a['equity']];
@@ -166,7 +182,8 @@ final class SyntheticYearEndControlTest extends TestCase
         $this->assertSame(['partial','closed','partial'],array_column($r['subledger']['items'],'status'));
         $this->assertSame($items,array_column($r['subledger']['items'],'openItemId'));
         $this->assertSame(['debitCents'=>14000,'creditCents'=>14000],$r['openingTotals']);
-        $this->assertCount(3,$r['subledger']['settlementEvidence']['allocations']);
+        $this->assertCount(4,$r['subledger']['settlementEvidence']['allocations']);
+        $this->assertSame($e['allocationReversals'],$r['subledger']['settlementEvidence']['allocationReversals']);
         $this->assertSame($r,$s->previewWithSettlements(...$args));
         $row=DB::table('qa_open_item_allocations')->where('reference','SYN-SET-1')->first();
         DB::table('qa_open_item_allocations')->where('id',$row->id)->update(['cents'=>5900]);
@@ -180,9 +197,10 @@ final class SyntheticYearEndControlTest extends TestCase
         $this->assertTrue($v['fixtureSubledgerMatched']);
         $this->assertSame($r,$v['plan']);
         $this->assertDatabaseCount('open_items',3);
-        $this->assertDatabaseCount('qa_open_item_allocations',3);
+        $this->assertDatabaseCount('qa_open_item_allocations',4);
+        $this->assertDatabaseCount('qa_open_item_reversals',1);
         $this->assertDatabaseCount('journals',7);
-        $this->assertDatabaseCount('audit_logs',10);
+        $this->assertDatabaseCount('audit_logs',12);
     }
 
     public function test_unsettled_subledger_carry_forward_reconciles_without_duplicate_items(): void
