@@ -1699,14 +1699,46 @@ final class SyntheticWarehouseTransfer
      * The selected period/date is a proposal, not a proven source event date.
      * No journals, accounts or operational stock are written here.
      */
+    private function productionRecordedExecution(int $company,string $order,array $event): array
+    {
+        $row=$this->qaOperation($company,$event['sourceReference']);
+        $this->require($row!==null && $row->status==='applied' && $row->applied_by!==null &&
+            $row->snapshot===$event['sourceSnapshot']);
+        $kind=$event['kind'];
+        $type=match($kind) {
+            'completion'=>'synthetic_inventory.production_completed',
+            'stage'=>'synthetic_inventory.production_stage_applied',
+            'receipt'=>'synthetic_inventory.production_output_received',
+        };
+        $ref=$kind==='completion'?$order:$row->reference;
+        $records=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_valuation_qa')
+            ->where('entity_id',$ref)->where('event_type',$type)->limit(2)->get();
+        $this->require($records->count()===1);
+        $a=$records->first();
+        $this->require((int)$a->actor_user_id===(int)$row->applied_by &&
+            json_decode($a->metadata,true,16,JSON_THROW_ON_ERROR)===['snapshot'=>$row->snapshot]);
+        $dates=[$row->created_at,$row->updated_at,$a->created_at];
+        foreach ($dates as $stamp) {
+            $this->require(is_string($stamp) && preg_match('/^20[0-9]{2}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$/D',$stamp)===1);
+            $parsed=\DateTimeImmutable::createFromFormat('!Y-m-d H:i:s',$stamp,new \DateTimeZone('UTC'));
+            $this->require($parsed!==false && $parsed->format('Y-m-d H:i:s')===$stamp);
+        }
+        // This is the recorded application time, not an asserted physical production date.
+        $this->require($dates[0]<=$dates[1] && $dates[1]<=$dates[2] &&
+            substr($dates[1],0,10)===substr($dates[2],0,10));
+        return ['auditId'=>(int)$a->id,'actorId'=>(int)$a->actor_user_id,'sourceReference'=>$row->reference,
+            'sourceSnapshot'=>$row->snapshot,'operationUpdatedAt'=>$dates[1],'auditRecordedAt'=>$dates[2],
+            'recordedDate'=>substr($dates[2],0,10),'dateBasis'=>'qa_application_audit'];
+    }
+
     public function qaProductionMappedJournalPreview(int $company,int $actor,string $reference,
-        array $mapping,int $yearId,int $periodId,string $date): array
+        array $mapping,int $yearId,int $periodId,string $date,bool $useRecordedDates=false): array
     {
         $this->qaGuard();
         $this->require(DB::connection()->getDatabaseName()===':memory:' && $yearId>0 && $periodId>0 &&
             preg_match('/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/D',$date)===1 &&
             checkdate((int)substr($date,5,2),(int)substr($date,8,2),(int)substr($date,0,4)));
-        return $this->transaction($company,$actor,'projects.read',function() use($company,$actor,$reference,$mapping,$yearId,$periodId,$date) {
+        return $this->transaction($company,$actor,'projects.read',function() use($company,$actor,$reference,$mapping,$yearId,$periodId,$date,$useRecordedDates) {
             $source=$this->qaProductionJournalEvents($company,$actor,$reference);
             $types=['material_stock'=>'synthetic_inventory','work_in_progress'=>'synthetic_wip',
                 'finished_goods'=>'synthetic_inventory','labor_absorption'=>'synthetic_expense','overhead_absorption'=>'synthetic_expense'];
@@ -1730,8 +1762,18 @@ final class SyntheticWarehouseTransfer
                 'endsOn'=>$period->ends_on,'proposedDate'=>$date];
             $events=[];$totals=[];
             foreach ($accounts as $role=>$a) $totals[$role]=['debitCents'=>0,'creditCents'=>0];
-            $previous=null;
+            $previous=null;$lastAudit=null;
             foreach ($source['events'] as $event) {
+                $recorded=null;$eventCalendar=$calendar;
+                if ($useRecordedDates) {
+                    $recorded=$this->productionRecordedExecution($company,$reference,$event);
+                    $day=$recorded['recordedDate'];
+                    $this->require($day>=$period->starts_on && $day<=$period->ends_on &&
+                        ($lastAudit===null||($recorded['auditId']>$lastAudit['auditId'] &&
+                            $recorded['auditRecordedAt']>=$lastAudit['auditRecordedAt'])));
+                    $eventCalendar['proposedDate']=$day;
+                    $lastAudit=$recorded;
+                }
                 $lines=[];$debit=0;$credit=0;
                 foreach ($event['lines'] as $l) {
                     $role=$l['role'];$a=$accounts[$role]??null;
@@ -1749,8 +1791,9 @@ final class SyntheticWarehouseTransfer
                 $this->require($debit===$credit && $debit===$event['debitCents'] && $credit===$event['creditCents']);
                 $body=['companyId'=>$company,'reference'=>$reference,'sourceEventId'=>$event['eventId'],
                     'sourceSnapshot'=>$event['sourceSnapshot'],'kind'=>$event['kind'],'mappingSnapshot'=>$mappingSnapshot,
-                    'calendar'=>$calendar,'previousProposal'=>$previous,'lines'=>$lines,'debitCents'=>$debit,'creditCents'=>$credit,
+                    'calendar'=>$eventCalendar,'previousProposal'=>$previous,'lines'=>$lines,'debitCents'=>$debit,'creditCents'=>$credit,
                     'zeroCentEvent'=>$event['zeroCentEvent'],'postingAllowed'=>false];
+                if ($useRecordedDates) $body['recordedExecution']=$recorded;
                 $previous=hash('sha256',json_encode($body,JSON_THROW_ON_ERROR));
                 $events[]=$body+['proposalId'=>$previous];
             }
@@ -1764,6 +1807,10 @@ final class SyntheticWarehouseTransfer
                 'wipRoundingResidualValue'=>$projection['wipRoundingResidualValue'],
                 'accountMappingVerified'=>true,'sourceDatesVerified'=>false,'syntheticOnly'=>true,
                 'posted'=>false,'postingAllowed'=>false];
+            if ($useRecordedDates) {
+                $body['recordedExecutionDatesVerified']=$events!==[];
+                $body['dateBasis']='qa_application_audit';
+            }
             return $body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
         });
     }
