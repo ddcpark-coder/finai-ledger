@@ -1694,6 +1694,80 @@ final class SyntheticWarehouseTransfer
         return $this->qaProductionJournalView($company,$actor,$reference,true);
     }
 
+    /**
+     * Bind verified production source events to explicit synthetic accounts.
+     * The selected period/date is a proposal, not a proven source event date.
+     * No journals, accounts or operational stock are written here.
+     */
+    public function qaProductionMappedJournalPreview(int $company,int $actor,string $reference,
+        array $mapping,int $yearId,int $periodId,string $date): array
+    {
+        $this->qaGuard();
+        $this->require(DB::connection()->getDatabaseName()===':memory:' && $yearId>0 && $periodId>0 &&
+            preg_match('/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/D',$date)===1 &&
+            checkdate((int)substr($date,5,2),(int)substr($date,8,2),(int)substr($date,0,4)));
+        return $this->transaction($company,$actor,'projects.read',function() use($company,$actor,$reference,$mapping,$yearId,$periodId,$date) {
+            $source=$this->qaProductionJournalEvents($company,$actor,$reference);
+            $types=['material_stock'=>'synthetic_inventory','work_in_progress'=>'synthetic_wip',
+                'finished_goods'=>'synthetic_inventory','labor_absorption'=>'synthetic_expense','overhead_absorption'=>'synthetic_expense'];
+            $this->require(count($mapping)===count($types) && array_diff_key($mapping,$types)===[] &&
+                array_diff_key($types,$mapping)===[]);
+            $accounts=[];$seen=[];
+            foreach ($types as $role=>$type) {
+                $id=$mapping[$role];
+                $this->require(is_int($id) && $id>0 && !isset($seen[$id]));
+                $a=DB::table('accounts')->where('company_id',$company)->where('id',$id)->where('active',true)
+                    ->where('postable',true)->where('requires_open_item',false)->lockForUpdate()->first();
+                $this->require($a!==null && $a->type===$type && preg_match('/^[0-9]{3,8}$/D',$a->code)===1 &&
+                    $a->name==='Synthetic account '.$a->code);
+                $accounts[$role]=['accountId'=>$id,'code'=>$a->code,'type'=>$type];
+                $seen[$id]=true;
+            }
+            $period=\App\Application\Accounting\LedgerPostingGuard::openPeriod($company,$yearId,$periodId);
+            $this->require($date>=$period->starts_on && $date<=$period->ends_on);
+            $mappingSnapshot=hash('sha256',json_encode(['companyId'=>$company,'accounts'=>$accounts],JSON_THROW_ON_ERROR));
+            $calendar=['yearId'=>$yearId,'periodId'=>$periodId,'startsOn'=>$period->starts_on,
+                'endsOn'=>$period->ends_on,'proposedDate'=>$date];
+            $events=[];$totals=[];
+            foreach ($accounts as $role=>$a) $totals[$role]=['debitCents'=>0,'creditCents'=>0];
+            $previous=null;
+            foreach ($source['events'] as $event) {
+                $lines=[];$debit=0;$credit=0;
+                foreach ($event['lines'] as $l) {
+                    $role=$l['role'];$a=$accounts[$role]??null;
+                    $this->require($a!==null && is_int($l['debitCents']) && is_int($l['creditCents']) &&
+                        $l['debitCents']>=0 && $l['creditCents']>=0 &&
+                        (($l['debitCents']>0)!==($l['creditCents']>0)));
+                    $debit+=$l['debitCents'];$credit+=$l['creditCents'];
+                    foreach (['debitCents','creditCents'] as $k) {
+                        $this->require($totals[$role][$k]<=PHP_INT_MAX-$l[$k]);
+                        $totals[$role][$k]+=$l[$k];
+                    }
+                    $lines[]=['lineNo'=>count($lines)+1,'role'=>$role,'accountId'=>$a['accountId'],
+                        'debitCents'=>$l['debitCents'],'creditCents'=>$l['creditCents']];
+                }
+                $this->require($debit===$credit && $debit===$event['debitCents'] && $credit===$event['creditCents']);
+                $body=['companyId'=>$company,'reference'=>$reference,'sourceEventId'=>$event['eventId'],
+                    'sourceSnapshot'=>$event['sourceSnapshot'],'kind'=>$event['kind'],'mappingSnapshot'=>$mappingSnapshot,
+                    'calendar'=>$calendar,'previousProposal'=>$previous,'lines'=>$lines,'debitCents'=>$debit,'creditCents'=>$credit,
+                    'zeroCentEvent'=>$event['zeroCentEvent'],'postingAllowed'=>false];
+                $previous=hash('sha256',json_encode($body,JSON_THROW_ON_ERROR));
+                $events[]=$body+['proposalId'=>$previous];
+            }
+            $projection=$source['projection'];
+            $this->require(array_sum(array_column($totals,'debitCents'))===$projection['totalDebitCents'] &&
+                array_sum(array_column($totals,'creditCents'))===$projection['totalCreditCents'] &&
+                $totals['work_in_progress']['debitCents']-$totals['work_in_progress']['creditCents']===$projection['wipCents']);
+            $body=['companyId'=>$company,'reference'=>$reference,'sourceSnapshot'=>$source['snapshot'],
+                'mapping'=>$accounts,'mappingSnapshot'=>$mappingSnapshot,'calendar'=>$calendar,'events'=>$events,
+                'lastProposal'=>$previous,'totalsByRole'=>$totals,'wipCents'=>$projection['wipCents'],
+                'wipRoundingResidualValue'=>$projection['wipRoundingResidualValue'],
+                'accountMappingVerified'=>true,'sourceDatesVerified'=>false,'syntheticOnly'=>true,
+                'posted'=>false,'postingAllowed'=>false];
+            return $body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
+        });
+    }
+
     private function qaProductionJournalView(int $company,int $actor,string $reference,bool $includeEvents): array
     {
         $this->qaGuard();
