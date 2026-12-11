@@ -5,6 +5,7 @@ export default function ArchiveQaPanel({companyId}){
  const [enabled,setEnabled]=useState(false),[kind,setKind]=useState("purchase_order"),[id,setId]=useState(""),[result,setResult]=useState(null),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false);
  const [itemId,setItemId]=useState(""),[reversalDate,setReversalDate]=useState("");
  const [bankId,setBankId]=useState(""),[bankReference,setBankReference]=useState("");
+ const [taxPeriod,setTaxPeriod]=useState("");
  const mounted=useRef(false),pending=useRef(false);
  useEffect(()=>{mounted.current=true;setEnabled(archiveQaAvailable());return()=>{mounted.current=false}},[]);
  const clear=()=>{setResult(null);setNotice("")};
@@ -16,6 +17,9 @@ export default function ArchiveQaPanel({companyId}){
    if(["stockReturn","approveReturn","applyReturn"].includes(action)){
     const args=[Number(companyId),Number(id)];
     const next=action==="stockReturn"?await api.stockReturn(...args):await api.confirmStockReturn(...args,action==="approveReturn"?"approve":"apply",previous);
+    if(mounted.current)setResult(next);
+   }else if(action==="commercialTax"){
+    const next=await api.commercialTax(Number(companyId),Number(id),Number(itemId),Number(bankId),bankReference,taxPeriod);
     if(mounted.current)setResult(next);
    }else if(["advance","confirmAdvance"].includes(action)){
     const args=[Number(companyId),Number(id),Number(bankId),bankReference];
@@ -75,6 +79,8 @@ export default function ArchiveQaPanel({companyId}){
    <label>ID sintetičnega bančnega konta<input style={field} type="number" min="1" step="1" value={bankId} disabled={busy} onChange={e=>{setBankId(e.target.value);clear()}}/></label>
    <label>Referenca testnega priliva<input style={field} value={bankReference} placeholder="SYN-BTX-…" disabled={busy} onChange={e=>{setBankReference(e.target.value);clear()}}/></label>
    <button type="button" className="secondary" disabled={busy||!Number.isSafeInteger(Number(id))||Number(id)<1||!Number.isSafeInteger(Number(bankId))||Number(bankId)<1||!/^SYN-BTX-[0-9]{1,12}$/.test(bankReference)} onClick={()=>run("advance")}>Preveri avansni priliv</button>
+   <label>Mesec davčne kontrole<input style={field} type="month" value={taxPeriod} disabled={busy} onChange={e=>{setTaxPeriod(e.target.value);clear()}}/></label>
+   <button type="button" className="secondary" disabled={busy||![id,itemId,bankId].every(v=>Number.isSafeInteger(Number(v))&&Number(v)>0)||!/^SYN-BTX-[0-9]{1,12}$/.test(bankReference)||!/^20[0-9]{2}-(0[1-9]|1[0-2])$/.test(taxPeriod)} onClick={()=>run("commercialTax")}>Preglej mesečna davčna dokazila (QA)</button>
   </div>}
   {kind==="adjustment_document"&&<button type="button" className="secondary" disabled={busy||!Number.isSafeInteger(Number(id))||Number(id)<1} onClick={()=>run("stockReturn")}>Preveri skladiščno vračilo</button>}
   {result?.input?.source?.issueSnapshot&&<div role="status" style={{marginTop:12}}>
@@ -84,6 +90,16 @@ export default function ArchiveQaPanel({companyId}){
    {result.status==="preview"&&result.requiresApproval&&<button type="button" className="primary" disabled={busy} onClick={()=>run("approveReturn")}>Odobri testno vračilo</button>}
    {((result.status==="approved"&&result.requiresApproval)||(result.status==="preview"&&!result.requiresApproval))&&<button type="button" className="primary" disabled={busy} onClick={()=>run("applyReturn")}>Potrdi obnovitev testne zaloge</button>}
    <p style={{fontSize:12,color:"var(--muted)"}}>Samo sintetična vrednostna evidenca; brez fizičnega prevzema in računovodskega knjiženja.</p>
+  </div>}
+  {result?.correctionMovements&&result.companyId===Number(companyId)&&<div role="status" style={{marginTop:12}}>
+   <strong>Komercialna davčna kontrola · {result.start} – {result.end}</strong>
+   <p>Izbrana terjatev #{result.itemId} in avans #{result.advanceEventId}. Ne predstavlja celotnega davčnega obdobja podjetja.</p>
+   <div style={{overflowX:"auto"}}><table style={{width:"100%",fontSize:12,textAlign:"left"}}><thead><tr><th>Datum / vrsta</th><th>Temeljnica</th><th>Osnova EUR</th><th>DDV EUR</th><th>Bruto EUR</th></tr></thead><tbody>
+    {result.correctionMovements.map(r=><tr key={r.journalId}><td>{r.date} · {{credit:"Dobropis",return:"Vračilo",compensation:"Kompenzacija"}[r.kind]}</td><td>#{r.journalId}</td>{["netCents","taxCents","grossCents"].map(k=><td key={k}>{(r[k]/100).toFixed(2)}</td>)}</tr>)}
+    <tr><th colSpan={2}>Skupaj knjižene korekcije</th>{["netCents","taxCents","grossCents"].map(k=><th key={k}>{(result.correctionTotals[k]/100).toFixed(2)}</th>)}</tr>
+   </tbody></table></div>
+   <p><strong>Ločena neknjižena projekcija avansa:</strong> osnova {(result.advanceProjection.netCents/100).toFixed(2)} EUR · DDV {(result.advanceProjection.taxCents/100).toFixed(2)} EUR · bruto {(result.advanceProjection.grossCents/100).toFixed(2)} EUR.</p>
+   <p style={{fontSize:12,color:"var(--muted)"}}>Avansna projekcija ni prišteta knjiženim korekcijam. Samo branje; brez davčne oddaje ali knjiženja.</p>
   </div>}
   {result?.target?.taxProjection&&<div role="status" style={{marginTop:12}}>
    <strong>{result.linked?"Testni priliv povezan":"Predogled povezave avansa"}</strong>
@@ -131,7 +147,7 @@ export default function ArchiveQaPanel({companyId}){
    {result.evidence.status==="draft_prepared"&&result.requiresApproval&&!result.approved&&<button type="button" className="primary" disabled={busy} onClick={()=>run("approve")}>Odobri prikazani osnutek</button>}
    <p style={{fontSize:12,color:"var(--muted)"}}>Knjiženje in plačilo nista dostopna prek tega prikaza. Potrebne so ustrezne pravice.</p>
   </div>}
-  {result&&!result.evidence&&!result.target&&!result.input?.source?.issueSnapshot&&!(result.preparedSnapshot&&result.date)&&<div role="status" style={{marginTop:12}}>
+  {result&&!result.correctionMovements&&!result.evidence&&!result.target&&!result.input?.source?.issueSnapshot&&!(result.preparedSnapshot&&result.date)&&<div role="status" style={{marginTop:12}}>
    <p>{result.archiveId===null?"Pripravljeno za arhiv":"Arhiv #"+result.archiveId} · {result.sizeBytes} B</p>
    <p style={{overflowWrap:"anywhere",fontSize:11}}>SHA256: {result.sha256}</p>
    {result.archiveId===null?<button type="button" className="primary" disabled={busy} onClick={()=>run("confirm")}>Potrdi šifrirani arhiv</button>:<button type="button" className="secondary" disabled={busy} onClick={()=>run("download")}>Prenesi preverjeni QA PDF</button>}

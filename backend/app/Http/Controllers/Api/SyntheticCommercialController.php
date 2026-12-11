@@ -336,6 +336,20 @@ final class SyntheticCommercialController
         return $this->reply(fn()=>$settlement->advanceClearing($companyId,$actor,$itemId,$documentId,'prepare',$input['snapshot']));
     }
 
+    public function commercialTaxEvidence(Request $request,int $companyId,int $documentId,int $accountId,string $reference,
+        int $itemId,string $month,\App\Application\Accounting\SyntheticOpenItemSettlement $settlement): JsonResponse
+    {
+        $actor=$this->actor($request,$companyId);
+        abort_unless(\App\Application\CRM\CrmQaDatabase::allowed() &&
+            config('finai.synthetic_commercial_adjustment_plans_enabled',false) &&
+            config('finai.synthetic_open_item_settlement_enabled',false) &&
+            config('finai.synthetic_bank_statement_enabled',false),404);
+        abort_unless(count($request->all())===0,422);
+        $start=$month.'-01';
+        $end=(new \DateTimeImmutable($start))->modify('last day of this month')->format('Y-m-d');
+        return $this->reply(fn()=>$settlement->commercialTaxEvidence($companyId,$actor,$itemId,$documentId,$accountId,$reference,$start,$end));
+    }
+
     public function advanceReceipt(Request $request,int $companyId,int $documentId,int $accountId,string $reference,
         \App\Application\Accounting\SyntheticOpenItemSettlement $settlement): JsonResponse
     {
