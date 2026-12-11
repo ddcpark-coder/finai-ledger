@@ -1815,6 +1815,99 @@ final class SyntheticWarehouseTransfer
         });
     }
 
+    /**
+     * Completed-order, single-period synthetic ledger acceptance only.
+     * Explicit snapshot confirmation by an independent actor. The recorded
+     * QA date is intentionally not certified as a physical production date.
+     */
+    public function qaPostCompletedProduction(int $company,int $actor,string $reference,array $mapping,
+        int $yearId,int $periodId,string $date,string $expected): array
+    {
+        $this->qaGuard();
+        $this->require(DB::connection()->getDatabaseName()===':memory:' &&
+            preg_match('/^[a-f0-9]{64}$/D',$expected)===1);
+        return $this->transaction($company,$actor,'projects.approve',function() use($company,$actor,$reference,$mapping,$yearId,$periodId,$date,$expected) {
+            $this->guard($company,$actor,'ledger.post');
+            $plan=$this->qaProductionMappedJournalPreview($company,$actor,$reference,$mapping,$yearId,$periodId,$date,true);
+            $order=$this->qaOperation($company,$reference);
+            $this->require($order!==null && $order->status==='production_completed' &&
+                $plan['recordedExecutionDatesVerified']===true && $plan['wipCents']===0 &&
+                $plan['wipRoundingResidualValue']===0 && hash_equals($plan['snapshot'],$expected));
+            $this->require($actor!==(int)$order->applied_by && $actor!==(int)$order->approved_by);
+            $prefix='SYN-PROD-'.substr($reference,strlen('SYN-VAL-WO-')).'-';
+            $records=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_production_ledger')
+                ->where('entity_id',$reference)->where('event_type','synthetic_production.ledger_posted')->limit(2)->get();
+            $existing=DB::table('journals')->where('company_id',$company)->where(fn($q)=>$q
+                ->where('number','like',$prefix.'%')->orWhere('document_ref','like',$prefix.'%'))->limit(141)->get();
+            $this->require($records->count()<=1 && $existing->count()<=140);
+            $replay=$records->isNotEmpty();
+            if ($replay) {
+                $saved=$records->first();
+                $this->require((int)$saved->actor_user_id===$actor);
+                $metadata=json_decode($saved->metadata,true,64,JSON_THROW_ON_ERROR);
+                $this->require(($metadata['plan']??null)===$plan && is_array($metadata['events']??null));
+            } else $this->require($existing->isEmpty());
+            $proof=[];$seen=[];
+            $money=static fn(int $n):string=>intdiv($n,100).'.'.str_pad((string)($n%100),2,'0',STR_PAD_LEFT);
+            foreach ($plan['events'] as $i=>$event) {
+                $source=$this->qaOperation($company,$event['recordedExecution']['sourceReference']);
+                $this->require($source!==null && $source->snapshot===$event['sourceSnapshot'] &&
+                    $actor!==(int)$source->applied_by && $actor!==(int)$source->approved_by);
+                $number=$prefix.($i+1);$jid=null;
+                if (!$event['zeroCentEvent']) {
+                    $day=$event['calendar']['proposedDate'];
+                    if (!$replay) {
+                        $jid=DB::table('journals')->insertGetId(['company_id'=>$company,'fiscal_year_id'=>$yearId,
+                            'accounting_period_id'=>$periodId,'number'=>$number,'document_ref'=>$number,
+                            'posting_date'=>$day,'description'=>'Synthetic production cost journal','status'=>'posted',
+                            'created_by'=>$actor,'posted_by'=>$actor,'posted_at'=>now(),'created_at'=>now(),'updated_at'=>now()]);
+                        foreach ($event['lines'] as $l) DB::table('journal_entries')->insert(['journal_id'=>$jid,'line_no'=>$l['lineNo'],
+                            'account_id'=>$l['accountId'],'debit'=>$money($l['debitCents']),'credit'=>$money($l['creditCents']),
+                            'created_at'=>now(),'updated_at'=>now()]);
+                        DB::table('audit_logs')->insert(['company_id'=>$company,'actor_user_id'=>$actor,'entity_type'=>'journal',
+                            'entity_id'=>(string)$jid,'event_type'=>'journal.posted',
+                            'metadata'=>json_encode(['number'=>$number,'period_id'=>$periodId],JSON_THROW_ON_ERROR),'created_at'=>now()]);
+                    } else {
+                        $matching=$existing->filter(fn($j)=>$j->number===$number);
+                        $this->require($matching->count()===1);
+                        $jid=(int)$matching->first()->id;
+                    }
+                    $j=DB::table('journals')->where('company_id',$company)->where('id',$jid)->first();
+                    $this->require($j!==null && $j->number===$number && $j->document_ref===$number &&
+                        $j->description==='Synthetic production cost journal' && $j->posting_date===$day &&
+                        $j->document_date===null && (int)$j->fiscal_year_id===$yearId && (int)$j->accounting_period_id===$periodId &&
+                        $j->status==='posted' && $j->posted_at!==null && $j->reversal_of_id===null &&
+                        (int)$j->created_by===$actor && (int)$j->posted_by===$actor &&
+                        !DB::table('journals')->where('reversal_of_id',$jid)->exists());
+                    $lines=\App\Application\Accounting\LedgerPostingGuard::journalEntries($company,$jid);
+                    $this->require(count($lines)===count($event['lines']));
+                    foreach ($lines as $k=>$l) {
+                        $e=$event['lines'][$k];
+                        $this->require((int)$l->line_no===$e['lineNo'] && (int)$l->account_id===$e['accountId'] &&
+                            \App\Domain\Accounting\BalanceCalculator::toCents($l->debit)===$e['debitCents'] &&
+                            \App\Domain\Accounting\BalanceCalculator::toCents($l->credit)===$e['creditCents'] &&
+                            $l->cost_center_id===null && $l->tax_code_id===null && $l->counterparty_ref===null &&
+                            $l->open_item_ref===null && $l->description===null && ($l->partner_id??null)===null);
+                    }
+                    $audits=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','journal')
+                        ->where('entity_id',(string)$jid)->where('event_type','journal.posted')->limit(2)->get();
+                    $this->require($audits->count()===1 && (int)$audits->first()->actor_user_id===$actor &&
+                        json_decode($audits->first()->metadata,true,16,JSON_THROW_ON_ERROR)===['number'=>$number,'period_id'=>$periodId]);
+                    $seen[]=$jid;
+                } else $this->require($event['lines']===[] && $event['debitCents']===0 && $event['creditCents']===0);
+                $proof[]=['sourceEventId'=>$event['sourceEventId'],'proposalId'=>$event['proposalId'],'journalId'=>$jid];
+            }
+            $this->require($seen!==[]);
+            if ($replay) $this->require(count($seen)===$existing->count() && $metadata['events']===$proof);
+            else DB::table('audit_logs')->insert(['company_id'=>$company,'actor_user_id'=>$actor,
+                'entity_type'=>'synthetic_production_ledger','entity_id'=>$reference,'event_type'=>'synthetic_production.ledger_posted',
+                'metadata'=>json_encode(['plan'=>$plan,'events'=>$proof],JSON_THROW_ON_ERROR),'created_at'=>now()]);
+            return ['companyId'=>$company,'reference'=>$reference,'planSnapshot'=>$expected,'events'=>$proof,
+                'totalsByRole'=>$plan['totalsByRole'],'wipCents'=>0,'syntheticOnly'=>true,'qaPosted'=>true,
+                'realPostingAllowed'=>false,'replayed'=>$replay];
+        });
+    }
+
     private function qaProductionJournalView(int $company,int $actor,string $reference,bool $includeEvents): array
     {
         $this->qaGuard();
