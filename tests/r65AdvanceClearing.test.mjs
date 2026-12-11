@@ -92,15 +92,18 @@ test("financial stock return evidence validates separate units, inverse and tena
  const row={lineNo:1,productId:4,warehouseId:5,locationId:6,returnedPieces:2,compensatedPieces:0,originalCostValue:2460000,netRestoredCostValue:2460000};
  const x={companyId:1,eventId:2,itemId:3,invoiceId:8,deliveryId:9,correctionJournalId:10,date:"2026-11-16",correctionSnapshot:snapshot,issueSnapshot:snapshot,returnSnapshot:snapshot,stockCompensationSnapshot:null,snapshot,
   compensation:null,grossCorrectionCents:-33557,netReceivableReductionCents:33557,stockLines:[row],stockValueScale:100000000,restoredOriginalCostValue:2460000,netRestoredCostValue:2460000,
+  costProjection:{valueScale:100000000,originalCostValue:2460000,receiptCents:2,receiptRoundingResidualValue:460000,
+   receiptLines:[{role:"inventory_stock",debitCents:2,creditCents:0},{role:"cost_of_goods_sold",debitCents:0,creditCents:2}],compensationLines:[],
+   netStockIncreaseCents:2,netRoundingResidualValue:460000,compensated:false,explicitSingleReturnOnly:true,originalCostPostingVerified:false,accountMappingVerified:false,syntheticOnly:true,postingAllowed:false},
   syntheticOnly:true,explicitScopeOnly:true,costOfSalesPosted:false,postingAllowed:false,stockChanged:false};
  let data=x;const calls=[];const api=createArchiveQaClient({origin,base,fetcher:async(url,options)=>{calls.push({url,options});return {ok:true,json:async()=>({data})};}});
  assert.deepEqual(await api.commercialReturn(1,2,3),x);
  assert.equal(calls[0].url,base+"/companies/1/demo/archive-evidence/adjustment_document/2/receivable/3/return-evidence");
  assert.equal(calls[0].options.method,"GET");assert.equal(calls[0].options.body,undefined);
  await assert.rejects(api.commercialReturn(1,2,-1));assert.equal(calls.length,1);
- for(const bad of [{companyId:2},{itemId:4},{stockValueScale:100},{costOfSalesPosted:true},{netRestoredCostValue:0},{stockLines:[row,row]},{stockLines:[{...row,compensatedPieces:2}]},{grossCorrectionCents:33557}]){
+ for(const bad of [{companyId:2},{itemId:4},{stockValueScale:100},{costOfSalesPosted:true},{netRestoredCostValue:0},{stockLines:[row,row]},{stockLines:[{...row,compensatedPieces:2}]},{grossCorrectionCents:33557},{costProjection:{...x.costProjection,receiptCents:3}},{costProjection:{...x.costProjection,postingAllowed:true}},{costProjection:{...x.costProjection,receiptLines:[]}}]){
   data={...x,...bad};await assert.rejects(api.commercialReturn(1,2,3));
  }
- data={...x,compensation:{journalId:11,date:"2026-11-18",snapshot},stockCompensationSnapshot:snapshot,netReceivableReductionCents:0,netRestoredCostValue:0,stockLines:[{...row,compensatedPieces:2,netRestoredCostValue:0}]};
+ data={...x,compensation:{journalId:11,date:"2026-11-18",snapshot},stockCompensationSnapshot:snapshot,netReceivableReductionCents:0,netRestoredCostValue:0,stockLines:[{...row,compensatedPieces:2,netRestoredCostValue:0}],costProjection:{...x.costProjection,compensated:true,netStockIncreaseCents:0,netRoundingResidualValue:0,compensationLines:x.costProjection.receiptLines.map(l=>({role:l.role,debitCents:l.creditCents,creditCents:l.debitCents}))}};
  assert.equal((await api.commercialReturn(1,2,3)).netRestoredCostValue,0);
 });

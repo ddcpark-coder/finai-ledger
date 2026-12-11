@@ -104,6 +104,14 @@ export default function ArchiveQaPanel({companyId}){
     <tr><th colSpan={3}>Skupaj</th><th>{(result.restoredOriginalCostValue/result.stockValueScale).toFixed(8)}</th><th>{(result.netRestoredCostValue/result.stockValueScale).toFixed(8)}</th></tr>
    </tbody></table></div>
    {result.compensation&&<p>Kompenzacijska temeljnica #{result.compensation.journalId} · {result.compensation.date}</p>}
+   <div style={{marginTop:10,padding:10,border:"1px solid var(--line)",borderRadius:8}}>
+    <strong>Predlog stroškovne temeljnice · brez knjiženja</strong>
+    <p>Neto predlagano povečanje zaloge {(result.costProjection.netStockIncreaseCents/100).toFixed(2)} EUR · ostanek zaokroževanja {(result.costProjection.netRoundingResidualValue/100000000).toFixed(8)} EUR.</p>
+    <div style={{overflowX:"auto"}}><table style={{width:"100%",fontSize:12,textAlign:"left"}}><thead><tr><th>Dogodek / vrsta konta</th><th>Debet EUR</th><th>Kredit EUR</th></tr></thead><tbody>
+     {[["Vračilo",result.costProjection.receiptLines],["Kompenzacija",result.costProjection.compensationLines]].flatMap(([event,lines])=>lines.map(l=><tr key={event+l.role}><td>{event} · {l.role==="inventory_stock"?"Zaloga":"Nabavna vrednost prodanega blaga"}</td><td>{(l.debitCents/100).toFixed(2)}</td><td>{(l.creditCents/100).toFixed(2)}</td></tr>))}
+    </tbody></table></div>
+    <p style={{fontSize:12,color:"var(--muted)"}}>Le posamezno vračilo. Prvotna stroškovna knjižba in kontna shema še nista potrjeni; predlog ni knjižljiv.</p>
+   </div>
    <p style={{fontSize:12,color:"var(--muted)"}}>Izvorna vrednost zaloge ni prodajna cena. Sintetična zgodovinska evidenca, ne trenutno stanje fizične zaloge. Brez knjiženja nabavne vrednosti prodanega blaga.</p>
   </div>}
   {result?.correctionMovements&&result.companyId===Number(companyId)&&<div role="status" style={{marginTop:12}}>

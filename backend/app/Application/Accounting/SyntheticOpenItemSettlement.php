@@ -1921,6 +1921,7 @@ final class SyntheticOpenItemSettlement
                 'stockCompensationSnapshot'=>$inverse['snapshot']??null,'stockLines'=>$lines,
                 'stockValueScale'=>100000000,'restoredOriginalCostValue'=>$value,
                 'netRestoredCostValue'=>$comp===null?$value:0,'syntheticOnly'=>true,'explicitScopeOnly'=>true,
+                'costProjection'=>\App\Domain\Inventory\ReturnCostJournalProjection::project($value,$comp!==null),
                 'costOfSalesPosted'=>false,'postingAllowed'=>false,'stockChanged'=>false];
             return $body+['snapshot'=>$this->hash($body)];
         });
