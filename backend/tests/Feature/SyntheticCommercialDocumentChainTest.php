@@ -1099,6 +1099,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
 
     public function test_production_reservation_and_atomic_completion_with_scrap_and_actual_cost(): void
     {
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-02 09:00:00'));
         $this->artisan('migrate',['--path'=>'database/migrations/2026_11_03_000016_create_inventory_tables.php','--force'=>true])->assertExitCode(0);
         config(['finai.synthetic_warehouse_transfer_enabled'=>true,'finai.synthetic_persistent_valuation_enabled'=>true]);
         $this->artisan('migrate',['--path'=>'tests/fixtures/valuation-migrations/2026_12_02_000001_create_qa_valuation_tables.php','--force'=>true])->assertExitCode(0);
@@ -1145,7 +1146,9 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $s->qaProductionComplete(...[...$ca,'approve',$c['snapshot']]);
         $changed=$complete;$changed[5]=1100;
         $this->denied(fn()=>$s->qaProductionComplete(...[...$changed,'apply',$c['snapshot']]));
-        $done=$s->qaProductionComplete(...[...$complete,'apply',$c['snapshot']]);
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-03 10:15:00'));
+        try {$done=$s->qaProductionComplete(...[...$complete,'apply',$c['snapshot']]);}
+        finally {$this->travelBack();}
         $this->assertSame('production_completed',$done['status']);
         $this->assertTrue($s->qaProductionComplete(...[...$complete,'apply',$c['snapshot']])['replayed']);
         $v=$s->qaAvailability($company->id,$writer->id,$a,$warehouse,$location);
@@ -1187,6 +1190,24 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame(['debitCents'=>15100,'creditCents'=>15100],$mapped['totalsByRole']['work_in_progress']);
         $this->assertSame(['debitCents'=>15100,'creditCents'=>0],$mapped['totalsByRole']['finished_goods']);
         $this->assertSame($mapped,$s->qaProductionMappedJournalPreview(...$mappedArgs));
+        $datedArgs=$mappedArgs;$datedArgs[6]='2026-12-10';$datedArgs[]=true;
+        $dated=$s->qaProductionMappedJournalPreview(...$datedArgs);
+        $this->assertTrue($dated['recordedExecutionDatesVerified']);
+        $this->assertFalse($dated['sourceDatesVerified']);
+        $this->assertFalse($dated['postingAllowed']);
+        $this->assertSame('2026-12-03',$dated['events'][0]['calendar']['proposedDate']);
+        $this->assertSame('2026-12-03 10:15:00',$dated['events'][0]['recordedExecution']['auditRecordedAt']);
+        $this->assertSame($c['snapshot'],$dated['events'][0]['recordedExecution']['sourceSnapshot']);
+        $this->assertSame($mapped['totalsByRole'],$dated['totalsByRole']);
+        $this->assertSame($dated,$s->qaProductionMappedJournalPreview(...$datedArgs));
+        $audit=DB::table('audit_logs')->where('company_id',$company->id)->where('entity_id',$ref)
+            ->where('event_type','synthetic_inventory.production_completed')->first();
+        DB::table('audit_logs')->where('id',$audit->id)->update(['created_at'=>'2026-11-30 10:15:00']);
+        $this->denied(fn()=>$s->qaProductionMappedJournalPreview(...$datedArgs));
+        DB::table('audit_logs')->where('id',$audit->id)->update(['created_at'=>$audit->created_at,'metadata'=>json_encode(['snapshot'=>str_repeat('0',64)])]);
+        $this->denied(fn()=>$s->qaProductionMappedJournalPreview(...$datedArgs));
+        DB::table('audit_logs')->where('id',$audit->id)->update(['metadata'=>$audit->metadata]);
+        $this->assertSame($dated,$s->qaProductionMappedJournalPreview(...$datedArgs));
         $bad=$mappedArgs;$bad[3]['finished_goods']=$mapping['material_stock'];
         $this->denied(fn()=>$s->qaProductionMappedJournalPreview(...$bad));
         $bad=$mappedArgs;$bad[3]['finished_goods']=$mapping['labor_absorption'];
