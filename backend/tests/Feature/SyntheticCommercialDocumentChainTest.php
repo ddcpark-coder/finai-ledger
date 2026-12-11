@@ -2249,6 +2249,18 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $compensator=$this->actor($company,'correction-compensator',['quotes.read','orders.read','invoices.read','invoices.write',
             'invoices.approve','ledger.post','inventory.read','inventory.write','inventory.approve']);
         [$creditEvent,$returnEvent]=$correctionEvents;
+        $returnEvidence=$settlement->commercialReturnEvidence($c,$compensator->id,$item,$returnEvent);
+        $this->assertSame(-33557,$returnEvidence['grossCorrectionCents']);
+        $this->assertSame(33557,$returnEvidence['netReceivableReductionCents']);
+        $this->assertSame(12348130000,$returnEvidence['netRestoredCostValue']);
+        $this->assertSame(100000000,$returnEvidence['stockValueScale']);
+        $this->assertSame([2,1],array_column($returnEvidence['stockLines'],'returnedPieces'));
+        $this->assertSame([0,0],array_column($returnEvidence['stockLines'],'compensatedPieces'));
+        $this->assertFalse($returnEvidence['costOfSalesPosted']);
+        $this->assertSame($previewReturn['snapshot'],$returnEvidence['returnSnapshot']);
+        $this->denied(fn()=>$settlement->commercialReturnEvidence($c,$reviewer->id,$item,$returnEvent));
+        $this->denied(fn()=>$settlement->commercialReturnEvidence($c,$outsider->id,$item,$returnEvent));
+        $this->denied(fn()=>$settlement->commercialReturnEvidence($c,$compensator->id,$item,$creditEvent));
         $taxReviewer=$this->actor($company,'commercial-tax-reviewer',['quotes.read','invoices.read','ledger.post','bank.read','tax.read','tax.prepare']);
         $taxArgs=[$c,$taxReviewer->id,$item,$advanceEvent,$bank,'SYN-BTX-6301','2026-11-01','2026-11-30'];
         $tax=$settlement->commercialTaxEvidence(...$taxArgs);
@@ -2313,6 +2325,13 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $returnDone=$this->postJson($compUrl,['snapshot'=>$return['snapshot'],'confirmed'=>true])->assertOk()->json('data');
         $this->assertTrue($returnDone['applied']);
         $this->assertSame(67111,$settlement->ageing($c,$reviewer->id,[$item],'2026-11-30')['rows'][0]['remainingCents']);
+        $afterReturn=$settlement->commercialReturnEvidence($c,$compensator->id,$item,$returnEvent);
+        $this->assertSame(0,$afterReturn['netReceivableReductionCents']);
+        $this->assertSame(0,$afterReturn['netRestoredCostValue']);
+        $this->assertSame([2,1],array_column($afterReturn['stockLines'],'compensatedPieces'));
+        $this->assertSame($returnDone['journalId'],$afterReturn['compensation']['journalId']);
+        $this->assertSame($returnEvidence['returnSnapshot'],$afterReturn['returnSnapshot']);
+        $this->assertNotSame($returnEvidence['snapshot'],$afterReturn['snapshot']);
         $afterTax=$settlement->commercialTaxEvidence(...$taxArgs);
         $this->assertSame(['netCents'=>0,'taxCents'=>0,'grossCents'=>0],$afterTax['correctionTotals']);
         $this->assertSame(['credit','return','compensation','compensation'],array_column($afterTax['correctionMovements'],'kind'));
@@ -2330,6 +2349,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         DB::table('journal_entries')->where('journal_id',$returnDone['journalId'])->where('line_no',1)->update(['credit'=>0]);
         $this->denied(fn()=>$settlement->ageing($c,$reviewer->id,[$item],'2026-11-30'));
         $this->denied(fn()=>$settlement->commercialTaxEvidence(...$taxArgs));
+        $this->denied(fn()=>$settlement->commercialReturnEvidence($c,$compensator->id,$item,$returnEvent));
 
         DB::table('delivery_note_lines')->where('delivery_note_id',$d['documentId'])->where('line_no',1)->update(['quantity'=>4]);
         $this->denied(fn()=>$plans->plan($c,$a,'issued_invoice',$iid,'SYN-PLAN-6',$recurring));

@@ -1868,6 +1868,64 @@ final class SyntheticOpenItemSettlement
         });
     }
 
+    /**
+     * Reconcile one managed return across financial and original-cost stock
+     * evidence. Never treat selling price as stock value or post cost of sales.
+     */
+    public function commercialReturnEvidence(int $company,int $actor,int $itemId,int $eventId): array
+    {
+        $this->require(\App\Application\CRM\CrmQaDatabase::allowed() && $itemId>0 && $eventId>0 &&
+            config('finai.synthetic_commercial_adjustment_plans_enabled',false));
+        return $this->transaction($company,$actor,function() use($company,$actor,$itemId,$eventId) {
+            $item=$this->item($company,$itemId);
+            $target=$this->correctionTarget($company,$actor,$item,$eventId,false);
+            $this->require($target['adjustmentKind']==='return');
+            $history=$this->correctionHistory($company,$item);
+            $matches=array_values(array_filter($history['details'],fn($r)=>$r['eventId']===$eventId));
+            $this->require(count($matches)===1);
+            $detail=$matches[0];
+            $stock=app(\App\Application\Inventory\SyntheticWarehouseTransfer::class);
+            $receipt=$stock->qaReturnReceipt($company,$actor,$eventId,'preview',null,true);
+            $source=$receipt['input']['source'];
+            $this->require($receipt['status']==='applied' && $receipt['companyId']===$company &&
+                $source['eventId']===$eventId && $source['invoiceId']===$target['invoiceId'] &&
+                $source['adjustmentFingerprint']===$target['adjustmentFingerprint'] &&
+                $source['date']===$target['effectiveDate'] && $detail['journalId']===$target['adjustmentJournalId']);
+            $comp=$detail['reversal'];$inverse=null;
+            if ($comp!==null) {
+                $inverse=$stock->qaReturnCompensationPlan($company,$actor,$eventId,false);
+                $this->require($inverse['returnSnapshot']===$receipt['snapshot'] &&
+                    $inverse['deliveryId']===$source['deliveryId'] && count($inverse['lines'])===count($receipt['lines']));
+                foreach ($receipt['lines'] as $i=>$line) {
+                    $l=$inverse['lines'][$i];
+                    $this->require($l['product']===$line['product'] && $l['quantity']===$line['quantity'] &&
+                        $l['movementValue']===$line['movementValue']);
+                }
+            }
+            $lines=[];$value=0;
+            foreach ($receipt['lines'] as $l) {
+                $this->require(is_int($l['movementValue']) && $l['movementValue']>=0 &&
+                    $value<=PHP_INT_MAX-$l['movementValue']);
+                $value+=$l['movementValue'];
+                $lines[]=['lineNo'=>$l['lineNo'],'productId'=>$l['product'],'warehouseId'=>$l['before']['warehouseId'],
+                    'locationId'=>$l['before']['locationId'],'returnedPieces'=>$l['quantity'],
+                    'compensatedPieces'=>$comp===null?0:$l['quantity'],'originalCostValue'=>$l['movementValue'],
+                    'netRestoredCostValue'=>$comp===null?$l['movementValue']:0];
+            }
+            $body=['companyId'=>$company,'itemId'=>$itemId,'eventId'=>$eventId,'invoiceId'=>$target['invoiceId'],
+                'deliveryId'=>$source['deliveryId'],'date'=>$target['effectiveDate'],
+                'correctionJournalId'=>$target['adjustmentJournalId'],'correctionSnapshot'=>$detail['snapshot'],
+                'compensation'=>$comp,'grossCorrectionCents'=>-$target['amountCents'],
+                'netReceivableReductionCents'=>$comp===null?$target['amountCents']:0,
+                'issueSnapshot'=>$source['issueSnapshot'],'returnSnapshot'=>$receipt['snapshot'],
+                'stockCompensationSnapshot'=>$inverse['snapshot']??null,'stockLines'=>$lines,
+                'stockValueScale'=>100000000,'restoredOriginalCostValue'=>$value,
+                'netRestoredCostValue'=>$comp===null?$value:0,'syntheticOnly'=>true,'explicitScopeOnly'=>true,
+                'costOfSalesPosted'=>false,'postingAllowed'=>false,'stockChanged'=>false];
+            return $body+['snapshot'=>$this->hash($body)];
+        });
+    }
+
     /** Full correction compensation in one isolated transaction, with exact stock inverse for a return. */
     public function compensateCorrection(int $company,int $actor,int $itemId,int $eventId,string $date,
         string $action='preview',?string $expected=null): array
