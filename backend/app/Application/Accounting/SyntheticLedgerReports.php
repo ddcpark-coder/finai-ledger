@@ -63,7 +63,7 @@ final class SyntheticLedgerReports
             'closingDebitCents'=>0,'closingCreditCents'=>0];
     }
 
-    private function journal(int $company,object $j,array $accounts,array $periods): array
+    private function journal(int $company,object $j,array $accounts,array $periods,array $productionProofs): array
     {
         $date=$this->date($j->posting_date);$p=$periods[(int)$j->accounting_period_id]??null;
         $this->require($p!==null && $date>=$p->starts_on && $date<=$p->ends_on &&
@@ -72,7 +72,9 @@ final class SyntheticLedgerReports
             in_array($j->description,['Synthetic isolated ledger journal','Synthetic isolated VAT journal',
                 'STORNO: Synthetic isolated ledger journal','STORNO: Synthetic isolated VAT journal'],true)) ||
             ((bool)preg_match('/^SYN-(?:INV|PAY)-[1-9][0-9]{0,11}$/D',$j->number) &&
-                $j->description==='Synthetic isolated journal' && $j->status==='posted' && $j->reversal_of_id===null)));
+                $j->description==='Synthetic isolated journal' && $j->status==='posted' && $j->reversal_of_id===null) ||
+            (isset($productionProofs[(int)$j->id]) && preg_match('/^SYN-PROD-[0-9]{1,12}-[1-9][0-9]{0,2}$/D',$j->number)===1 &&
+                $j->description==='Synthetic production cost journal' && $j->status==='posted' && $j->reversal_of_id===null)));
         $raw=DB::table('journal_entries')->where('journal_id',$j->id)->orderBy('line_no')->limit(101)->get();
         $this->require($raw->count()>=2 && $raw->count()<=100);
         foreach ($raw as $l) {$this->money($l->debit);$this->money($l->credit);}
@@ -154,6 +156,31 @@ final class SyntheticLedgerReports
                 ->orWhereBetween('posting_date',[$year->starts_on,$year->ends_on]))
                 ->orderBy('posting_date')->orderBy('id')->limit(201)->get();
             $this->require($js->count()<=200);
+            // A balanced production journal is insufficient: require its full
+            // source/approval/audit proof, even when every linked journal vanished.
+            $productionProofs=[];
+            $records=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_production_ledger')
+                ->where('event_type','synthetic_production.ledger_posted')->limit(201)->get();
+            $this->require($records->count()<=200);
+            $refs=[];
+            foreach ($records as $record) {
+                $m=json_decode($record->metadata,true,64,JSON_THROW_ON_ERROR);
+                $y=$m['plan']['calendar']['yearId']??null;
+                $this->require(is_int($y) && $y>0);
+                if ($y!==$yearId) continue;
+                $ref=(string)$record->entity_id;
+                $this->require(!isset($refs[$ref]));
+                $refs[$ref]=true;
+                $proof=app(\App\Application\Inventory\SyntheticWarehouseTransfer::class)->qaReadPostedProduction($company,$actor,$ref);
+                $this->require($proof['fiscalYearId']===$yearId && $proof['readOnly']===true);
+                foreach ($proof['events'] as $event) {
+                    $id=$event['journalId'];
+                    if ($id===null) continue;
+                    $this->require(!isset($productionProofs[$id]));
+                    $productionProofs[$id]=['reference'=>$ref,'planSnapshot'=>$proof['planSnapshot'],
+                        'sourceEventId'=>$event['sourceEventId'],'proposalId'=>$event['proposalId']];
+                }
+            }
             $journals=[];$drafts=0;$lineCount=0;
             foreach ($js as $j) {
                 $this->require((int)$j->fiscal_year_id===$yearId && isset($periods[(int)$j->accounting_period_id]) &&
@@ -165,10 +192,12 @@ final class SyntheticLedgerReports
                     continue;
                 }
                 $this->require(in_array($j->status,['posted','reversed'],true));
-                $r=$this->journal($company,$j,$accounts,$periods);
+                $r=$this->journal($company,$j,$accounts,$periods,$productionProofs);
+                if (isset($productionProofs[(int)$j->id])) $r['productionEvidence']=$productionProofs[(int)$j->id];
                 $lineCount+=count($r['lines']);$this->require($lineCount<=5000);
                 $journals[$r['journalId']]=$r;
             }
+            $this->require(array_diff_key($productionProofs,$journals)===[]);
             $this->verifyReversals($journals);
             $history=[];$cards=[];$running=[];
             foreach ($accounts as $id=>$unused) {$cards[$id]=[];$running[$id]=0;}

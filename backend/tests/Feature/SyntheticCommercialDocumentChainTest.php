@@ -1103,7 +1103,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->artisan('migrate',['--path'=>'database/migrations/2026_11_03_000016_create_inventory_tables.php','--force'=>true])->assertExitCode(0);
         config(['finai.synthetic_warehouse_transfer_enabled'=>true,'finai.synthetic_persistent_valuation_enabled'=>true]);
         $this->artisan('migrate',['--path'=>'tests/fixtures/valuation-migrations/2026_12_02_000001_create_qa_valuation_tables.php','--force'=>true])->assertExitCode(0);
-        $company=Company::create(['name'=>'Synthetic execution','active'=>true]);
+        $company=Company::create(['name'=>'Synthetic ledger report 301','active'=>true]);
         $other=Company::create(['name'=>'Synthetic other execution','active'=>true]);
         $writer=$this->actor($company,'execution-writer',['projects.write','projects.read','inventory.read','inventory.write',\App\Domain\Identity\Permission::LedgerPost->value]);
         $approver=$this->actor($company,'execution-approver',['projects.approve','inventory.read']);
@@ -1177,6 +1177,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
                 'name'=>'Synthetic account '.$code,'type'=>$type]);
         }
         $year=DB::table('fiscal_years')->insertGetId(['company_id'=>$company->id,'year'=>2026,'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31','status'=>'open']);
+        DB::table('accounting_periods')->insert(['fiscal_year_id'=>$year,'period_no'=>1,'starts_on'=>'2026-01-01','ends_on'=>'2026-11-30','status'=>'open']);
         $period=DB::table('accounting_periods')->insertGetId(['fiscal_year_id'=>$year,'period_no'=>12,'starts_on'=>'2026-12-01','ends_on'=>'2026-12-31','status'=>'open']);
         $mappedArgs=[$company->id,$writer->id,$ref,$mapping,$year,$period,'2026-12-03'];
         $mapped=$s->qaProductionMappedJournalPreview(...$mappedArgs);
@@ -1257,9 +1258,38 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertDatabaseCount('journals',1);
         $this->assertTrue($s->qaPostCompletedProduction(...$postArgs)['replayed']);
         $this->assertDatabaseCount('journals',1);
+        config(['finai.synthetic_ledger_reports_enabled'=>true]);
+        $reader=$this->actor($company,'execution-ledger-reader',['ledger.read','projects.read','inventory.read']);
+        $readArgs=[$company->id,$reader->id,$ref];
+        $proof=$s->qaReadPostedProduction(...$readArgs);
+        $this->assertTrue($proof['readOnly']);$this->assertFalse($proof['postingAllowed']);
+        $this->assertSame($posted['events'],$proof['events']);
+        $this->denied(fn()=>$s->qaReadPostedProduction($company->id,$reader->id,'SYN-VAL-WO-302'));
+        $this->denied(fn()=>$s->qaReadPostedProduction($other->id,$reader->id,$ref));
+        $reports=app(\App\Application\Accounting\SyntheticLedgerReports::class);
+        $reportArgs=[$company->id,$reader->id,$year,'2026-12-01','2026-12-31'];
+        $report=$reports->preview(...$reportArgs);
+        $this->assertSame(30200,$report['totals']['periodDebitCents']);
+        $this->assertSame(30200,$report['totals']['periodCreditCents']);
+        $this->assertSame(0,$report['balanceSheetControl']['differenceCents']);
+        $this->assertSame($posted['events'][0]['sourceEventId'],$report['journalHistory'][0]['productionEvidence']['sourceEventId']);
+        $card=$reports->accountCard(...[...$reportArgs,$mapping['work_in_progress'],$report['snapshot']]);
+        $this->assertSame(15100,$card['account']['periodDebitCents']);
+        $this->assertSame(15100,$card['account']['periodCreditCents']);
+        $this->assertSame(0,$card['account']['closingDebitCents']);
+        $this->assertSame($report,$reports->preview(...$reportArgs));
+        $this->assertDatabaseCount('journals',1);
+        $audit=DB::table('audit_logs')->where('company_id',$company->id)->where('entity_type','synthetic_production_ledger')->first();
+        DB::table('audit_logs')->where('id',$audit->id)->update(['event_type'=>'synthetic_production.invalid']);
+        $this->denied(fn()=>$s->qaReadPostedProduction(...$readArgs));
+        $this->denied(fn()=>$reports->preview(...$reportArgs));
+        DB::table('audit_logs')->where('id',$audit->id)->update(['event_type'=>$audit->event_type]);
+        $this->assertDatabaseCount('journals',1);
         $this->denied(fn()=>app(\App\Application\Accounting\ReverseJournal::class)->execute($jid,$poster->id,'SYN-GL-REV-301','2026-12-10'));
         DB::table('journal_entries')->where('journal_id',$jid)->where('line_no',1)->update(['debit'=>0]);
         $this->denied(fn()=>$s->qaPostCompletedProduction(...$postArgs));
+        $this->denied(fn()=>$s->qaReadPostedProduction(...$readArgs));
+        $this->denied(fn()=>$reports->preview(...$reportArgs));
         $this->assertDatabaseCount('journals',1);
         $this->assertDatabaseCount('inventory_movements',0);
     }

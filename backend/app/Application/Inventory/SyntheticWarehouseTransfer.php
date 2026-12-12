@@ -1823,10 +1823,48 @@ final class SyntheticWarehouseTransfer
     public function qaPostCompletedProduction(int $company,int $actor,string $reference,array $mapping,
         int $yearId,int $periodId,string $date,string $expected): array
     {
+        return $this->completedProductionLedger($company,$actor,$reference,$mapping,$yearId,$periodId,$date,$expected,false);
+    }
+
+    /** Read-only proof, never creates a journal, even if the original audit is missing. */
+    public function qaReadPostedProduction(int $company,int $reader,string $reference): array
+    {
+        $this->qaGuard();
+        $this->require(DB::connection()->getDatabaseName()===':memory:' &&
+            preg_match('/^SYN-VAL-WO-[0-9]{1,12}$/D',$reference)===1);
+        return $this->transaction($company,$reader,'ledger.read',function() use($company,$reader,$reference) {
+            $this->guard($company,$reader,'projects.read');
+            $this->guard($company,$reader,'inventory.read');
+            $records=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_production_ledger')
+                ->where('entity_id',$reference)->where('event_type','synthetic_production.ledger_posted')->limit(2)->get();
+            $this->require($records->count()===1);
+            $record=$records->first();
+            $m=json_decode($record->metadata,true,64,JSON_THROW_ON_ERROR);
+            $p=$m['plan']??null;
+            $this->require(is_array($p) && ($p['companyId']??null)===$company && ($p['reference']??null)===$reference &&
+                is_array($p['mapping']??null) && is_array($p['calendar']??null) && is_string($p['snapshot']??null));
+            $calendar=$p['calendar'];$mapping=[];
+            $this->require(is_int($calendar['yearId']??null) && is_int($calendar['periodId']??null) &&
+                is_string($calendar['proposedDate']??null));
+            foreach ($p['mapping'] as $role=>$a) {
+                $this->require(is_array($a) && is_int($a['accountId']??null));
+                $mapping[$role]=$a['accountId'];
+            }
+            // Revalidate the original authorized poster, not the reader as a writer.
+            // The private verifier has an unconditional no-insert boundary.
+            $proof=$this->completedProductionLedger($company,(int)$record->actor_user_id,$reference,$mapping,
+                $calendar['yearId'],$calendar['periodId'],$calendar['proposedDate'],$p['snapshot'],true);
+            return $proof+['fiscalYearId'=>$calendar['yearId'],'readOnly'=>true,'postingAllowed'=>false];
+        });
+    }
+
+    private function completedProductionLedger(int $company,int $actor,string $reference,array $mapping,
+        int $yearId,int $periodId,string $date,string $expected,bool $verifyOnly): array
+    {
         $this->qaGuard();
         $this->require(DB::connection()->getDatabaseName()===':memory:' &&
             preg_match('/^[a-f0-9]{64}$/D',$expected)===1);
-        return $this->transaction($company,$actor,'projects.approve',function() use($company,$actor,$reference,$mapping,$yearId,$periodId,$date,$expected) {
+        return $this->transaction($company,$actor,'projects.approve',function() use($company,$actor,$reference,$mapping,$yearId,$periodId,$date,$expected,$verifyOnly) {
             $this->guard($company,$actor,'ledger.post');
             $plan=$this->qaProductionMappedJournalPreview($company,$actor,$reference,$mapping,$yearId,$periodId,$date,true);
             $order=$this->qaOperation($company,$reference);
@@ -1841,6 +1879,7 @@ final class SyntheticWarehouseTransfer
                 ->where('number','like',$prefix.'%')->orWhere('document_ref','like',$prefix.'%'))->limit(141)->get();
             $this->require($records->count()<=1 && $existing->count()<=140);
             $replay=$records->isNotEmpty();
+            $this->require(!$verifyOnly||$replay);
             if ($replay) {
                 $saved=$records->first();
                 $this->require((int)$saved->actor_user_id===$actor);
