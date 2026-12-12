@@ -47,6 +47,32 @@ final class LedgerPostingGuard
         return $period;
     }
 
+    /** Read-only synthetic report calendar; never authorizes posting. */
+    public static function historicalPeriod(int $companyId,int $yearId,int $periodId): object
+    {
+        if (!app()->environment('local','testing') ||
+            DB::connection()->getDriverName()!=='sqlite' || DB::connection()->getDatabaseName()!==':memory:') {
+            throw new \DomainException('Historical QA calendar is isolated only.');
+        }
+        $year=DB::table('fiscal_years')->where('id',$yearId)->where('company_id',$companyId)->first();
+        $p=DB::table('accounting_periods')->where('id',$periodId)->where('fiscal_year_id',$yearId)->first();
+        if (!$year || !$p || !in_array($year->status,['open','closed'],true) ||
+            !in_array($p->status,['open','closed','locked'],true) ||
+            $p->starts_on<$year->starts_on || $p->ends_on>$year->ends_on || $p->starts_on>$p->ends_on) {
+            throw new \DomainException('Invalid historical accounting calendar.');
+        }
+        if ($p->status==='locked') {
+            $audit=DB::table('audit_logs')->where('company_id',$companyId)->where('entity_type','accounting_period')
+                ->where('entity_id',(string)$periodId)->where('event_type','accounting_period.locked')->limit(2)->get();
+            if ($audit->count()!==1 || $p->locked_at===null || $p->locked_by===null ||
+                (int)$audit->first()->actor_user_id!==(int)$p->locked_by ||
+                json_decode($audit->first()->metadata,true,16,JSON_THROW_ON_ERROR)!==['period_no'=>(int)$p->period_no]) {
+                throw new \DomainException('Locked period audit is missing or invalid.');
+            }
+        }
+        return $p;
+    }
+
     public static function journalEntries(int $companyId, int $journalId): array
     {
         $entries = DB::table('journal_entries')
