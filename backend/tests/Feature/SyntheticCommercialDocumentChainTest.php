@@ -1279,6 +1279,34 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame(0,$card['account']['closingDebitCents']);
         $this->assertSame($report,$reports->preview(...$reportArgs));
         $this->assertDatabaseCount('journals',1);
+        // Current poster privileges are not a condition of historical evidence.
+        DB::table('company_user')->where('company_id',$company->id)->where('user_id',$poster->id)->update(['status'=>'inactive']);
+        $this->assertSame($proof,$s->qaReadPostedProduction(...$readArgs));
+        $this->assertSame($report,$reports->preview(...$reportArgs));
+        $this->denied(fn()=>$s->qaPostCompletedProduction(...$postArgs));
+        $this->denied(fn()=>$s->qaProductionMappedJournalPreview(...[...array_slice($postArgs,0,7),true]));
+        DB::table('company_user')->where('company_id',$company->id)->where('user_id',$poster->id)->update(['status'=>'active']);
+        // Real lock action creates its audit; reports must not reopen the period.
+        app(\App\Application\Accounting\LockAccountingPeriod::class)->execute($period,$poster->id);
+        $this->assertSame($proof,$s->qaReadPostedProduction(...$readArgs));
+        $this->assertSame($report,$reports->preview(...$reportArgs));
+        $this->denied(fn()=>$s->qaPostCompletedProduction(...$postArgs));
+        $this->assertDatabaseHas('accounting_periods',['id'=>$period,'status'=>'locked']);
+        $lockAudit=DB::table('audit_logs')->where('company_id',$company->id)->where('entity_type','accounting_period')
+            ->where('entity_id',(string)$period)->where('event_type','accounting_period.locked')->first();
+        DB::table('audit_logs')->where('id',$lockAudit->id)->update(['event_type'=>'accounting_period.invalid']);
+        $this->denied(fn()=>$s->qaReadPostedProduction(...$readArgs));
+        $this->denied(fn()=>$reports->preview(...$reportArgs));
+        DB::table('audit_logs')->where('id',$lockAudit->id)->update(['event_type'=>$lockAudit->event_type]);
+        DB::table('accounting_periods')->where('id',$period)->update(['status'=>'closed']);
+        DB::table('fiscal_years')->where('id',$year)->update(['status'=>'closed']);
+        $this->assertSame($report,$reports->preview(...$reportArgs));
+        $this->assertSame($proof,$s->qaReadPostedProduction(...$readArgs));
+        $this->denied(fn()=>$s->qaPostCompletedProduction(...$postArgs));
+        $this->assertDatabaseCount('journals',1);
+        // Restore test fixture for subsequent independent tamper checks.
+        DB::table('accounting_periods')->where('id',$period)->update(['status'=>'open','locked_at'=>null,'locked_by'=>null]);
+        DB::table('fiscal_years')->where('id',$year)->update(['status'=>'open']);
         $audit=DB::table('audit_logs')->where('company_id',$company->id)->where('entity_type','synthetic_production_ledger')->first();
         DB::table('audit_logs')->where('id',$audit->id)->update(['event_type'=>'synthetic_production.invalid']);
         $this->denied(fn()=>$s->qaReadPostedProduction(...$readArgs));

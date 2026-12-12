@@ -144,7 +144,8 @@ final class SyntheticLedgerReports
             $periods=[];$next=$year->starts_on;
             foreach ($ps as $p) {
                 $this->require($this->date($p->starts_on)===$next && $this->date($p->ends_on)>=$p->starts_on &&
-                    $p->ends_on<=$year->ends_on && in_array($p->status,['open','closed'],true));
+                    $p->ends_on<=$year->ends_on && in_array($p->status,['open','closed','locked'],true));
+                if ($p->status==='locked') LedgerPostingGuard::historicalPeriod($company,$yearId,(int)$p->id);
                 $next=(new \DateTimeImmutable($p->ends_on))->modify('+1 day')->format('Y-m-d');$periods[(int)$p->id]=$p;
             }
             $this->require($ps->last()->ends_on===$year->ends_on);
