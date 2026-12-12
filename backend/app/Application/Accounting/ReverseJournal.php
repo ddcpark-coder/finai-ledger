@@ -25,6 +25,12 @@ final class ReverseJournal
             }
 
             LedgerPostingGuard::requireWriter((int) $original->company_id, $userId);
+            if (str_starts_with($reversalNumber,'SYN-PROD-') ||
+                str_starts_with((string)$original->number,'SYN-PROD-') ||
+                str_starts_with((string)$original->document_ref,'SYN-PROD-') ||
+                $original->description==='Synthetic production cost journal') {
+                throw new \DomainException('Production QA journal reversal is not implemented.');
+            }
             // Reserved QA clearing requires its own current subledger evidence.
             $clearing=null;
             if (str_starts_with((string)$original->number,'SYN-ADV-CLR-') ||

@@ -14,6 +14,11 @@ final class PostJournal
                 throw new \DomainException('Only draft journals can be posted.');
             }
             LedgerPostingGuard::requireWriter((int) $journal->company_id, $userId);
+            if (str_starts_with((string)$journal->number,'SYN-PROD-') ||
+                str_starts_with((string)$journal->document_ref,'SYN-PROD-') ||
+                $journal->description==='Synthetic production cost journal') {
+                throw new \DomainException('Production QA journals require the dedicated completed-order workflow.');
+            }
             // Reserved purchase QA documents cannot bypass source and separation-of-duty checks.
             if (preg_match('/^SYN-INV-96[0-9]{10}$/D',(string)$journal->number) ||
                 str_starts_with((string)$journal->document_ref,'SYN-PUR-MATCH-') ||

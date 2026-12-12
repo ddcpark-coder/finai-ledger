@@ -1240,6 +1240,28 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame(20000,$s->qaAvailability($company->id,$writer->id,$a,$warehouse,$location)['available']);
         foreach (['inventory_balances','inventory_movements','inventory_reservations','journals'] as $table)
             $this->assertDatabaseCount($table,0);
+        $poster=$this->actor($company,'execution-ledger-poster',['projects.approve','projects.read','inventory.read','ledger.post']);
+        $postArgs=[$company->id,$poster->id,$ref,$mapping,$year,$period,'2026-12-10',$dated['snapshot']];
+        $bad=$postArgs;$bad[1]=$writer->id;
+        $this->denied(fn()=>$s->qaPostCompletedProduction(...$bad));
+        $bad=$postArgs;$bad[7]=str_repeat('0',64);
+        $this->denied(fn()=>$s->qaPostCompletedProduction(...$bad));
+        $this->assertDatabaseCount('journals',0);
+        $posted=$s->qaPostCompletedProduction(...$postArgs);
+        $this->assertTrue($posted['qaPosted']);$this->assertFalse($posted['realPostingAllowed']);
+        $this->assertFalse($posted['replayed']);$this->assertSame(0,$posted['wipCents']);
+        $this->assertSame($mapped['totalsByRole'],$posted['totalsByRole']);
+        $jid=$posted['events'][0]['journalId'];
+        $this->assertDatabaseHas('journals',['id'=>$jid,'number'=>'SYN-PROD-301-1','status'=>'posted',
+            'posting_date'=>'2026-12-03','posted_by'=>$poster->id]);
+        $this->assertDatabaseCount('journals',1);
+        $this->assertTrue($s->qaPostCompletedProduction(...$postArgs)['replayed']);
+        $this->assertDatabaseCount('journals',1);
+        $this->denied(fn()=>app(\App\Application\Accounting\ReverseJournal::class)->execute($jid,$poster->id,'SYN-GL-REV-301','2026-12-10'));
+        DB::table('journal_entries')->where('journal_id',$jid)->where('line_no',1)->update(['debit'=>0]);
+        $this->denied(fn()=>$s->qaPostCompletedProduction(...$postArgs));
+        $this->assertDatabaseCount('journals',1);
+        $this->assertDatabaseCount('inventory_movements',0);
     }
 
     public function test_staged_production_carries_exact_wip_and_protects_remaining_reservations(): void
