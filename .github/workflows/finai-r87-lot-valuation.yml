@@ -1,0 +1,28 @@
+name: FinAI R87 native LOT valuation conformance
+on:
+  pull_request:
+    paths:
+      - "desktop/windows/LotValuationQa.cs"
+      - "tests/fixtures/r87-lot-valuation.json"
+      - ".github/workflows/finai-r87-lot-valuation.yml"
+permissions:
+  contents: read
+jobs:
+  native-lot:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - shell: pwsh
+        run: |
+          dotnet publish desktop/windows/EIntegrator.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishTrimmed=false -o dist/r87-qa
+          if ($LASTEXITCODE -ne 0) { throw 'R87 native compilation failed' }
+          $exe = (Resolve-Path 'dist/r87-qa/EIntegrator.Desktop.exe').Path
+          $result = Start-Process -FilePath $exe -ArgumentList '--lot-valuation-self-test' -Wait -PassThru
+          if ($result.ExitCode -ne 0) { throw "FINAI_R87_WINDOWS_QA_FAILURE=$($result.ExitCode)" }
+          Write-Output 'FINAI_R87_WINDOWS_QA=PASS'

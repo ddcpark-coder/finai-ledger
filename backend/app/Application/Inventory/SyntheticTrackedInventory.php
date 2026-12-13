@@ -6,7 +6,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * Bounded, isolated QA tracked-stock vertical. Uses existing physical quantity
  * commands; append-only trace events bind each leg to the actual movement and
- * its audit. No hosted schema, public route, valuation or financial posting.
+ * its audit. Reconstructs net cost from complete priced trace histories.
+ * No hosted schema, public route or financial posting.
  */
 final class SyntheticTrackedInventory
 {
@@ -192,14 +193,74 @@ final class SyntheticTrackedInventory
         return ['state'=>$state,'kinds'=>$kinds,'serial'=>$serial,'last'=>$last,'events'=>$events,'seen'=>$seen];
     }
 
+    /**
+     * Reconstruct per-LOT/location cost from the verified movement history.
+     * Weighted average within each LOT/location; no second stock mutation.
+     * An unpriced positive adjustment or receipt makes the entire value
+     * evidence unavailable rather than assuming a zero purchase price.
+     */
+    private function valueHistory(array $events): ?array
+    {
+        if (!$events) return null;
+        $positions=[];$flows=[];$receipts=0;$issues=0;$adjustments=0;
+        foreach ($events as $e) {
+            $input=$e['input'];$code=$input['code'];$kind=$input['kind'];
+            $cost=null;$transfer=null;$delta=0;
+            if ($kind==='receipt') {
+                $source=$e['document']??null;
+                if ($source===null || $source['kind']!=='purchase_order') return null;
+                $cost=$source['items'][0]['unitCents']*100;
+            }
+            foreach ($e['legs'] as $leg) {
+                $key=$this->key($leg['place']);$n=$leg['units'];
+                $before=$positions[$code][$key]??\App\Domain\Inventory\StockValuation::state(0,0);
+                if ($n>0) {
+                    if ($kind==='receipt') {
+                        $v=\App\Domain\Inventory\StockValuation::receipt($before['quantity'],$before['value'],$n,$cost);
+                        $after=$v['after'];$amount=$v['receivedValue'];$receipts+=$amount;
+                    } elseif ($kind==='transfer' && $transfer!==null) {
+                        $amount=$transfer;
+                        $after=\App\Domain\Inventory\StockValuation::state($before['quantity']+$n,$before['value']+$amount);
+                        $transfer=null;
+                    } else return null;
+                    $delta+=$amount;
+                } else {
+                    $v=\App\Domain\Inventory\StockValuation::issue($before['quantity'],$before['value'],-$n);
+                    $after=$v['after'];$amount=$v['issuedValue'];$delta-=$amount;
+                    if ($kind==='transfer') {$this->need($transfer===null);$transfer=$amount;}
+                    elseif ($kind==='issue') $issues+=$amount;
+                    elseif ($kind==='count') $adjustments+=$amount;
+                    else $this->need(false);
+                }
+                $positions[$code][$key]=$after;
+            }
+            $this->need($transfer===null && ($kind!=='transfer'||$delta===0));
+            $this->need(is_int($receipts)&&is_int($issues)&&is_int($adjustments));
+            $flows[]=['reference'=>$e['reference'],'valueDelta'=>$delta];
+        }
+        $total=0;
+        foreach ($positions as $locations) foreach ($locations as $position) {
+            $total+=$position['value'];$this->need(is_int($total));
+        }
+        $this->need($total===$receipts-$issues-$adjustments);
+        return ['quantityScale'=>10000,'valueScale'=>100000000,'currency'=>'EUR',
+            'method'=>'weighted_average_per_lot_location','positions'=>$positions,'flows'=>$flows,
+            'receivedValue'=>$receipts,'issuedValue'=>$issues,'negativeAdjustmentValue'=>$adjustments,
+            'closingValue'=>$total,'financialPostingVerified'=>false];
+    }
+
     public function review(int $company,int $actor,int $product): array
     {
         return DB::transaction(function() use($company,$actor,$product) {
             $this->access($company,$actor,$product,'inventory.read');
             $h=$this->history($company,$actor,$product);
+            $value=$this->valueHistory($h['events']);
+            if ($value!==null) foreach ($h['state'] as $code=>$locations) foreach ($locations as $key=>$quantity)
+                $this->need(($value['positions'][$code][$key]['quantity']??0)===$quantity);
             $body=['companyId'=>$company,'productId'=>$product,'quantityScale'=>10000,
                 'positions'=>$h['state'],'tracking'=>$h['kinds'],'events'=>$h['events'],'lastEvent'=>$h['last'],
-                'syntheticOnly'=>true,'readOnly'=>true,'valuationVerified'=>false,'postingAllowed'=>false];
+                'syntheticOnly'=>true,'readOnly'=>true,'valuationVerified'=>$value!==null,'postingAllowed'=>false];
+            if ($value!==null) $body['valuation']=$value;
             return $body+['snapshot'=>$this->hash($body)];
         });
     }
@@ -244,6 +305,10 @@ final class SyntheticTrackedInventory
             $plan=['companyId'=>$company,'productId'=>$product,'actorId'=>$actor,'reference'=>$reference,
                 'previous'=>$h['last'],'input'=>$input,'legs'=>$legs];
             if ($source!==null) {$plan['document']=$source;$plan['approvalPolicy']=$policy;}
+            // A complete valued history cannot silently degrade into unpriced stock.
+            $priorValue=$this->valueHistory($h['events']);
+            $nextValue=$this->valueHistory([...$h['events'],$plan]);
+            if ($priorValue!==null) $this->need($nextValue!==null);
             $hash=$this->hash($plan);
             if ($action==='preview') return $plan+['snapshot'=>$hash,'syntheticOnly'=>true,'applied'=>false];
             $this->need(hash_equals($hash,$expected));
@@ -262,7 +327,8 @@ final class SyntheticTrackedInventory
                     'productId'=>$product,'traceReference'=>$reference,'traceSnapshot'=>$body['snapshot'],'source'=>$source],JSON_THROW_ON_ERROR),
                 'created_at'=>now()]);
             $checked=$this->history($company,$actor,$product);
-            $this->need($checked['last']===$body['snapshot']);
+            $this->need($checked['last']===$body['snapshot'] &&
+                $this->valueHistory($checked['events'])===$nextValue);
             return $body+['syntheticOnly'=>true,'applied'=>true];
         });
     }
