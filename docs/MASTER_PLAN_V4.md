@@ -32,3 +32,6 @@ Potrjenih ostaja 8/20. Meritve SP01 so omejene na sintetični tok.
 - P10 – en prevzem na LOT, rezervacije, drugi odobritelj in sintetični dnevnik. Odprti so večvrstični MRP, serije, kakovost, kooperanti, uskladitev s poslovno GL in prenosna obnova.
 - P11 – interni dogodki in RMA. Odprti so podpisani zunanji webhooki, sočasnost na ciljni bazi in preizkus pogodbe na napravah.
 - P12 – znesek strani in izvorni dogodki. Odprti so preverjanje v prijavljenem brskalniku, dostopnost ter povezava do uradnih dokumentov.
+
+### SP01 • drugi sklop
+Dodani so paketna rezervacija in odobritev, neodvisna rekonstrukcija LOT in knjižb, preverjanje tipov ter podpisan interni vhod za dogodke. Posebni testni shemi ostajata zunaj običajnih migracij. Preizkus brskalnika uporablja simuliran API. Za formalni sprejem ostajajo dejanski prijavljeni E2E, zunanji adapterji in preostala merila prvega sklopa.

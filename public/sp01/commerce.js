@@ -106,6 +106,10 @@ async function run(path, body, after = cursor) {
     companyId = company.id;
     byId('company').textContent = company.name + ' · ID ' + company.id;
     const api = '/api/companies/' + company.id + '/demo/sp01';
+    if (path === '/reconcile') {
+      const audit = await call(api + path);
+      receipt = 'Usklajeno · LOT ' + audit.lots + ' · premiki ' + audit.movements + ' · knjižbe ' + audit.entries;
+    }
     if (body) {
       const result = await call(api + path, body);
       receipt = path === '/receive' ? 'Prevzem zabeležen · ' + body.source : result.event_key + ' · ' + (result.status === 'processed' ? 'Obdelano.' : 'Neuspešno · ' + result.error_code);
@@ -123,7 +127,7 @@ async function run(path, body, after = cursor) {
     byId('net').textContent = '';
     const notices = {company:'Najprej izberite podjetje.',changed:'Podjetje se je spremenilo. Osvežite podatke.',
       401:'Prijavite se.',403:'Dostop zavrnjen.',404:'Preverite dostopnost testnega modula.',
-      409:'Konflikt dogodka. Preverite ključ in podatke.',422:'Preverite vnesene podatke.',429:'Počakajte pred ponovnim poskusom.'};
+      409:path === '/reconcile' ? 'Zaloga in knjižbe se ne ujemajo. Preverite izvorne premike.' : 'Konflikt dogodka. Preverite ključ in podatke.',422:'Preverite vnesene podatke.',429:'Počakajte pred ponovnim poskusom.'};
     byId('status').textContent = receipt + ' ' + (notices[error.message] || 'Preverite sejo in povezavo. Pred ponovitvijo osvežite stanje.');
     if (error.message === 'changed') { companyId = undefined; cursor = 0; }
   } finally {
@@ -141,5 +145,6 @@ form.onsubmit = event => {
     run('/receive',{source:event_key,...rest});
   } else run('/events',data);
 };
+byId('reconcile').onclick = () => run('/reconcile');
 byId('refresh').onclick = () => run();
 run();

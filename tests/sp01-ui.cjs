@@ -1,5 +1,5 @@
 // node tests/sp01-ui.cjs with Playwright and Chromium (set CHROMIUM_PATH if needed).
-const {chromium} = require('playwright');
+const {chromium} = require('playwright-core');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 (async () => {
@@ -18,6 +18,7 @@ const path = require('node:path');
       if (url === '/api/me/active-company') return send({id:company,name:'Demo'});
       if (url === '/sanctum/csrf-cookie') return route.fulfill({status:204,headers:{'set-cookie':'XSRF-TOKEN=demo%3D; Path=/'}});
       const api = '/api/companies/7/demo/sp01';
+      if (url === api+'/reconcile') return send({lots:2,movements:4,entries:6});
       if (url === api) return send({items,net_cents:items[0]?.signed_cents || 0,errors:[]});
       if (![api+'/events',api+'/retry'].includes(url)) return route.abort();
       assert.equal(req.headers()['x-xsrf-token'],'demo=');
@@ -40,6 +41,10 @@ const path = require('node:path');
     await page.getByText('Pošlji dogodek').click();
     await page.getByText('Ponovi P-1').click();
     await page.locator('#net').filter({hasText:'2,60'}).waitFor();
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.getByText('Preveri zalogo in knjižbe').click();
+    await page.getByText(/Usklajeno.*knjižbe 6/).waitFor();
+    await page.setViewportSize({width:1366,height:768});
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     company++;
     await page.getByText('Osveži podatke').click();

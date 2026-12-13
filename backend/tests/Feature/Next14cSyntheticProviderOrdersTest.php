@@ -519,10 +519,16 @@ final class Next14cSyntheticProviderOrdersTest extends TestCase
         $this->getJson($url)->assertForbidden();
         $this->actingAs($this->actor($company, 'reader', false));
         $this->postJson($url.'/events', [])->assertForbidden();
-        $this->actingAs($this->actor($company, 'writer', true));
+        $writer = $this->actor($company, 'writer', true);
+        $this->actingAs($writer);
         $line = ['sku'=>'BOX', 'lot'=>'L1', 'quantity'=>2, 'unit_cents'=>500];
         $this->postJson($url.'/receive', ['source'=>'GR1', 'unit_cents'=>200] + $line)->assertOk();
         $sale = ['channel'=>'pos', 'event_key'=>'POS1'] + $line;
+        foreach ([true, '2', 1.5, 0, -1, 10001, null] as $bad) {
+            $this->postJson($url.'/events', ['quantity'=>$bad] + $sale)->assertStatus(422);
+        }
+        $this->postJson($url.'/events', ['amount'=>1] + $sale)->assertStatus(422);
+        $this->assertDatabaseCount('sp01_events', 0);
         $this->postJson($url.'/events', $sale)->assertOk()->assertJsonPath('data.status','processed');
         $this->postJson($url.'/events', $sale)->assertOk();
         $this->getJson($url)->assertOk()->assertJsonPath('data.net_cents',1000)
@@ -531,6 +537,25 @@ final class Next14cSyntheticProviderOrdersTest extends TestCase
             'channel'=>'rma', 'event_key'=>'RET1', 'source_key'=>'POS1',
         ] + array_diff_key($line, ['lot'=>true]))->assertOk()->assertJsonPath('data.status','processed');
         $this->getJson($url)->assertOk()->assertJsonPath('data.net_cents',0);
+        $this->getJson($url.'/reconcile')->assertOk()->assertJsonPath('data.entries', 5);
+        $this->postJson($url.'/reserve', ['lines'=>[
+            ['source'=>'B1','sku'=>'BOX','lot'=>'L1','quantity'=>1,'total_cents'=>500],
+            ['source'=>'B2','sku'=>'BOX','lot'=>'L1','quantity'=>1,'total_cents'=>300],
+        ]])->assertOk();
+        $this->postJson($url.'/approve', ['sources'=>['B1','B2']])->assertStatus(409);
+        $this->actingAs($this->actor($company, 'second', true));
+        $this->postJson($url.'/approve', ['sources'=>['B1','B2']])->assertOk();
+        $this->getJson($url.'/reconcile')->assertOk()->assertJsonPath('data.entries', 9);
+        $this->actingAs($writer);
+        $payload = ['event_key'=>'W1','channel'=>'commerce','sku'=>'BOX','quantity'=>1,'unit_cents'=>1];
+        $key = random_bytes(32);
+        config()->set('finai.sp01_webhook_keys.'.$company->id, $key);
+        $time = (string) time();
+        $signature = hash_hmac('sha256', implode('.', [$company->id,$writer->id,$time,json_encode($payload)]), $key);
+        $headers = ['X-Sp01-Time'=>$time,'X-Sp01-Signature'=>$signature];
+        $this->postJson($url.'/webhook', $payload, $headers)->assertOk();
+        $this->postJson($url.'/webhook', ['quantity'=>2] + $payload, $headers)->assertStatus(409);
+        $this->getJson($url)->assertJsonPath('data.net_cents',1);
         config()->set('finai.synthetic_commerce_staging_enabled', false);
         $this->getJson($url)->assertNotFound();
     }

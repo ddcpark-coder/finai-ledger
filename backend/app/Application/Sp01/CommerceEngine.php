@@ -26,6 +26,30 @@ final class CommerceEngine
         return $value;
     }
 
+    /** Authenticated demo adapter. Sign the original bytes before parsing. */
+    public function webhook(int $companyId, int $actorId, string $timestamp,
+        string $signature, string $body): array
+    {
+        $this->guard($companyId, $actorId, 'orders.write');
+        $key = config('finai.sp01_webhook_keys.'.$companyId);
+        if (!is_string($key) || strlen($key) < 32 || strlen($body) > 4096 ||
+            !preg_match('/^[0-9]{10}$/D', $timestamp) ||
+            abs(now()->getTimestamp() - (int)$timestamp) > 300 ||
+            !preg_match('/^[a-f0-9]{64}$/D', $signature) ||
+            !hash_equals(hash_hmac('sha256', $companyId.'.'.$actorId.'.'.$timestamp.'.'.$body, $key), $signature)) {
+            throw new DomainException('Synthetic webhook denied.');
+        }
+        try {
+            $payload = json_decode($body, true, 8, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            throw new DomainException('Invalid synthetic webhook.');
+        }
+        if (!is_array($payload) || array_is_list($payload)) {
+            throw new DomainException('Invalid synthetic webhook.');
+        }
+        return $this->ingest($companyId, $actorId, $payload);
+    }
+
     public function ingest(int $companyId, int $actorId, array $input): array
     {
         $key = $this->token($input['event_key'] ?? null);
@@ -162,8 +186,20 @@ final class CommerceEngine
         $items = [];
         $net = 0;
         foreach ($rows->take(50) as $row) {
+            // Validate prior to arithmetic, including on drivers returning decimal strings.
+            if (!in_array($row->channel, ['commerce','pos','rma'], true) ||
+                !in_array($row->status, ['processed','failed'], true) ||
+                !preg_match('/^[1-9][0-9]{0,4}$/D', (string)$row->quantity) ||
+                !preg_match('/^[1-9][0-9]{0,8}$/D', (string)$row->unit_cents) ||
+                $row->quantity > 10000 || $row->unit_cents > 100000000 ||
+                ($row->lot !== null && $row->quantity * $row->unit_cents > 1000000000)) {
+                throw new DomainException('Invalid commerce evidence.');
+            }
             $amount = $row->status === 'processed'
                 ? $row->quantity * $row->unit_cents * ($row->channel === 'rma' ? -1 : 1) : 0;
+            if (!is_int($amount) || !is_int($net + $amount)) {
+                throw new DomainException('Commerce evidence overflow.');
+            }
             $net += $amount;
             $items[] = $this->receipt($row) + [
                 'id' => (int)$row->id, 'channel' => $row->channel, 'source_key' => $row->source_key,

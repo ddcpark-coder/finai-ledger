@@ -20,12 +20,18 @@ final class Sp01Controller extends Controller
         $action = $request->route()->getName();
         try {
             CompanyWorkflowAccess::requirePermission($companyId, $actor,
-                $action === 'sp01.report' ? 'orders.read' : 'orders.write');
+                in_array($action, ['sp01.report','sp01.reconcile'], true) ? 'orders.read' : 'orders.write');
         } catch (\DomainException) {
             abort(403);
         }
         $key = ['required', 'string', 'regex:/\A[A-Za-z0-9_-]{1,64}\z/'];
-        $input = $request->validate(match ($action) {
+        $rules = match ($action) {
+            'sp01.reconcile' => [],
+            'sp01.webhook' => [],
+            'sp01.reserve' => ['lines' => 'required|array|min:1|max:50',
+                'lines.*' => 'required|array:source,sku,lot,quantity,total_cents',
+                'lines.*.source' => $key, 'lines.*.sku' => $key, 'lines.*.lot' => $key],
+            'sp01.approve' => ['sources' => 'required|array|min:1|max:50', 'sources.*' => $key],
             'sp01.report' => ['after_id' => 'sometimes|integer|min:0'],
             'sp01.retry' => ['event_key' => $key],
             'sp01.receive' => ['source' => $key, 'sku' => $key, 'lot' => $key,
@@ -36,14 +42,23 @@ final class Sp01Controller extends Controller
                 'quantity' => 'required|integer|between:1,10000',
                 'unit_cents' => 'required|integer|between:1,100000000',
                 'lot' => ['sometimes', ...$key], 'source_key' => ['sometimes', ...$key]],
-        });
-        foreach (['quantity', 'unit_cents'] as $field) {
-            if (isset($input[$field])) {
-                $input[$field] = (int) $input[$field];
+        };
+        $input = [];
+        if ($action !== 'sp01.webhook') {
+            abort_if((bool) array_diff(array_keys($request->all()), array_keys($rules)), 422);
+            $input = $request->validate($rules);
+            foreach (['quantity', 'unit_cents'] as $field) {
+                abort_if(isset($input[$field]) && !is_int($input[$field]), 422);
             }
         }
         try {
             $data = match ($action) {
+                'sp01.webhook' => $engine->webhook($companyId, $actor,
+                    (string) $request->header('X-Sp01-Time'),
+                    (string) $request->header('X-Sp01-Signature'), $request->getContent()),
+                'sp01.reserve' => $ledger->reserveBatch($companyId, $actor, $input['lines']),
+                'sp01.approve' => $ledger->approveBatch($companyId, $actor, $input['sources']),
+                'sp01.reconcile' => $ledger->reconcile($companyId, $actor),
                 'sp01.report' => $engine->report($companyId, $actor, (int) ($input['after_id'] ?? 0)),
                 'sp01.events' => $engine->ingest($companyId, $actor, $input),
                 'sp01.retry' => $engine->retry($companyId, $actor, $input['event_key']),

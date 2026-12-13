@@ -133,4 +133,114 @@ final class StockLedger
             return (array) $docs->where('source', $source)->lockForUpdate()->first();
         });
     }
+
+    public function reserveBatch(int $companyId, int $actorId, array $lines): array
+    {
+        return $this->batch($lines, function ($line) use ($companyId, $actorId) {
+            if (! is_array($line) || ! is_string($line['source'] ?? null)
+                || ! is_string($line['sku'] ?? null) || ! is_string($line['lot'] ?? null)
+                || ! is_int($line['quantity'] ?? null) || ! is_int($line['total_cents'] ?? null)) {
+                throw new DomainException('Invalid reservation line.');
+            }
+            return $this->sell($companyId, $actorId, $line['source'], $line['sku'],
+                $line['lot'], $line['quantity'], $line['total_cents'], true);
+        });
+    }
+
+    public function approveBatch(int $companyId, int $actorId, array $sources): array
+    {
+        return $this->batch($sources, function ($source) use ($companyId, $actorId) {
+            if (! is_string($source)) {
+                throw new DomainException('Invalid approval source.');
+            }
+            return $this->approve($companyId, $actorId, $source);
+        });
+    }
+
+    private function batch(array $lines, callable $process): array
+    {
+        if (! array_is_list($lines) || ! $lines || count($lines) > 100) {
+            throw new DomainException('Expected one to 100 lines.');
+        }
+        return DB::transaction(fn () => array_map($process, $lines));
+    }
+
+    /** Rebuild lot balances and expected posting pairs from movements, without repairs. */
+    public function reconcile(int $companyId, int $actorId): array
+    {
+        if (! app()->environment('local', 'testing') ||
+            ! config('finai.synthetic_commerce_staging_enabled', false)) {
+            throw new DomainException('Synthetic ledger disabled.');
+        }
+        CompanyWorkflowAccess::requirePermission($companyId, $actorId, 'orders.read');
+        return DB::transaction(function () use ($companyId) {
+            DB::table('companies')->where('id', $companyId)->lockForUpdate()->first();
+            $read = fn ($table) => DB::table($table)->where('company_id', $companyId)
+                ->orderBy('id')->lockForUpdate()->get();
+            $check = static function (bool $valid): void {
+                if (! $valid) {
+                    throw new DomainException('Stock ledger reconciliation failed.');
+                }
+            };
+            $lots = $read('sp01_lots');
+            $docs = $read('sp01_movements');
+            $entries = $read('sp01_journal');
+            $balances = $pairs = $reversed = [];
+            foreach ($docs as $doc) {
+                $key = $doc->sku.'|'.$doc->lot;
+                $qty = (int) $doc->quantity;
+                $cost = (int) $doc->cost_cents;
+                $total = (int) $doc->total_cents;
+                $check($qty > 0 && $qty <= 1000000 && $cost > 0 && $total > 0);
+                $check(($doc->kind === 'return') === ($doc->original !== null));
+                if ($doc->kind === 'receipt') {
+                    $check(! isset($balances[$key]) && $cost === $total && $cost % $qty === 0
+                        && $doc->status === 'posted' && intdiv($cost, $qty) <= 1000000000);
+                    $balances[$key] = [$qty, 0, intdiv($cost, $qty)];
+                    $pairs[$doc->source]['inventory'] = ['payable', $cost];
+                    continue;
+                }
+                $check(isset($balances[$key]) && $cost === $qty * $balances[$key][2]
+                    && $total <= 1000000000);
+                if ($doc->kind === 'sale') {
+                    $check(in_array($doc->status, ['posted', 'reserved', 'reversed'], true));
+                    if ($doc->status === 'reserved') {
+                        $balances[$key][1] += $qty;
+                    } else {
+                        $balances[$key][0] -= $qty;
+                        $pairs[$doc->source] = ['receivable' => ['revenue', $total],
+                            'cost_of_sales' => ['inventory', $cost]];
+                        if ($doc->status === 'reversed') {
+                            $reversed[$doc->source] = [$key, $qty, $total];
+                        }
+                    }
+                } else {
+                    $check($doc->kind === 'return' && $doc->status === 'posted'
+                        && ($reversed[$doc->original] ?? null) === [$key, $qty, $total]);
+                    unset($reversed[$doc->original]);
+                    $balances[$key][0] += $qty;
+                    $pairs[$doc->source] = ['revenue' => ['receivable', $total],
+                        'inventory' => ['cost_of_sales', $cost]];
+                }
+                $check($balances[$key][0] >= $balances[$key][1]);
+            }
+            foreach ($lots as $lot) {
+                $key = $lot->sku.'|'.$lot->lot;
+                $check(($balances[$key] ?? null) === [(int) $lot->on_hand,
+                    (int) $lot->reserved, (int) $lot->unit_cost]);
+                unset($balances[$key]);
+            }
+            foreach ($entries as $entry) {
+                $check(($pairs[$entry->source][$entry->debit] ?? null)
+                    === [$entry->credit, (int) $entry->amount_cents]);
+                unset($pairs[$entry->source][$entry->debit]);
+                if (! $pairs[$entry->source]) {
+                    unset($pairs[$entry->source]);
+                }
+            }
+            $check(! $balances && ! $pairs && ! $reversed);
+            return ['lots' => $lots->count(), 'movements' => $docs->count(),
+                'entries' => $entries->count()];
+        });
+    }
 }

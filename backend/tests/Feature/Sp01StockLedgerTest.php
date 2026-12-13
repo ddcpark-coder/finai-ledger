@@ -93,4 +93,39 @@ final class Sp01StockLedgerTest extends TestCase
             'debit' => 'inventory', 'credit' => 'cost_of_sales', 'amount_cents' => 480]);
         $this->assertDatabaseCount('sp01_journal', 7);
     }
+
+    public function test_atomic_batches_and_independent_reconciliation(): void
+    {
+        $this->artisan('migrate', [
+            '--path' => 'database/sp01/2026_12_13_000001_create_sp01_stock_ledger.php',
+            '--force' => true,
+        ])->run();
+        config()->set('finai.synthetic_commerce_staging_enabled', true);
+        $company = Company::query()->create(['name' => 'Synthetic batch', 'active' => true]);
+        $c = $company->id;
+        $a = $this->actor($company, 'seller', true)->id;
+        $b = $this->actor($company, 'reviewer', true)->id;
+        $ledger = app(StockLedger::class);
+        $ledger->receive($c, $a, 'GR', 'P', 'L', 5, 120);
+        $line = ['sku' => 'P', 'lot' => 'L', 'quantity' => 3, 'total_cents' => 600];
+        $lines = [['source' => 'A'] + $line, ['source' => 'B'] + $line];
+        $this->denied(fn () => $ledger->reserveBatch($c, $a, $lines));
+        $this->assertDatabaseCount('sp01_movements', 1);
+        $lines[1]['quantity'] = 2;
+        $ledger->reserveBatch($c, $a, $lines);
+        $this->denied(fn () => $ledger->approveBatch($c, $b, ['A', 'unknown']));
+        $this->assertDatabaseHas('sp01_lots', ['on_hand' => 5, 'reserved' => 5]);
+        $this->assertSame(1, $ledger->reconcile($c, $a)['entries']);
+        $ledger->approveBatch($c, $b, ['A', 'B']);
+        $ledger->reverse($c, $b, 'A', 'RETURN');
+        $this->assertSame(['lots' => 1, 'movements' => 4, 'entries' => 7],
+            $ledger->reconcile($c, $a));
+        $lot = DB::table('sp01_lots')->where('company_id', $c);
+        $lot->update(['on_hand' => 2]);
+        $this->denied(fn () => $ledger->reconcile($c, $a));
+        $lot->update(['on_hand' => 3]);
+        DB::table('sp01_journal')->where('company_id', $c)->where('source', 'GR')
+            ->update(['amount_cents' => 601]);
+        $this->denied(fn () => $ledger->reconcile($c, $a));
+    }
 }

@@ -74,6 +74,32 @@ final class Sp01CommerceEngineTest extends TestCase
         }
     }
 
+    public function test_signed_webhook_binds_identity_time_and_original_bytes(): void
+    {
+        $company = $this->company('Synthetic Webhook');
+        $cid = $company->id;
+        $uid = $this->actor($company, 'sender', true)->id;
+        $engine = new CommerceEngine();
+        $key = bin2hex(random_bytes(32));
+        $body = '{"event_key":"W1","channel":"commerce","sku":"A","quantity":2,"unit_cents":135}';
+        $time = (string)now()->getTimestamp();
+        $sign = fn ($actor, $stamp) => hash_hmac('sha256', $cid.'.'.$actor.'.'.$stamp.'.'.$body, $key);
+        $signature = $sign($uid, $time);
+        $submit = fn () => $engine->webhook($cid, $uid, $time, $signature, $body);
+        $this->denied($submit);
+        config()->set('finai.sp01_webhook_keys.'.$cid, $key);
+        $expired = (string)((int)$time - 301);
+        $this->denied(fn () => $engine->webhook($cid, $uid, $expired, $sign($uid, $expired), $body));
+        $this->denied(fn () => $engine->webhook($cid, $uid, $time, $sign($uid+1, $time), $body));
+        $this->denied(fn () => $engine->webhook($cid, $uid, $time, $signature, $body.' '));
+        self::assertSame(0, DB::table('sp01_events')->count());
+        self::assertSame($submit(), $submit());
+        self::assertSame(1, DB::table('sp01_attempts')->count());
+        self::assertSame(270, $engine->report($cid, $uid)['net_cents']);
+        DB::table('sp01_events')->where('company_id', $cid)->update(['unit_cents' => 100000001]);
+        $this->denied(fn () => $engine->report($cid, $uid));
+    }
+
     public function test_source_linked_partial_return_replay_limits_and_isolation(): void
     {
         $company = $this->company('Synthetic A');
