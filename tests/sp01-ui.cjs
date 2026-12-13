@@ -11,7 +11,7 @@ const path = require('node:path');
     let company = 7;
     await page.route('**/*', async route => {
       const req = route.request();
-      const url = new URL(req.url).pathname;
+      const url = new URL(req.url()).pathname;
       const send = data => route.fulfill({json:{data}});
       if (/^\/sp01\/(index.html|commerce.js|screen.css)$/.test(url))
         return route.fulfill({path:path.join(__dirname,'../public',url)});

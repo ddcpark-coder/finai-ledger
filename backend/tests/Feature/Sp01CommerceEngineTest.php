@@ -155,4 +155,27 @@ final class Sp01CommerceEngineTest extends TestCase
         self::assertSame(5, DB::table('sp01_journal')->count());
         self::assertSame(0, $engine->report($cid, $uid)['net_cents']);
     }
+
+    public function test_maximum_page_value_and_one_cent_return_across_cursor(): void
+    {
+        $company = $this->company('Synthetic bounds');
+        $cid = $company->id;
+        $uid = $this->actor($company, 'bounds', true)->id;
+        $engine = new CommerceEngine();
+        $sale = ['channel'=>'commerce','sku'=>'P','quantity'=>10000,'unit_cents'=>100000000];
+        for ($i = 1; $i <= 50; $i++) {
+            $engine->ingest($cid, $uid, ['event_key'=>'MAX'.$i] + $sale);
+        }
+        $small = ['channel'=>'pos','sku'=>'P','quantity'=>3,'unit_cents'=>1];
+        $engine->ingest($cid, $uid, ['event_key'=>'MIN'] + $small);
+        $engine->ingest($cid, $uid, ['event_key'=>'REF','channel'=>'rma',
+            'quantity'=>1,'source_key'=>'MIN'] + $small);
+        $page = $engine->report($cid, $uid);
+        self::assertSame(50000000000000, $page['net_cents']);
+        self::assertCount(50, $page['items']);
+        $last = $engine->report($cid, $uid, $page['next_cursor']);
+        self::assertSame([3,-1], array_column($last['items'], 'signed_cents'));
+        self::assertSame(2, $last['net_cents']);
+        self::assertNull($last['next_cursor']);
+    }
 }
