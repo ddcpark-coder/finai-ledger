@@ -1042,7 +1042,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->artisan('migrate',['--path'=>'tests/fixtures/valuation-migrations/2026_12_02_000001_create_qa_valuation_tables.php','--force'=>true])->assertExitCode(0);
         $company=Company::create(['name'=>'Synthetic production','active'=>true]);
         $other=Company::create(['name'=>'Synthetic foreign production','active'=>true]);
-        $writer=$this->actor($company,'production-writer',['projects.write','inventory.read','inventory.write']);
+        $writer=$this->actor($company,'production-writer',['projects.write','projects.read','inventory.read','inventory.write']);
         $approver=$this->actor($company,'production-approver',['projects.approve','inventory.read']);
         $outsider=$this->actor($other,'production-outsider',['projects.write','projects.approve','inventory.read']);
         $unit=DB::table('units_of_measure')->insertGetId(['company_id'=>$company->id,'code'=>'SYN-KOS','name'=>'Synthetic unit']);
@@ -1078,6 +1078,24 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame(20000,$p['lines'][1]['required']);
         $this->assertSame(11600000000,$p['materialValue']);
         $this->assertSame(14600000000,$p['plannedTotalValue']);
+        $supplier=$this->partner($company);
+        DB::table('product_suppliers')->insert(['product_id'=>$a,'partner_id'=>$supplier,'preferred'=>true,'lead_time_days'=>5]);
+        $demand=fn($ref,$date,$qty)=>['reference'=>$ref,'dueDate'=>$date,'output'=>$output,'version'=>1,
+            'units'=>$qty,'warehouse'=>$warehouse,'location'=>$location,'mapping'=>$map];
+        $demands=[$demand('SYN-VAL-WO-91','2026-12-20',4),$demand('SYN-VAL-WO-90','2026-12-15',4)];
+        $mrp=$s->qaMaterialRequirements($company->id,$writer->id,$demands);
+        $this->assertSame('SYN-VAL-WO-90',$mrp['demands'][0]['reference']);
+        $material=array_column($mrp['materials'],null,'productId');
+        $this->assertSame(160000,$material[$a]['requiredUnits']);
+        $this->assertSame(100000,$material[$a]['allocatedUnits']);
+        $this->assertSame(60000,$material[$a]['shortageUnits']);
+        $this->assertSame(['partnerId'=>$supplier,'leadTimeDays'=>5,'suggestedOrderDate'=>'2026-12-15'],$material[$a]['supplier']);
+        $this->assertSame(0,$material[$b]['shortageUnits']);
+        $this->assertSame(10000,$material[$b]['remainingUnits']);
+        $this->assertSame($mrp,$s->qaMaterialRequirements($company->id,$writer->id,array_reverse($demands)));
+        $this->assertFalse($mrp['purchaseOrderCreated']);
+        $this->denied(fn()=>$s->qaMaterialRequirements($company->id,$writer->id,[$demands[0],$demands[0]]));
+        $this->denied(fn()=>$s->qaMaterialRequirements($company->id,$outsider->id,$demands));
         $this->denied(fn()=>$s->qaProductionOrder(...[...$args,'plan',$p['snapshot']]));
         $ap=$args;$ap[1]=$approver->id;
         $this->assertSame($p,$s->qaProductionOrder(...[...$ap,'review']));
@@ -2649,6 +2667,27 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertDatabaseCount('inventory_movements',0);
         $this->assertSame(2,DB::table('audit_logs')->where('event_type','synthetic_adjustment.compensation_posted')->count());
         $this->assertSame(1,DB::table('audit_logs')->where('event_type','synthetic_inventory.return_compensated')->count());
+        // Grouped P09 acceptance: preserve the entire commercial chain across an
+        // actual SQLite file reopen, not just a second read of in-memory objects.
+        $archiveHashes=[];
+        foreach ([$advanceEvent,$creditEvent,$returnEvent] as $eventId)
+            $archiveHashes[$eventId]=hash('sha256',$vault->readCommercialArchive($c,$reviewer->id,'adjustment_document',$eventId));
+        $ageingBefore=$settlement->ageing($c,$reviewer->id,[$item],'2026-11-30');
+        $this->openCrmQaFile();
+        $this->reopenCrmQaFile();
+        $this->assertSame($ageingBefore,$settlement->ageing($c,$reviewer->id,[$item],'2026-11-30'));
+        $this->assertSame($afterReturn,$settlement->commercialReturnEvidence($c,$compensator->id,$item,$returnEvent));
+        $this->assertSame($afterTax,$settlement->commercialTaxEvidence(...$taxArgs));
+        // File readback is restricted to previously linked advance evidence; all bank writes remain memory-only.
+        $this->denied(fn()=>$settlement->advanceReceipt($c,$taxReviewer->id,$advanceEvent,$bank,'SYN-BTX-6301','apply',str_repeat('0',64)));
+        foreach ($archiveHashes as $eventId=>$sha)
+            $this->assertSame($sha,hash('sha256',$vault->readCommercialArchive($c,$reviewer->id,'adjustment_document',$eventId)));
+        foreach ($products as $product) {
+            $position=$stock->qaReadPosition($c,$stockReader->id,$product,$wh,$loc);
+            $this->assertSame(0,$position['quantity']);$this->assertSame(0,$position['value']);
+        }
+        $this->assertDatabaseCount('journals',7);
+        $this->assertDatabaseCount('synthetic_documents',3);
         DB::table('journal_entries')->where('journal_id',$returnDone['journalId'])->where('line_no',1)->update(['credit'=>0]);
         $this->denied(fn()=>$settlement->ageing($c,$reviewer->id,[$item],'2026-11-30'));
         $this->denied(fn()=>$settlement->commercialTaxEvidence(...$taxArgs));

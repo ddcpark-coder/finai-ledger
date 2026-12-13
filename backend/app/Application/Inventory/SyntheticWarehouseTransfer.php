@@ -744,6 +744,81 @@ final class SyntheticWarehouseTransfer
         return $plan+['snapshot'=>hash('sha256',json_encode($plan,JSON_THROW_ON_ERROR))];
     }
 
+    /**
+     * Consolidate independent planned demands against one stock pool.
+     * Single-level BOM only; no purchase order, capacity reservation or posting.
+     * Existing work orders are deliberately excluded to avoid counting reservations twice.
+     */
+    public function qaMaterialRequirements(int $company,int $actor,array $demands): array
+    {
+        $this->qaGuard();
+        $this->require(\App\Application\CRM\CrmQaDatabase::allowed() && array_is_list($demands) &&
+            count($demands)>=1 && count($demands)<=50);
+        return $this->transaction($company,$actor,'projects.read',function() use($company,$actor,$demands) {
+            $this->guard($company,$actor,'inventory.read');
+            $seen=[];
+            foreach ($demands as $d) {
+                $this->require(is_array($d) && array_keys($d)===['reference','dueDate','output','version','units','warehouse','location','mapping'] &&
+                    is_string($d['reference']) && preg_match('/^SYN-VAL-WO-[0-9]{1,12}$/D',$d['reference'])===1 &&
+                    !isset($seen[$d['reference']]) && !$this->qaOperation($company,$d['reference']) &&
+                    is_string($d['dueDate']) && preg_match('/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/D',$d['dueDate'])===1 &&
+                    checkdate((int)substr($d['dueDate'],5,2),(int)substr($d['dueDate'],8,2),(int)substr($d['dueDate'],0,4)));
+                foreach (['output','version','units','warehouse','location'] as $k)
+                    $this->require(is_int($d[$k]) && $d[$k]>0);
+                $this->require($d['version']<=100 && $d['units']<=10000 && is_array($d['mapping']));
+                $seen[$d['reference']]=true;
+            }
+            usort($demands,fn($a,$b)=>strcmp($a['dueDate'],$b['dueDate'])?:strcmp($a['reference'],$b['reference']));
+            $pool=[];$allocations=[];$summary=[];
+            foreach ($demands as $d) {
+                $plan=$this->productionPlan($company,$d['output'],$d['version'],$d['units'],$d['warehouse'],$d['location'],
+                    $d['mapping'],0,0,$d['reference']);
+                foreach ($plan['lines'] as $l) {
+                    $pos=$l['position'];$key=$l['product'].':'.$pos['warehouseId'].':'.$pos['locationId'];
+                    if (!isset($pool[$key])) {
+                        $pool[$key]=$l['available'];
+                        $summary[$key]=['productId'=>$l['product'],'warehouseId'=>$pos['warehouseId'],
+                            'locationId'=>$pos['locationId'],'openingAvailableUnits'=>$l['available'],
+                            'requiredUnits'=>0,'allocatedUnits'=>0,'shortageUnits'=>0,'firstShortageDate'=>null,
+                            'positionVersion'=>$pos['version']];
+                    }
+                    $take=min($pool[$key],$l['required']);$pool[$key]-=$take;$short=$l['required']-$take;
+                    $summary[$key]['requiredUnits']+=$l['required'];$summary[$key]['allocatedUnits']+=$take;
+                    $summary[$key]['shortageUnits']+=$short;
+                    if ($short>0 && $summary[$key]['firstShortageDate']===null)
+                        $summary[$key]['firstShortageDate']=$d['dueDate'];
+                    $allocations[]=['reference'=>$d['reference'],'dueDate'=>$d['dueDate'],'productId'=>$l['product'],
+                        'warehouseId'=>$pos['warehouseId'],'locationId'=>$pos['locationId'],
+                        'requiredUnits'=>$l['required'],'allocatedUnits'=>$take,'shortageUnits'=>$short,
+                        'bomSnapshot'=>$plan['input']['bomSnapshot'],'planSnapshot'=>$plan['snapshot']];
+                }
+            }
+            ksort($summary,SORT_STRING);
+            $rows=array_values($summary);
+            // Suggest only a uniquely preferred tenant supplier; no order is created.
+            foreach ($rows as &$r) {
+                $r['remainingUnits']=$r['openingAvailableUnits']-$r['allocatedUnits'];
+                $r['supplier']=null;
+                if ($r['shortageUnits']===0) continue;
+                $suppliers=DB::table('product_suppliers as ps')->join('partners as p','p.id','=','ps.partner_id')
+                    ->where('ps.product_id',$r['productId'])->where('p.company_id',$company)
+                    ->where('ps.preferred',true)->orderBy('ps.partner_id')->limit(2)
+                    ->get(['ps.partner_id','ps.lead_time_days']);
+                if ($suppliers->count()===1) {
+                    $supplier=$suppliers->first();$days=$supplier->lead_time_days;
+                    if ($days!==null && (int)$days>=0 && (int)$days<=365) {
+                        $r['supplier']=['partnerId'=>(int)$supplier->partner_id,'leadTimeDays'=>(int)$days,
+                            'suggestedOrderDate'=>(new \DateTimeImmutable($r['firstShortageDate']))->modify('-'.(int)$days.' days')->format('Y-m-d')];
+                    }
+                }
+            }
+            unset($r);
+            $body=['companyId'=>$company,'quantityScale'=>10000,'demands'=>$demands,'allocations'=>$allocations,'materials'=>$rows,
+                'syntheticOnly'=>true,'singleLevelBomOnly'=>true,'purchaseOrderCreated'=>false,'stockChanged'=>false,'postingAllowed'=>false];
+            return $body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
+        });
+    }
+
     /** Planning only: no reservations, stock consumption, output receipt or accounting. */
     public function qaProductionOrder(int $company,int $actor,int $output,int $version,int $units,int $warehouse,int $location,
         array $mapping,int $laborCents,int $overheadCents,string $reference,string $action,?string $expected=null): array

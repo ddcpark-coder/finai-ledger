@@ -392,10 +392,11 @@ final class SyntheticOpenItemSettlement
     }
 
     /** Strict opt-in synthetic bank pilot; reuse settlement tenant and MFA boundary. */
-    private function bankTransaction(int $company,int $actor,bool $write,callable $fn): mixed
+    private function bankTransaction(int $company,int $actor,bool $write,callable $fn,bool $verifiedAdvanceRead=false): mixed
     {
         $this->require(config('finai.synthetic_bank_statement_enabled',false) &&
-            DB::connection()->getDriverName()==='sqlite' && DB::connection()->getDatabaseName()===':memory:');
+            DB::connection()->getDriverName()==='sqlite' && (DB::connection()->getDatabaseName()===':memory:' ||
+                (!$write && $verifiedAdvanceRead && \App\Application\CRM\CrmQaDatabase::allowed())));
         return $this->transaction($company,$actor,function() use($company,$actor,$write,$fn) {
             foreach ($write?['bank.read','bank.reconcile']:['bank.read'] as $permission) {
                 $this->require(DB::table('company_user as m')->join('permission_role as pr','pr.role_id','=','m.role_id')
@@ -1420,7 +1421,9 @@ final class SyntheticOpenItemSettlement
                 $this->require($action==='preview'||hash_equals($stored['snapshot'],$expected));
                 return $stored+['linked'=>true,'replayed'=>true];
             }
-            $this->require($rows->count()<100 && !isset($seenEvents[$eventId]) && !isset($seenTx[$tx['id']]) &&
+            // A private test-file read may only revalidate an already linked advance.
+            $this->require(DB::connection()->getDatabaseName()===':memory:' &&
+                $rows->count()<100 && !isset($seenEvents[$eventId]) && !isset($seenTx[$tx['id']]) &&
                 !isset($seenJournals[$proof['journalId']]) && ($latest===null||$tx['data']['date']>=$latest));
             $target=$this->advanceReceiptTarget($company,$actor,$eventId,$tx,$used,$action==='apply');
             $body=['target'=>$target];$snapshot=$this->hash($body);
@@ -1433,7 +1436,7 @@ final class SyntheticOpenItemSettlement
                     'metadata'=>json_encode($body+['snapshot'=>$snapshot],JSON_THROW_ON_ERROR),'created_at'=>now()]);
             }
             return $body+['snapshot'=>$snapshot,'linked'=>$action==='apply','replayed'=>false];
-        });
+        },$action==='preview');
     }
 
     /** One linked synthetic advance, the complete invoice of the same accepted quote and its exact receivable. */
