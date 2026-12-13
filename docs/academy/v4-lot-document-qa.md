@@ -1,5 +1,5 @@
 # FINAI.B07.LOT.DOCUMENT – sledljivost nabave in dobave
-Status: DRAFT R86.1; CI novega kandidata še ni potrjen.
+Status: QA-VERIFIED R86.1; PR #361, CI 49166517997 PASS (181/181, 3867 assertions) in 49166517894 PASS. Main 2a45c2b8d1b72b417534be660e7e5a8e593a55a4.
 Predpogoji: izolirana sintetična baza, sledljivi artikel brez začetnih nepovezanih premikov, potrjen izvorni enovrstični dokument, pravice inventory.read/write ter procurement.read/orders.read. Trenutno le neposredni način za ustrezni skladiščni dokument.
 1. Sprosti testno nabavno naročilo. Pripravi executeDocument s pravilnim LOT/serijsko oznako in lokacijo.
 2. Preveri količino iz dokumenta in snapshot, potrdi apply. Ponovitev se zavrne.
