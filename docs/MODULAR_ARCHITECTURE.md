@@ -60,3 +60,5 @@ Na ta način lahko dodamo CRM, ponudbe, naročila, nabavo, zaloge, projekte, HR 
 
 ## Potrjena ciljna klasifikacija V4
 [MASTER_PLAN_V4.md](MASTER_PLAN_V4.md) in [FINAI_MODULE_CATALOG_V4.json](FINAI_MODULE_CATALOG_V4.json) določata 12 sistemskih, 12 poslovnih in 6 dodatnih skupin. Katalog je dokumentacijski, ne runtime register. Pred migracijo preveri preslikavo obstoječih 17 backend ključev in frontend poti; sistemske funkcije ne smejo biti odvisne od licence poslovnega modula. Prepovej aktivacijo z manjkajočimi odvisnostmi, izklop aktivnih odvisnih modulov in izbris podatkov; RBAC in tenant meje ostanejo neodvisni od zastavic. Offline S09 ne zahteva omrežja; S11 je platformna storitev. Uvedi verzionirane entitlement pogodbe šele po testih.
+
+Faza 0: dejanski popis je [FINAI_MODULE_REGISTRY_BASELINE_V4.md](FINAI_MODULE_REGISTRY_BASELINE_V4.md). Vključuje 18 frontend in 17 backend ključev; frontend integrations nima enakovrednega backend module ključa. Odprta je migracija aktivacij in odvisnosti, ne domnevamo že izvedene izključljivosti.

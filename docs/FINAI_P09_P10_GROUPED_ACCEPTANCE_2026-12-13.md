@@ -25,3 +25,5 @@ R85: R84 merged 2/2 PASS. A/C: one shortage to supplier-bound purchase draft, so
 R86: R85 accepted 2/2 PASS. B/A: bounded commercial LOT linkage from released purchase through delivery, exact source and duplicate execution guards; private file reopen evidence candidate. No cost valuation integration or approval-required tracked receipts. Next acceptance focus: explicit remaining criteria and real durable Windows/Mobile workflow rather than extending isolated evidence indefinitely.
 
 R86.1: R86 initial 180/181 tests PASS; source policy version failure fixed in test savepoint, no policy gate change. User approved V4; [MASTER_PLAN_V4.md](MASTER_PLAN_V4.md) is active after merge. No new feature expansion until R86 exact-head proof and consolidated P09/P10 remaining gates. Academy topics for verified MRP, quality and draft LOT trace added.
+
+R86.1 accepted 2/2 CI PASS, 181/181 foundation tests (3867 assertions). Main 2a45c2b8d1b72b417534be660e7e5a8e593a55a4. Document-linked LOT quantity flow and private reopen passed; still separate from valuation/reservations, single line, direct policy only. No formal acceptance increment.
