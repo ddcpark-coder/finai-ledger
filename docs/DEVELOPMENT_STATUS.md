@@ -498,3 +498,6 @@ R81.1 correction on #356: R81 foundation 49157888691 failed 1/178 tests at histo
 
 ## Package 10 — R81.1 accepted; R82 candidate
 #356 corrected head d7e67490c3757209ca3dbdbbc305b4097e840c5e 2/2 CI PASS, main 83e7ae917a10691382b3a1f6ccb1e3b11312d964. R80 API retry PASS. R82 candidate: shared read-only production/compensation evidence contract with role totals, verified source IDs, loopback-only GET client and WEB QA panel, integration and client validation tests. Native Windows/Mobile wiring and offline execution not implemented. No real data or posting endpoints. 8/20 packages and 3/5 package 09 unchanged. CI pending.
+
+## R81.1 accepted; R82 grouped candidate
+#356 corrected head 2/2 PASS; main 83e7ae917a10691382b3a1f6ccb1e3b11312d964; API 49158545077 PASS. #357 initial head 91ad202b2bfe7f56ec70a830379a4b3c53c64bec 7/8 PASS; foundation 49158723061 first HTTP GET 403. Added same stateful Origin test header as existing commercial tests (no middleware bypass). Grouped shared production fixture: PHP parity, JS offline field and Windows-host panels, independent native C# self-test. New CI pending. 3/5 and 8/20 formal count unchanged. See docs/FINAI_P09_P10_GROUPED_ACCEPTANCE_2026-12-13.md for evidence and changed sequencing. Native persistent execution and full device E2E remain open.

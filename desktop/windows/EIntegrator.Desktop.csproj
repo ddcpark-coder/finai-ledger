@@ -23,6 +23,7 @@
   <ItemGroup>
     <EmbeddedResource Include="../../tests/fixtures/r31-incoming-invoice.json" LogicalName="FinAI.QA.R31" />
     <EmbeddedResource Include="../../tests/fixtures/r60-purchase-case.json" LogicalName="FinAI.QA.R60" />
+    <EmbeddedResource Include="../../tests/fixtures/r82-production-review.json" LogicalName="FinAI.QA.R82" />
   </ItemGroup>
 
 </Project>

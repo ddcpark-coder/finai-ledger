@@ -125,6 +125,12 @@ internal static class Program
             catch (Exception) { return 152; }
         }
 
+        if (args.Length == 1 && args[0] == "--production-review-self-test")
+        {
+            try { return ProductionReviewQa.SelfTest() ? 0 : 153; }
+            catch (Exception) { return 154; }
+        }
+
         ApplicationConfiguration.Initialize();
         Application.Run(new MainWindow());
         return 0;

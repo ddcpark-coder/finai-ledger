@@ -1259,11 +1259,17 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame($posted['events'],$proof['events']);
         $overview=$s->qaProductionLedgerEvidence(...$readArgs);
         $this->assertSame('posted',$overview['status']);
+        $fixture=json_decode(file_get_contents(base_path('../tests/fixtures/r82-production-review.json')),true,32,JSON_THROW_ON_ERROR);
+        $this->assertSame($fixture['expectedJournalCents'],$overview['originalDebitCents']);
+        $this->assertSame($fixture['expectedMaterialCents']*1000000,$c['materialValue']);
+        $this->assertSame($fixture['expectedOutputCents']*1000000,$c['actualValue']);
+        $this->assertSame($fixture['goodPieces']*10000,$c['outputAfter']['quantity']);
         $this->assertSame(30200,$overview['originalDebitCents']);
         $this->assertSame(0,$overview['compensationDebitCents']);
         $this->assertNull($overview['compensation']);
         config(['finai.synthetic_commercial_chain_enabled'=>true]);
         $url='/api/companies/'.$company->id.'/demo/production-ledger/'.$ref;
+        $this->withHeader('Origin','http://localhost');
         $this->flushSession();
         \Illuminate\Support\Facades\Auth::forgetGuards();
         $this->actingAs($reader,'web')->withSession(['active_company_id'=>$company->id]);
