@@ -508,4 +508,30 @@ final class Next14cSyntheticProviderOrdersTest extends TestCase
     }
 
 
+
+    public function test_sp01_session_to_lot_sale_report_and_return(): void
+    {
+        $this->artisan('migrate', ['--path' => 'database/sp01', '--force' => true])->run();
+        $company = $this->company('SP01 Demo');
+        $url = '/api/companies/'.$company->id.'/demo/sp01';
+        $this->getJson($url)->assertUnauthorized();
+        $this->actingAs($this->actor($this->company('Other'), 'outside', true));
+        $this->getJson($url)->assertForbidden();
+        $this->actingAs($this->actor($company, 'reader', false));
+        $this->postJson($url.'/events', [])->assertForbidden();
+        $this->actingAs($this->actor($company, 'writer', true));
+        $line = ['sku'=>'BOX', 'lot'=>'L1', 'quantity'=>2, 'unit_cents'=>500];
+        $this->postJson($url.'/receive', ['source'=>'GR1', 'unit_cents'=>200] + $line)->assertOk();
+        $sale = ['channel'=>'pos', 'event_key'=>'POS1'] + $line;
+        $this->postJson($url.'/events', $sale)->assertOk()->assertJsonPath('data.status','processed');
+        $this->postJson($url.'/events', $sale)->assertOk();
+        $this->getJson($url)->assertOk()->assertJsonPath('data.net_cents',1000)
+            ->assertJsonPath('data.items.0.event_key','POS1');
+        $this->postJson($url.'/events', [
+            'channel'=>'rma', 'event_key'=>'RET1', 'source_key'=>'POS1',
+        ] + array_diff_key($line, ['lot'=>true]))->assertOk()->assertJsonPath('data.status','processed');
+        $this->getJson($url)->assertOk()->assertJsonPath('data.net_cents',0);
+        config()->set('finai.synthetic_commerce_staging_enabled', false);
+        $this->getJson($url)->assertNotFound();
+    }
 }

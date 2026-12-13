@@ -1,0 +1,19 @@
+body{background:#07111d;color:#f4f8ff;font:1rem/1.5 system-ui;margin:0;color-scheme:dark;overflow-wrap:anywhere}
+main{max-width:68rem;margin:auto;padding:clamp(1rem,4vw,3rem)}
+header,.grid{display:flex;flex-wrap:wrap;gap:1rem;align-items:end;justify-content:space-between}
+header,strong,output{color:#83e7d4}
+h1{font-size:clamp(2rem,5vw,3rem);margin-bottom:0}
+h2{font-size:1.3rem;margin-top:2rem}
+p{color:#bdccdc}
+fieldset,details{min-width:0;background:#0d1b2b;border:1px solid #375367;padding:1rem;margin:0 0 .6rem;border-radius:.65rem}
+legend{font-weight:bold}
+label,.grid button{flex:1 1 13rem;min-width:0}
+button,input,select{box-sizing:border-box;font:inherit;border:1px solid #708ca7;border-radius:.35rem;padding:.65rem}
+input,select{display:block;width:100%;margin-top:.3rem;background:#07111d}
+button,summary{cursor:pointer}
+summary{padding:.6rem 0}
+button{color:#07111d;background:#83e7d4;font-weight:650}
+button:disabled{opacity:.6;cursor:wait}
+:focus-visible{outline:3px solid #ffae57;outline-offset:3px}
+#status,li{color:#ffcb90}
+output{display:inline-block;margin-left:.5rem}
