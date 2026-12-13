@@ -162,6 +162,44 @@ final class Next14cSyntheticProviderOrdersTest extends TestCase
         }
     }
 
+    public function test_phase2_commerce_evidence_is_scoped_read_only_and_source_linked(): void
+    {
+        $company = $this->company('Synthetic A');
+        $foreign = $this->company('Synthetic B');
+        $writer = $this->actor($company, 'writer', true);
+        $reader = $this->actor($company, 'reader', false);
+        $outsider = $this->actor($foreign, 'outsider', true);
+        $review = app(SyntheticCommerceReview::class);
+        $ids = [];
+        foreach (['shopify', 'woocommerce'] as $provider) {
+            $warehouse = $this->fixtures($company, $provider);
+            [$raw, $headers] = $this->signed($provider, $this->payload($provider));
+            $ids[$provider] = $this->send($company->id, $writer->id,
+                $provider, $raw, $headers, $warehouse)['id'];
+            $this->send($company->id, $writer->id, $provider, $raw, $headers, $warehouse);
+        }
+        $review->decide($company->id, $writer->id, $ids['shopify'], 'hold');
+        $page = $review->evidence($company->id, $reader->id, limit: 1);
+        $this->assertSame('current_page_only', $page['scope']);
+        $this->assertSame('staged_order_amount_not_revenue', $page['measure']);
+        $this->assertFalse($page['posting']);
+        $this->assertSame(['count' => 1, 'amount_cents' => 25000,
+            'source_ids' => [$ids['shopify']]], $page['groups']['shopify']['hold']);
+        $this->assertSame(0, $page['groups']['woocommerce']['review']['count']);
+        $next = $review->evidence($company->id, $reader->id, $page['next_cursor'], 1);
+        $this->assertSame([$ids['woocommerce']], $next['groups']['woocommerce']['review']['source_ids']);
+        $this->assertNull($next['next_cursor']);
+        $this->assertSame(25000, $next['groups']['woocommerce']['review']['amount_cents']);
+        $this->rejects(fn () => $review->evidence($company->id, $outsider->id));
+        $this->assertDatabaseCount('commerce_order_events', 2);
+        $this->assertDatabaseCount('audit_logs', 3);
+        DB::table('commerce_order_events')->where('id', $ids['shopify'])
+            ->update(['fingerprint' => str_repeat('0', 64)]);
+        $this->rejects(fn () => $review->evidence($company->id, $reader->id));
+        config()->set('finai.synthetic_commerce_staging_enabled', false);
+        $this->rejects(fn () => $review->evidence($company->id, $reader->id));
+    }
+
     public function test_both_provider_shaped_orders_stage_only_synthetic_review_and_dedupe(): void
     {
         $company = $this->company('Synthetic A');
