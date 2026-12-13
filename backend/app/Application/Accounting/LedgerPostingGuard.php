@@ -73,6 +73,41 @@ final class LedgerPostingGuard
         return $p;
     }
 
+    /**
+     * Historical production evidence only; never use for posting or reversal.
+     * Caller must independently authorize the reader and verify the full
+     * source-bound production plan. Inactive accounts retain their identity.
+     */
+    public static function historicalProductionEntries(int $companyId,int $journalId): array
+    {
+        if (!app()->environment('local','testing') ||
+            DB::connection()->getDriverName()!=='sqlite' || DB::connection()->getDatabaseName()!==':memory:') {
+            throw new \DomainException('Historical production entries are isolated QA only.');
+        }
+        $j=DB::table('journals')->where('id',$journalId)->where('company_id',$companyId)->first();
+        if (!$j || $j->status!=='posted' || $j->reversal_of_id!==null ||
+            $j->description!=='Synthetic production cost journal' ||
+            preg_match('/^SYN-PROD-[0-9]{1,12}-[1-9][0-9]{0,2}$/D',$j->number)!==1 ||
+            $j->number!==$j->document_ref) {
+            throw new \DomainException('Not a historical production journal.');
+        }
+        $entries=DB::table('journal_entries')->where('journal_id',$journalId)->orderBy('line_no')->limit(101)->get()->all();
+        if (count($entries)>100) throw new \DomainException('Too many production entries.');
+        $amounts=[];
+        foreach ($entries as $l) {
+            $a=DB::table('accounts')->where('id',$l->account_id)->where('company_id',$companyId)->first();
+            if (!$a || !in_array($a->type,['synthetic_inventory','synthetic_wip','synthetic_expense'],true) ||
+                preg_match('/^[0-9]{3,8}$/D',$a->code)!==1 || $a->name!=='Synthetic account '.$a->code ||
+                $l->cost_center_id!==null || $l->tax_code_id!==null || $l->counterparty_ref!==null ||
+                $l->open_item_ref!==null || $l->description!==null || ($l->partner_id??null)!==null) {
+                throw new \DomainException('Invalid historical production account or dimension.');
+            }
+            $amounts[]=['debit'=>$l->debit,'credit'=>$l->credit];
+        }
+        BalanceCalculator::assertBalanced($amounts);
+        return $entries;
+    }
+
     public static function journalEntries(int $companyId, int $journalId): array
     {
         $entries = DB::table('journal_entries')
