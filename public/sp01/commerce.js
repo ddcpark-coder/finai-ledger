@@ -89,9 +89,69 @@ function show(report, focusKey) {
     add(errors,'li',entry.event_key + ' · poskus ' + entry.attempt + ' · ' + entry.error_code);
   }
 }
+const plan = byId('plan');
+const resultPanel = byId('planResult');
+const more = byId('more');
+const materials = byId('materials');
+function clearPlan() {
+  resultPanel.replaceChildren();
+}
+function addMaterial() {
+  if (materials.children.length >= 30) return;
+  clearPlan();
+  const row = add(materials,'fieldset','');
+  row.className = 'grid';
+  const position = materials.children.length;
+  add(row,'legend','Material ' + position);
+  const sku = add(add(row,'label','Oznaka SKU'),'input','');
+  Object.assign(sku,{required:true,maxLength:64,pattern:'[A-Za-z0-9_\\-]{1,64}'});
+  const amount = add(add(row,'label','Poraba na izdelek'),'input','');
+  Object.assign(amount,{required:true,type:'number',min:1,max:10000});
+  if (position > 1) {
+    const remove = add(row,'button','Odstrani material ' + position);
+    remove.type = 'button';
+    remove.onclick = () => {
+      clearPlan();
+      row.remove();
+      Array.from(materials.children).forEach((line,i) => {
+        line.children[0].textContent = 'Material ' + (i+1);
+        if (i) line.children[3].textContent = 'Odstrani material ' + (i+1);
+      });
+      more.disabled = false;
+      more.focus();
+    };
+    sku.focus();
+  }
+  more.disabled = position === 30;
+}
+more.onclick = addMaterial;
+addMaterial();
+plan.oninput = clearPlan;
+plan.onsubmit = event => {
+  event.preventDefault();
+  const lines = Array.from(materials.children, row => {
+    const [sku, amount] = row.querySelectorAll('input');
+    return {sku:sku.value,per_unit:Number(amount.value)};
+  });
+  run('/plan',{units:Number(byId('units').value),lines});
+};
+function showPlan(data) {
+  add(resultPanel,'h3',data.complete ? 'Material je na voljo' : 'Primanjkljaj materiala');
+  add(resultPanel,'strong','Strošek razpoložljivega materiala · ' + money(data.cost_cents));
+  for (const item of data.items) {
+    add(resultPanel,'h4',item.sku + ' · ' + money(item.cost_cents));
+    add(resultPanel,'p','Potrebno ' + item.required + ' · razpoložljivo ' + item.allocated + ' · manjka ' + item.shortage);
+    const list = add(resultPanel,'ul','');
+    for (const lot of item.lots) {
+      add(list,'li','LOT ' + lot.lot + ' · prevzem ' + lot.source + ' · ' + lot.quantity + ' × ' + money(lot.unit_cents));
+    }
+  }
+  resultPanel.focus();
+}
 async function run(path, body, after = cursor) {
   if (busy) return;
-  busy = true;
+  clearPlan();
+  byId('planFields').disabled = busy = true;
   byId('refresh').disabled = form.querySelector('fieldset').disabled = true;
   byId('status').textContent = 'Povezovanje …';
   let receipt = '';
@@ -100,12 +160,30 @@ async function run(path, body, after = cursor) {
     if (!company || !Number.isSafeInteger(company.id)) throw new Error('company');
     if (companyId && companyId !== company.id) {
       form.reset();
+      plan.reset();
+      materials.replaceChildren();
+      addMaterial();
       toggleSource();
       throw new Error('changed');
     }
     companyId = company.id;
     byId('company').textContent = company.name + ' · ID ' + company.id;
     const api = '/api/companies/' + company.id + '/demo/sp01';
+    if (path === '/plan') {
+      const result = await call(api + path, body);
+      const current = await call('/api/me/active-company');
+      if (current?.id !== company.id) {
+        form.reset();
+        plan.reset();
+        materials.replaceChildren();
+        addMaterial();
+        toggleSource();
+        throw new Error('changed');
+      }
+      showPlan(result);
+      byId('status').textContent = 'Načrt pripravljen.';
+      return;
+    }
     if (path === '/reconcile') {
       const audit = await call(api + path);
       receipt = 'Usklajeno · LOT ' + audit.lots + ' · premiki ' + audit.movements + ' · knjižbe ' + audit.entries;
@@ -120,6 +198,7 @@ async function run(path, body, after = cursor) {
     show(report,body?.event_key);
     byId('status').textContent = receipt || 'Podatki osveženi.';
   } catch (error) {
+    clearPlan();
     byId('workspace').hidden = true;
     byId('company').textContent = '';
     byId('items').replaceChildren();
@@ -127,11 +206,11 @@ async function run(path, body, after = cursor) {
     byId('net').textContent = '';
     const notices = {company:'Najprej izberite podjetje.',changed:'Podjetje se je spremenilo. Osvežite podatke.',
       401:'Prijavite se.',403:'Dostop zavrnjen.',404:'Preverite dostopnost testnega modula.',
-      409:path === '/reconcile' ? 'Zaloga in knjižbe se ne ujemajo. Preverite izvorne premike.' : 'Konflikt dogodka. Preverite ključ in podatke.',422:'Preverite vnesene podatke.',429:'Počakajte pred ponovnim poskusom.'};
+      409:path === '/plan' ? 'Preverite oznake materialov in količine.' : path === '/reconcile' ? 'Zaloga in knjižbe se ne ujemajo. Preverite izvorne premike.' : 'Konflikt dogodka. Preverite ključ in podatke.',422:'Preverite vnesene podatke.',429:'Počakajte pred ponovnim poskusom.'};
     byId('status').textContent = receipt + ' ' + (notices[error.message] || 'Preverite sejo in povezavo. Pred ponovitvijo osvežite stanje.');
     if (error.message === 'changed') { companyId = undefined; cursor = 0; }
   } finally {
-    byId('refresh').disabled = form.querySelector('fieldset').disabled = busy = false;
+    byId('refresh').disabled = form.querySelector('fieldset').disabled = byId('planFields').disabled = busy = false;
   }
 }
 form.onsubmit = event => {

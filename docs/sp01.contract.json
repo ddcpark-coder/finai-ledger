@@ -1,5 +1,5 @@
 {
-  "version": "1.1-draft",
+  "version": "1.2-draft",
   "clients": [
     "web",
     "windows",
@@ -105,5 +105,35 @@
     "X-Sp01-Signature": "lowercase hex HMAC SHA256 of companyId.actorId.timestamp.rawBody",
     "maxBytes": 4096,
     "body": "same JSON as /events"
+  },
+  "POST /plan": {
+    "units": [
+      1,
+      10000
+    ],
+    "lines": "1..30 x {sku,per_unit: integer 1..10000}",
+    "returns": [
+      "items",
+      "cost_cents",
+      "complete",
+      "digest",
+      "units",
+      "lines"
+    ]
+  },
+  "POST /savePlan": [
+    "document",
+    "units",
+    "lines",
+    "digest"
+  ],
+  "POST /reviewPlan": {
+    "document": "key",
+    "returns": [
+      "plan",
+      "current",
+      "changed",
+      "document"
+    ]
   }
 }

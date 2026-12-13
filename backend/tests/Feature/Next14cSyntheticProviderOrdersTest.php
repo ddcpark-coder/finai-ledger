@@ -559,4 +559,49 @@ final class Next14cSyntheticProviderOrdersTest extends TestCase
         config()->set('finai.synthetic_commerce_staging_enabled', false);
         $this->getJson($url)->assertNotFound();
     }
+
+    public function test_material_plan_fifo_shortage_snapshot_and_drift(): void
+    {
+        $this->artisan('migrate', ['--path'=>'database/sp01','--force'=>true])->run();
+        $company = $this->company('Synthetic MRP');
+        $url = '/api/companies/'.$company->id.'/demo/sp01';
+        $writer = $this->actor($company,'mrpwriter',true);
+        $this->actingAs($writer);
+        foreach ([['GR1','Z',4,101],['GR2','A',5,124]] as [$source,$lot,$quantity,$price]) {
+            $this->postJson($url.'/receive',compact('source','lot','quantity')+
+                ['sku'=>'P','unit_cents'=>$price])->assertOk();
+        }
+        $this->postJson($url.'/reserve',['lines'=>[
+            ['source'=>'RES','lot'=>'Z','sku'=>'P','quantity'=>2,'total_cents'=>400],
+        ]])->assertOk();
+        $bom = ['units'=>2,'lines'=>[['sku'=>'P','per_unit'=>2],['sku'=>'P','per_unit'=>1],
+            ['sku'=>'X','per_unit'=>3]]];
+        $this->postJson($url.'/plan',['units'=>0]+$bom)->assertStatus(422);
+        $this->postJson($url.'/plan',['units'=>'2']+$bom)->assertStatus(409);
+        $this->actingAs($this->actor($company,'mrpread',false));
+        $result = $this->postJson($url.'/plan',$bom)->assertOk()
+            ->assertJsonPath('data.complete',false)->assertJsonPath('data.cost_cents',698)
+            ->assertJsonPath('data.items.0.lots.0.source','GR1')
+            ->assertJsonPath('data.items.0.lots.0.quantity',2)
+            ->assertJsonPath('data.items.0.lots.1.quantity',4)
+            ->assertJsonPath('data.items.1.shortage',6);
+        $save = $bom + ['document'=>'WO1','digest'=>$result->json('data.digest')];
+        $this->postJson($url.'/savePlan',$save)->assertForbidden();
+        $this->actingAs($writer);
+        $this->postJson($url.'/savePlan',$save)->assertOk();
+        $this->postJson($url.'/savePlan',$save)->assertOk();
+        $this->assertDatabaseCount('sp01_plans',1);
+        $this->assertDatabaseCount('sp01_journal',2);
+        $this->postJson($url.'/receive',['source'=>'GR3','lot'=>'X1','quantity'=>6,
+            'sku'=>'X','unit_cents'=>30])->assertOk();
+        $this->postJson($url.'/savePlan',['document'=>'WO2']+$save)->assertStatus(409);
+        $this->postJson($url.'/reviewPlan',['document'=>'WO1'])->assertOk()
+            ->assertJsonPath('data.changed',true)->assertJsonPath('data.plan.cost_cents',698)
+            ->assertJsonPath('data.current.complete',true)->assertJsonPath('data.current.cost_cents',878);
+        $this->actingAs($this->actor($this->company('Other plan'),'foreignplan',true));
+        $this->postJson($url.'/reviewPlan',['document'=>'WO1'])->assertForbidden();
+        $this->actingAs($writer);
+        DB::table('sp01_plans')->where('company_id',$company->id)->update(['snapshot'=>'{}']);
+        $this->postJson($url.'/reviewPlan',['document'=>'WO1'])->assertStatus(409);
+    }
 }

@@ -207,6 +207,7 @@
     {
       "id": "B08",
       "name": "Proizvodnja in projekti",
+      "syntheticQa": "academy/sp01.md#sp01mrp--web-qa--revizija-1",
       "category": "business",
       "activation": "selectable",
       "scope": "Kosovnice, MRP, WIP, delovni nalogi, kakovost, kooperanti",

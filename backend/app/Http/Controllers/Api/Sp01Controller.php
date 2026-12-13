@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Application\Integrations\CompanyWorkflowAccess;
 use App\Application\Sp01\CommerceEngine;
+use App\Application\Sp01\MaterialPlan;
 use App\Application\Sp01\StockLedger;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
@@ -20,12 +21,18 @@ final class Sp01Controller extends Controller
         $action = $request->route()->getName();
         try {
             CompanyWorkflowAccess::requirePermission($companyId, $actor,
-                in_array($action, ['sp01.report','sp01.reconcile'], true) ? 'orders.read' : 'orders.write');
+                in_array($action, ['sp01.report','sp01.reconcile','sp01.plan','sp01.reviewPlan'], true) ? 'orders.read' : 'orders.write');
         } catch (\DomainException) {
             abort(403);
         }
         $key = ['required', 'string', 'regex:/\A[A-Za-z0-9_-]{1,64}\z/'];
+        $bom = ['units'=>'required|integer|between:1,10000',
+            'lines'=>'required|array|min:1|max:30','lines.*'=>'required|array:sku,per_unit',
+            'lines.*.sku'=>$key,'lines.*.per_unit'=>'required|integer|between:1,10000'];
         $rules = match ($action) {
+            'sp01.plan' => $bom,
+            'sp01.savePlan' => $bom + ['document'=>$key,'digest'=>'required|string|size:64'],
+            'sp01.reviewPlan' => ['document'=>$key],
             'sp01.reconcile' => [],
             'sp01.webhook' => [],
             'sp01.reserve' => ['lines' => 'required|array|min:1|max:50',
@@ -53,6 +60,8 @@ final class Sp01Controller extends Controller
         }
         try {
             $data = match ($action) {
+                'sp01.plan','sp01.savePlan','sp01.reviewPlan' =>
+                    app(MaterialPlan::class)->run($companyId,$actor,$input,$action),
                 'sp01.webhook' => $engine->webhook($companyId, $actor,
                     (string) $request->header('X-Sp01-Time'),
                     (string) $request->header('X-Sp01-Signature'), $request->getContent()),

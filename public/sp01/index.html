@@ -29,6 +29,20 @@
 </fieldset>
 </form>
 <button type="button" id="reconcile">Preveri zalogo in knjižbe</button>
+<h2>Načrtovanje materiala</h2>
+<form id="plan" autocomplete="off">
+<fieldset id="planFields">
+<legend>Potrebe po materialu (MRP)</legend>
+<p>Vnesite do 30 različnih materialov. Izračun ne rezervira zaloge. Stroški zajemajo samo razpoložljive količine.</p>
+<label>Število izdelkov<input id="units" type="number" min="1" max="10000" required></label>
+<div id="materials"></div>
+<div class="grid">
+<button type="button" id="more">Dodaj material</button>
+<button>Izračunaj potrebe</button>
+</div>
+</fieldset>
+</form>
+<div id="planResult" tabindex="-1" aria-live="polite"></div>
 <h2>Prodaja po vračilih na tej strani <output id="net"></output></h2>
 <p>Razprite posamezni dogodek za pregled postavke in povezave z izvorom.</p>
 <button id="first">Prva stran</button> <button id="next">Naslednja stran</button>

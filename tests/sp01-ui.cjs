@@ -18,6 +18,14 @@ const path = require('node:path');
       if (url === '/api/me/active-company') return send({id:company,name:'Demo'});
       if (url === '/sanctum/csrf-cookie') return route.fulfill({status:204,headers:{'set-cookie':'XSRF-TOKEN=demo%3D; Path=/'}});
       const api = '/api/companies/7/demo/sp01';
+      if (url === api+'/plan') {
+        assert.equal(req.headers()['x-xsrf-token'],'demo=');
+        assert.deepEqual(req.postDataJSON(),{units:2,lines:[{sku:'A',per_unit:3},{sku:'B',per_unit:1}]});
+        return send({complete:false,cost_cents:120,items:[
+          {sku:'A',required:6,allocated:6,shortage:0,cost_cents:120,lots:[{lot:'L1',source:'R1',quantity:6,unit_cents:20}]},
+          {sku:'B',required:2,allocated:0,shortage:2,cost_cents:0,lots:[]}
+        ]});
+      }
       if (url === api+'/reconcile') return send({lots:2,movements:4,entries:6});
       if (url === api) return send({items,net_cents:items[0]?.signed_cents || 0,errors:[]});
       if (![api+'/events',api+'/retry'].includes(url)) return route.abort();
@@ -44,11 +52,27 @@ const path = require('node:path');
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.getByText('Preveri zalogo in knjižbe').click();
     await page.getByText(/Usklajeno.*knjižbe 6/).waitFor();
+    await page.getByLabel('Število izdelkov').fill('2');
+    await page.getByText('Dodaj material').click();
+    for (const [i,sku,quantity] of [[0,'A','3'],[1,'B','1']]) {
+      await page.getByLabel('Oznaka SKU').nth(i).fill(sku);
+      await page.getByLabel('Poraba na izdelek').nth(i).fill(quantity);
+    }
+    await page.getByText('Izračunaj potrebe').click();
+    await page.getByText(/LOT L1.*prevzem R1/).waitFor();
+    assert.match(await page.locator('#planResult').innerText(),/1,20.*manjka 2/s);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.getByLabel('Število izdelkov').fill('3');
+    assert.equal(await page.locator('#planResult').innerText(),'');
+    await page.getByLabel('Število izdelkov').fill('2');
+    await page.getByText('Izračunaj potrebe').click();
+    await page.getByText('Primanjkljaj materiala').waitFor();
     await page.setViewportSize({width:1366,height:768});
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     company++;
     await page.getByText('Osveži podatke').click();
     await page.getByText(/Podjetje se je spremenilo/).waitFor();
+    assert.equal(await page.locator('#planResult').textContent(),'');
     assert.equal(await page.locator('details').count(),0);
     console.log('SP01 UI synthetic HTTP fixture PASS');
   } finally { await browser.close(); }
