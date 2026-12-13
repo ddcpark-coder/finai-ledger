@@ -116,6 +116,44 @@ final class SyntheticCommerceReview
         }, 3);
     }
 
+    /**
+     * Bounded, read-only operational evidence. Values are staged order amounts,
+     * not revenue, cash, tax or booked sales. Cursor identifies the source page.
+     */
+    public function evidence(int $companyId, int $actorId, int $afterId = 0,
+        int $limit = 20): array
+    {
+        $page = $this->list($companyId, $actorId, $afterId, $limit);
+        $groups = [];
+        foreach (['shopify', 'woocommerce'] as $provider) {
+            foreach (['review', 'reviewed', 'hold'] as $status) {
+                $groups[$provider][$status] = ['count' => 0, 'amount_cents' => 0, 'source_ids' => []];
+            }
+        }
+        foreach ($page['items'] as $item) {
+            $group = &$groups[$item['provider']][$item['status']];
+            if ($item['total_cents'] > PHP_INT_MAX - $group['amount_cents']) {
+                throw new \\DomainException('Synthetic evidence amount overflow.');
+            }
+            $group['count']++;
+            $group['amount_cents'] += $item['total_cents'];
+            $group['source_ids'][] = $item['id'];
+            unset($group);
+        }
+        return [
+            'schema_version' => 1,
+            'scope' => 'current_page_only',
+            'currency' => 'EUR',
+            'measure' => 'staged_order_amount_not_revenue',
+            'after_id' => $afterId,
+            'next_cursor' => $page['next_cursor'],
+            'groups' => $groups,
+            'items' => $page['items'],
+            'demo_only' => true,
+            'posting' => false,
+        ];
+    }
+
     private static function decisionResult(int $orderId, string $status,
         bool $replayed): array
     {
