@@ -545,7 +545,7 @@ final class SyntheticWarehouseTransfer
             $this->require(is_int($q) && $q>=0 && $q<=$items[$i]['quantity'] && ($receipt || $q===$items[$i]['quantity']));
             $any=$any||$q>0;
         }
-        $this->require($any);
+        $this->require($any && (!isset($source['mrpMapping']) || $source['mrpMapping']===$canonical));
         $input=['reference'=>$reference,'source'=>$source,'mapping'=>$canonical,'quantities'=>$quantities];
         $rows=DB::table('qa_valuation_operations')->where('company_id',$company)->where('reference','like',$prefix.'%')
             ->orderBy('id')->limit(101)->lockForUpdate()->get();
@@ -815,6 +815,44 @@ final class SyntheticWarehouseTransfer
             unset($r);
             $body=['companyId'=>$company,'quantityScale'=>10000,'demands'=>$demands,'allocations'=>$allocations,'materials'=>$rows,
                 'syntheticOnly'=>true,'singleLevelBomOnly'=>true,'purchaseOrderCreated'=>false,'stockChanged'=>false,'postingAllowed'=>false];
+            return $body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
+        });
+    }
+
+    /** One exact shortage/location, one uniquely preferred supplier, bounded whole-unit net price. */
+    public function qaMrpPurchaseProposal(int $company,int $actor,array $demands,int $product,int $warehouse,int $location,
+        string $reference,string $date,int $taxPermille): array
+    {
+        $this->qaGuard();
+        $this->require(\App\Application\CRM\CrmQaDatabase::allowed() &&
+            preg_match('/^97[0-9]{10}$/D',$reference)===1 && preg_match('/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/D',$date)===1 &&
+            checkdate((int)substr($date,5,2),(int)substr($date,8,2),(int)substr($date,0,4)) &&
+            in_array($taxPermille,[0,95,220],true));
+        return $this->transaction($company,$actor,'procurement.write',function() use($company,$actor,$demands,$product,$warehouse,$location,$reference,$date,$taxPermille) {
+            $this->guard($company,$actor,'procurement.read');
+            $mrp=$this->qaMaterialRequirements($company,$actor,$demands);
+            $matches=array_values(array_filter($mrp['materials'],fn($r)=>$r['productId']===$product &&
+                $r['warehouseId']===$warehouse && $r['locationId']===$location));
+            $this->require(count($matches)===1);$r=$matches[0];
+            $this->require($r['shortageUnits']>0 && $r['shortageUnits']%10000===0 &&
+                $r['shortageUnits']<=100000000 && $r['supplier']!==null && $date<=$r['supplier']['suggestedOrderDate']);
+            $partner=$r['supplier']['partnerId'];
+            $sup=DB::table('product_suppliers as ps')->join('partners as p','p.id','=','ps.partner_id')
+                ->where('ps.product_id',$product)->where('ps.partner_id',$partner)->where('ps.preferred',true)
+                ->where('p.company_id',$company)->where('p.status','active')->where('p.currency','EUR')
+                ->where('p.name','Synthetic issued invoice partner')->whereNull('p.tax_number')->whereNull('p.vat_id')
+                ->whereNull('p.registration_number')->first(['ps.purchase_price']);
+            $this->require($sup!==null && $sup->purchase_price!==null);
+            $cost=(float)$sup->purchase_price*100;
+            $this->require(is_finite($cost) && $cost>=1 && $cost<=100000000 && abs($cost-round($cost))<0.00001);
+            $refs=[];
+            foreach ($mrp['allocations'] as $a) if ($a['productId']===$product && $a['warehouseId']===$warehouse &&
+                $a['locationId']===$location) $refs[]=$a['reference'];
+            $body=['companyId'=>$company,'actorId'=>$actor,'reference'=>$reference,'mrpSnapshot'=>$mrp['snapshot'],
+                'productId'=>$product,'warehouseId'=>$warehouse,'locationId'=>$location,'partnerId'=>$partner,
+                'orderDate'=>$date,'deliveryDate'=>$r['firstShortageDate'],'demandReferences'=>$refs,
+                'item'=>['quantity'=>intdiv($r['shortageUnits'],10000),'unitCents'=>(int)round($cost),'taxPermille'=>$taxPermille],
+                'syntheticOnly'=>true,'purchaseOrderCreated'=>false,'sent'=>false];
             return $body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
         });
     }

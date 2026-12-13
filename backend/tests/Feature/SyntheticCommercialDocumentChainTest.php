@@ -1042,7 +1042,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->artisan('migrate',['--path'=>'tests/fixtures/valuation-migrations/2026_12_02_000001_create_qa_valuation_tables.php','--force'=>true])->assertExitCode(0);
         $company=Company::create(['name'=>'Synthetic production','active'=>true]);
         $other=Company::create(['name'=>'Synthetic foreign production','active'=>true]);
-        $writer=$this->actor($company,'production-writer',['projects.write','projects.read','inventory.read','inventory.write']);
+        $writer=$this->actor($company,'production-writer',['projects.write','projects.read','inventory.read','inventory.write','procurement.read','procurement.write']);
         $approver=$this->actor($company,'production-approver',['projects.approve','inventory.read']);
         $outsider=$this->actor($other,'production-outsider',['projects.write','projects.approve','inventory.read']);
         $unit=DB::table('units_of_measure')->insertGetId(['company_id'=>$company->id,'code'=>'SYN-KOS','name'=>'Synthetic unit']);
@@ -1079,7 +1079,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame(11600000000,$p['materialValue']);
         $this->assertSame(14600000000,$p['plannedTotalValue']);
         $supplier=$this->partner($company);
-        DB::table('product_suppliers')->insert(['product_id'=>$a,'partner_id'=>$supplier,'preferred'=>true,'lead_time_days'=>5]);
+        DB::table('product_suppliers')->insert(['product_id'=>$a,'partner_id'=>$supplier,'preferred'=>true,'lead_time_days'=>5,'purchase_price'=>12.50]);
         $demand=fn($ref,$date,$qty)=>['reference'=>$ref,'dueDate'=>$date,'output'=>$output,'version'=>1,
             'units'=>$qty,'warehouse'=>$warehouse,'location'=>$location,'mapping'=>$map];
         $demands=[$demand('SYN-VAL-WO-91','2026-12-20',4),$demand('SYN-VAL-WO-90','2026-12-15',4)];
@@ -1094,6 +1094,32 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame(10000,$material[$b]['remainingUnits']);
         $this->assertSame($mrp,$s->qaMaterialRequirements($company->id,$writer->id,array_reverse($demands)));
         $this->assertFalse($mrp['purchaseOrderCreated']);
+        // Integrated MRP -> draft -> release -> source-bound receipt, isolated savepoint.
+        DB::beginTransaction();
+        try {
+            $chain=app(SyntheticCommercialDocumentChain::class);
+            $pa=[$company->id,$writer->id,$demands,$a,$warehouse,$location,'970000000001','2026-12-15',220];
+            $proposal=$s->qaMrpPurchaseProposal(...$pa);
+            $this->assertSame(['quantity'=>6,'unitCents'=>1250,'taxPermille'=>220],$proposal['item']);
+            $this->denied(fn()=>$chain->createMrpPurchaseDraft(...[...$pa,str_repeat('0',64)]));
+            $po=$chain->createMrpPurchaseDraft(...[...$pa,$proposal['snapshot']]);
+            $id=$po['documentId'];
+            $this->denied(fn()=>$chain->editDraft($company->id,$writer->id,'purchase_order',$id,$po['snapshot'],
+                '2026-12-15','2026-12-20',[$proposal['item']]));
+            $again=$pa;$again[6]='970000000002';
+            $againProof=$s->qaMrpPurchaseProposal(...$again);
+            $this->denied(fn()=>$chain->createMrpPurchaseDraft(...[...$again,$againProof['snapshot']]));
+            $chain->release($company->id,$writer->id,'purchase_order',$id,$po['snapshot']);
+            $mapping=[['product'=>$a,'warehouse'=>$warehouse,'location'=>$location]];
+            $this->assertSame($mapping,$chain->inventoryBatchSourceProof($company->id,$writer->id,'purchase_order',$id)['mrpMapping']);
+            $bad=[['product'=>$b,'warehouse'=>$warehouse,'location'=>$location]];
+            $this->denied(fn()=>$s->qaDocumentBatch($company->id,$writer->id,'purchase_order',$id,'1',$bad,[6],'preview'));
+            $ra=[$company->id,$writer->id,'purchase_order',$id,'1',$mapping,[6]];
+            $receipt=$s->qaDocumentBatch(...[...$ra,'preview']);
+            $s->qaDocumentBatch(...[...$ra,'apply',$receipt['snapshot']]);
+            $this->assertSame(160000,$s->qaReadPosition($company->id,$writer->id,$a,$warehouse,$location)['quantity']);
+            $this->assertSame(0,array_column($s->qaMaterialRequirements($company->id,$writer->id,$demands)['materials'],null,'productId')[$a]['shortageUnits']);
+        } finally {DB::rollBack();}
         $this->denied(fn()=>$s->qaMaterialRequirements($company->id,$writer->id,[$demands[0],$demands[0]]));
         $this->denied(fn()=>$s->qaMaterialRequirements($company->id,$outsider->id,$demands));
         $this->denied(fn()=>$s->qaProductionOrder(...[...$args,'plan',$p['snapshot']]));
