@@ -911,7 +911,8 @@ final class SyntheticWarehouseTransfer
             $this->require($row!==null && $row->snapshot===$expected &&
                 $row->status===($action==='reserve'?'production_planned':'production_reserved'));
             $plan=$this->productionStored($company,$row);
-            if ($action==='release') $this->require(!$this->productionStageHistory($company,$row,$plan)['hasRecords']);
+            if ($action==='release') $this->require($this->qualityPolicy($company,$row)===null &&
+                !$this->productionStageHistory($company,$row,$plan)['hasRecords']);
             if ($action==='reserve') {
                 $this->productionCurrentAuthorization($company,$row,$plan);
                 $i=$plan['input'];
@@ -982,7 +983,8 @@ final class SyntheticWarehouseTransfer
             $row=$this->qaOperation($company,$reference);
             $this->require($row!==null && in_array($row->status,['production_reserved','production_completed'],true));
             $plan=$this->productionStored($company,$row);
-            $this->require(!$this->productionStageHistory($company,$row,$plan)['hasRecords']);
+            $this->require($this->qualityPolicy($company,$row)===null &&
+                !$this->productionStageHistory($company,$row,$plan)['hasRecords']);
             $completionRef='SYN-VAL-PC-'.substr($reference,strlen('SYN-VAL-WO-'));
             $old=$this->qaOperation($company,$completionRef);
             if ($row->status==='production_completed') {
@@ -1162,6 +1164,7 @@ final class SyntheticWarehouseTransfer
             if ($attempt>1) $input['attempt']=$attempt;
             $old=$history['pending'];
             $p=$this->productionStagePlan($company,$row,$plan,$history,$input);
+            if ($p['final'] && $this->qualityPolicy($company,$row)!==null) $this->require($deferOutput);
             if ($old) $this->require($old->status==='approved' && $this->qaStored($old,$company,$input,$p['snapshot'])===$p);
             if (in_array($action,['preview','review'],true)) return $p;
             $this->require(hash_equals($p['snapshot'],$expected));
@@ -1244,6 +1247,7 @@ final class SyntheticWarehouseTransfer
                 ($i['sourceSnapshot']??null)===$source['snapshot'] && ($i['batch']??null)===$next &&
                 is_int($i['units']??null) && $i['units']>0 && $i['units']<=$source['good']-$received);
             $this->qaStored($record,$company,$i,$record->snapshot);
+            $this->require(($i['qualitySnapshot']??null)===$this->qualityReleaseSnapshot($company,$row,$source));
             $allocation=\App\Domain\Production\ProductionCostAllocation::project($source['value'],$source['good'],
                 $source['scrap'],0,$received,$i['units']);
             $this->require(($p['allocation']??null)===$allocation);
@@ -1254,6 +1258,150 @@ final class SyntheticWarehouseTransfer
     }
 
     /** Fixed-value partial receipt of completed deferred synthetic output. */
+    /** Opt-in, immutable quality gate for a reserved synthetic work order. */
+    public function qaConfigureProductionQuality(int $company,int $actor,string $reference,?int $partner,int $unitCostCents,
+        string $action,?string $expected=null): array
+    {
+        $this->qaGuard();
+        $this->require(\App\Application\CRM\CrmQaDatabase::allowed() &&
+            preg_match('/^SYN-VAL-WO-[0-9]{1,12}$/D',$reference)===1 &&
+            $unitCostCents>=0 && $unitCostCents<=100000000 && ($partner!==null?$partner>0:$unitCostCents===0) &&
+            in_array($action,['preview','save'],true) && ($action==='preview'?$expected===null:is_string($expected)));
+        return $this->transaction($company,$actor,'projects.approve',function() use($company,$actor,$reference,$partner,$unitCostCents,$action,$expected) {
+            $this->guard($company,$actor,'inventory.read');
+            $row=$this->qaOperation($company,$reference);
+            $this->require($row!==null && $row->status==='production_reserved' && $actor!==(int)$row->applied_by);
+            $plan=$this->productionStored($company,$row);
+            $this->require(!$this->productionStageHistory($company,$row,$plan)['hasRecords'] &&
+                !$this->qaOperation($company,'SYN-VAL-PC-'.substr($reference,strlen('SYN-VAL-WO-'))) &&
+                $this->qualityPolicy($company,$row)===null);
+            if ($partner!==null) $this->require(DB::table('partners')->where('id',$partner)->where('company_id',$company)
+                ->where('status','active')->where('name','like','Synthetic %')->exists());
+            $ref='SYN-VAL-QG-'.substr($reference,strlen('SYN-VAL-WO-'));
+            $body=['companyId'=>$company,'input'=>['reference'=>$ref,'order'=>$reference,'orderSnapshot'=>$row->snapshot,
+                'partnerId'=>$partner,'quotedUnitCents'=>$unitCostCents,'configuredBy'=>$actor],
+                'syntheticOnly'=>true,'stockChanged'=>false,'postingAllowed'=>false];
+            $hash=hash('sha256',json_encode($body,JSON_THROW_ON_ERROR));$body+=['snapshot'=>$hash];
+            if ($action==='save') {
+                $this->require(hash_equals($hash,$expected));
+                DB::table('qa_valuation_operations')->insert(['company_id'=>$company,'reference'=>$ref,'snapshot'=>$hash,
+                    'plan'=>json_encode($body,JSON_THROW_ON_ERROR),'status'=>'quality_required','approved_by'=>$actor,
+                    'created_at'=>now(),'updated_at'=>now()]);
+                $this->qaAudit($company,$actor,$ref,'synthetic_inventory.quality_required',$hash);
+            }
+            return $body;
+        });
+    }
+
+    private function qualityPolicy(int $company,object $row): ?array
+    {
+        $ref='SYN-VAL-QG-'.substr($row->reference,strlen('SYN-VAL-WO-'));
+        $policy=$this->qaOperation($company,$ref);
+        $audit=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_valuation_qa')
+            ->where('entity_id',$ref)->where('event_type','synthetic_inventory.quality_required')->limit(2)->get();
+        if (!$policy) {$this->require($audit->isEmpty());return null;}
+        $p=json_decode($policy->plan,true,32,JSON_THROW_ON_ERROR);$i=$p['input'];
+        $this->qaStored($policy,$company,$i,$policy->snapshot);
+        $this->require($policy->status==='quality_required' && $i['reference']===$ref && $i['order']===$row->reference &&
+            $i['orderSnapshot']===$row->snapshot && $i['configuredBy']===(int)$policy->approved_by &&
+            $i['configuredBy']!==(int)$row->applied_by && $audit->count()===1 &&
+            (int)$audit->first()->actor_user_id===$i['configuredBy'] &&
+            json_decode($audit->first()->metadata,true,16,JSON_THROW_ON_ERROR)===['snapshot'=>$policy->snapshot]);
+        return $p;
+    }
+
+    /** Rebuild the external-service and inspection evidence from immutable ordered events. */
+    private function qualityHistory(int $company,object $row,array $policy,array $source): array
+    {
+        $records=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_production_quality')
+            ->where('entity_id',$row->reference)->orderBy('id')->limit(21)->get();
+        $this->require($records->count()<=20);
+        $state=['dispatched'=>false,'returned'=>false,'accepted'=>false,'last'=>$policy['snapshot'],'events'=>[]];
+        foreach ($records as $r) {
+            $p=json_decode($r->metadata,true,32,JSON_THROW_ON_ERROR);
+            $body=$p;unset($body['snapshot']);
+            $this->require(hash_equals($p['snapshot'],hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))) &&
+                $p['companyId']===$company && $p['reference']===$row->reference &&
+                $p['policySnapshot']===$policy['snapshot'] && $p['sourceSnapshot']===$source['snapshot'] &&
+                $p['previous']===$state['last'] && $p['actorId']===(int)$r->actor_user_id &&
+                $r->event_type==='synthetic_production.'.$p['kind'] && $p['units']===$source['good'] &&
+                DB::table('users')->where('id',$p['actorId'])->exists());
+            $this->qualityTransition($row,$policy,$state,$p['kind'],$p['acceptedUnits'],$p['actorId'],$source['good']);
+            $state['last']=$p['snapshot'];$state['events'][]=$p;
+        }
+        return $state;
+    }
+
+    private function qualityTransition(object $row,array $policy,array &$state,string $kind,int $accepted,int $actor,int $good): void
+    {
+        $this->require(!$state['accepted']);
+        $external=$policy['input']['partnerId']!==null;
+        if ($kind==='dispatch') {
+            $this->require($external && !$state['dispatched'] && $accepted===0);
+            $state['dispatched']=true;
+        } elseif ($kind==='return') {
+            $this->require($external && $state['dispatched'] && !$state['returned'] && $accepted===0);
+            $state['returned']=true;
+        } else {
+            // Whole-batch release only. Failed inspections may be repeated;
+            // partial acceptance never releases any output automatically.
+            $this->require($kind==='inspection' && (!$external||$state['returned']) &&
+                $accepted>=0 && $accepted<=$good && $actor!==(int)$row->applied_by &&
+                $actor!==($state['events'][0]['actorId']??0));
+            $state['accepted']=$accepted===$good;
+        }
+    }
+
+    /** Record external handoff/return and independent whole-batch inspection; no supplier order or stock transit. */
+    public function qaProductionQualityEvent(int $company,int $actor,string $reference,string $kind,int $acceptedUnits,
+        string $action,?string $expected=null): array
+    {
+        $this->qaGuard();
+        $this->require(\App\Application\CRM\CrmQaDatabase::allowed() &&
+            preg_match('/^SYN-VAL-WO-[0-9]{1,12}$/D',$reference)===1 &&
+            in_array($kind,['dispatch','return','inspection'],true) && $acceptedUnits>=0 && $acceptedUnits<=10000 &&
+            in_array($action,['preview','save'],true) && ($action==='preview'?$expected===null:is_string($expected)));
+        return $this->transaction($company,$actor,$kind==='inspection'?'projects.approve':'projects.write',
+            function() use($company,$actor,$reference,$kind,$acceptedUnits,$action,$expected) {
+            $this->guard($company,$actor,'inventory.read');
+            $row=$this->qaOperation($company,$reference);
+            $this->require($row!==null && $row->status==='production_receiving');
+            $policy=$this->qualityPolicy($company,$row);$this->require($policy!==null);
+            $plan=$this->productionStored($company,$row);$h=$this->productionStageHistory($company,$row,$plan);
+            $source=$this->deferredOutput($company,$row,$plan,$h);$this->require($source!==null);
+            if ($kind==='inspection') foreach ($h['applied'] as $stage)
+                $this->require($actor!==(int)$stage->applied_by);
+            if ($policy['input']['partnerId']!==null) $this->require(DB::table('partners')->where('id',$policy['input']['partnerId'])
+                ->where('company_id',$company)->where('status','active')->where('name','like','Synthetic %')->exists());
+            $state=$this->qualityHistory($company,$row,$policy,$source);
+            $this->require(count($state['events'])<20);
+            $previous=$state['last'];
+            $this->qualityTransition($row,$policy,$state,$kind,$acceptedUnits,$actor,$source['good']);
+            $body=['companyId'=>$company,'reference'=>$reference,'policySnapshot'=>$policy['snapshot'],
+                'sourceSnapshot'=>$source['snapshot'],'previous'=>$previous,'kind'=>$kind,'actorId'=>$actor,
+                'units'=>$source['good'],'acceptedUnits'=>$acceptedUnits,'partnerId'=>$policy['input']['partnerId'],
+                'quotedExternalCostCents'=>$source['good']*$policy['input']['quotedUnitCents'],
+                'releaseAllowed'=>$state['accepted'],'syntheticOnly'=>true,'stockChanged'=>false,'postingAllowed'=>false];
+            $hash=hash('sha256',json_encode($body,JSON_THROW_ON_ERROR));$body+=['snapshot'=>$hash];
+            if ($action==='save') {
+                $this->require(hash_equals($hash,$expected));
+                DB::table('audit_logs')->insert(['company_id'=>$company,'actor_user_id'=>$actor,'entity_type'=>'synthetic_production_quality',
+                    'entity_id'=>$reference,'event_type'=>'synthetic_production.'.$kind,
+                    'metadata'=>json_encode($body,JSON_THROW_ON_ERROR),'created_at'=>now()]);
+            }
+            return $body;
+        });
+    }
+
+    private function qualityReleaseSnapshot(int $company,object $row,array $source): ?string
+    {
+        $policy=$this->qualityPolicy($company,$row);
+        if ($policy===null) return null;
+        $h=$this->qualityHistory($company,$row,$policy,$source);
+        $this->require($h['accepted']);
+        return $h['last'];
+    }
+
     public function qaProductionOutputReceipt(int $company,int $actor,string $reference,int $batch,int $units,
         string $action,?string $expected=null): array
     {
@@ -1272,6 +1420,8 @@ final class SyntheticWarehouseTransfer
             $this->require($source!==null);
             $history=$this->outputReceiptHistory($company,$row,$source);
             $input=['reference'=>$reference,'sourceSnapshot'=>$source['snapshot'],'batch'=>$batch,'units'=>$units];
+            $quality=$this->qualityReleaseSnapshot($company,$row,$source);
+            if ($quality!==null) $input['qualitySnapshot']=$quality;
             $old=$history['records'][$batch]??null;
             if ($old) {
                 $this->require($action==='apply' && (int)$old->applied_by===$actor);
