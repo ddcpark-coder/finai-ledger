@@ -11,6 +11,8 @@ const path = require('node:path');
     let company = 7;
     let complete = false;
     let preview;
+    let actor = 1;
+    let order;
     await page.route('**/*', async route => {
       const req = route.request();
       const url = new URL(req.url()).pathname;
@@ -41,6 +43,36 @@ const path = require('node:path');
         assert.deepEqual(req.postDataJSON(),{document});
         return send({document,kind:complete ? 'issue' : 'purchase',material_cents:complete ? 140 : 0,
           lines:[{sku:'B',quantity:2}]});
+      }
+      if (url === api+'/startOrder') {
+        assert.equal(actor,1);
+        assert.deepEqual(req.postDataJSON(),{document:'D2',sku:'FG',partner:'EXT',external_cents:60});
+        order = {document:'D2',sku:'FG',partner:'EXT',units:2,total_cents:200,status:'started',serials:[]};
+        return send(order);
+      }
+      if (url === api+'/traceSerial') {
+        assert.deepEqual(req.postDataJSON(),{serial:'SN2'});
+        return send({serial:'SN2',document:'D2',sku:'FG',lot:'FG_D2_1',unit_cents:100,
+          materials:[{sku:'A',lot:'L1',source:'R1',quantity:6}],history:[{reference:'QA2',status:'pass'}]});
+      }
+      if (url === api+'/order') {
+        assert.deepEqual(req.postDataJSON(),{document:'D2'});
+        return send(order);
+      }
+      if (url === api+'/inspectOrder') {
+        assert.equal(actor,2);
+        const decision = order.status === 'started' ? 'hold' : 'pass';
+        assert.deepEqual(req.postDataJSON(),{document:'D2',decision,reference:'QC-'+decision});
+        order.status = decision;
+        return send(order);
+      }
+      if (url === api+'/finishOrder') {
+        assert.equal(order.status,'pass');
+        assert.equal(actor,1);
+        assert.deepEqual(req.postDataJSON(),{document:'D2',serials:['SN1','SN2']});
+        order.status = 'finished';
+        order.serials = ['SN1','SN2'];
+        return send(order);
       }
       if (url === api+'/reconcile') return send({lots:2,movements:4,entries:6});
       if (url === api) return send({items,net_cents:items[0]?.signed_cents || 0,errors:[]});
@@ -91,12 +123,44 @@ const path = require('node:path');
       await page.getByText(complete ? 'Izdaj material' : 'Pripravi osnutek nabave').click();
       await page.getByText(complete ? 'Izdaja materiala · D2' : 'Osnutek nabave · D1').waitFor();
     }
+    assert.equal(await page.getByLabel('Oznaka izdaje').inputValue(),'D2');
+    await page.getByLabel('SKU končnega izdelka').fill('FG');
+    await page.getByLabel('Šifra kooperanta').fill('EXT');
+    await page.getByLabel('Strošek kooperanta').fill('60');
+    await page.getByText('Začni proizvodnjo').click();
+    await page.getByText('D2 · V izdelavi').waitFor();
+    actor = 2;
+    await page.reload();
+    await page.getByLabel('Oznaka izdaje').fill('D2');
+    await page.getByText('Odpri nalog').click();
+    for (const decision of ['hold','pass']) {
+      await page.getByLabel('Oznaka zapisnika').fill('QC-' + decision);
+      await page.getByLabel('Odločitev kontrole').selectOption(decision);
+      await page.getByText('Zabeleži kontrolo').click();
+      await page.getByText(decision === 'hold' ? 'D2 · Zadržano' : 'D2 · Kakovost potrjena').waitFor();
+    }
+    actor = 1;
+    await page.reload();
+    await page.getByLabel('Oznaka izdaje').fill('D2');
+    await page.getByText('Odpri nalog').click();
+    const serials = page.getByLabel('Serijske številke');
+    await serials.fill('SN1\nSN1');
+    await page.getByText('Zaključi proizvodnjo').click();
+    assert(await serials.evaluate(el => !el.validity.valid));
+    await serials.fill('SN1\nSN2');
+    await page.getByText('Zaključi proizvodnjo').click();
+    await page.getByText('D2 · Zaključeno').waitFor();
+    await page.getByText('SN2').click();
+    await page.getByText('Sled izdelka · SN2').waitFor();
+    await page.getByText('A · L1 · R1 · 6').waitFor();
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.setViewportSize({width:1366,height:768});
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     company++;
     await page.getByText('Osveži podatke').click();
     await page.getByText(/Podjetje se je spremenilo/).waitFor();
     assert.equal(await page.locator('#planResult').textContent(),'');
+    assert.equal(await page.locator('#production').textContent(),'');
     assert.equal(await page.locator('details').count(),0);
     console.log('SP01 UI synthetic HTTP fixture PASS');
   } finally { await browser.close(); }

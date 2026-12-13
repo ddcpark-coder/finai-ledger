@@ -130,7 +130,7 @@ final class MaterialPlan
         }
         $stock = DB::table('sp01_lots as l')->join('sp01_movements as m',function ($join) {
             $join->on('m.company_id','=','l.company_id')->on('m.sku','=','l.sku')->on('m.lot','=','l.lot');
-        })->where('l.company_id',$company)->where('m.kind','receipt')
+        })->where('l.company_id',$company)->whereIn('m.kind',['receipt','finish'])
           ->whereIn('l.sku',array_column($items,'sku'))->orderBy('m.id')
           ->lockForUpdate()->get(['l.*','m.source']);
         $total = 0;

@@ -646,4 +646,56 @@ final class Next14cSyntheticProviderOrdersTest extends TestCase
         $this->assertSame(0,(int)DB::table('sp01_lots')->sum('on_hand'));
         $this->assertSame(1207,(int)DB::table('sp01_journal')->where('debit','wip')->sum('amount_cents'));
     }
+
+    public function test_production_hold_independent_release_serial_trace_and_subsequent_plan(): void
+    {
+        $this->artisan('migrate',['--path'=>'database/sp01','--force'=>true])->run();
+        $company = $this->company('Synthetic factory');
+        $url = '/api/companies/'.$company->id.'/demo/sp01';
+        $writer = $this->actor($company,'operator',true);
+        $qc = $this->actor($company,'inspector',true);
+        $this->actingAs($writer);
+        $this->postJson($url.'/receive',['source'=>'GR','lot'=>'P1','sku'=>'P',
+            'quantity'=>6,'unit_cents'=>100])->assertOk();
+        $bom = ['units'=>3,'lines'=>[['sku'=>'P','per_unit'=>2]]];
+        $digest = $this->postJson($url.'/plan',$bom)->assertOk()->json('data.digest');
+        $work = ['document'=>'WO5'];
+        $this->postJson($url.'/savePlan',$work+$bom+compact('digest'))->assertOk();
+        $this->postJson($url.'/issue',$work+['labor_cents'=>51,'overhead_cents'=>9])->assertOk();
+        $start = $work+['sku'=>'BOX','partner'=>'PARTNER1','external_cents'=>100];
+        $this->postJson($url.'/startOrder',['external_cents'=>-1]+$start)->assertStatus(422);
+        $this->postJson($url.'/startOrder',$start)->assertOk()
+            ->assertJsonPath('data.total_cents',760)->assertJsonPath('data.status','started');
+        $check = $work+['decision'=>'pass','reference'=>'QC2'];
+        $this->postJson($url.'/inspectOrder',$check)->assertStatus(409);
+        $this->actingAs($qc);
+        $this->postJson($url.'/inspectOrder',$work+['decision'=>'hold','reference'=>'QC1'])
+            ->assertOk()->assertJsonPath('data.status','hold');
+        $finish = $work+['serials'=>['S1','S2','S3']];
+        $this->postJson($url.'/finishOrder',$finish)->assertStatus(409);
+        $this->postJson($url.'/inspectOrder',$check)->assertOk()->assertJsonPath('data.status','pass');
+        $this->actingAs($writer);
+        $this->postJson($url.'/finishOrder',$work+['serials'=>['S1','s1','S3']])->assertStatus(409);
+        $this->assertDatabaseCount('sp01_serials',0);
+        $this->postJson($url.'/finishOrder',$finish)->assertOk()->assertJsonPath('data.status','finished');
+        $this->postJson($url.'/finishOrder',$finish)->assertOk();
+        $this->assertDatabaseCount('sp01_serials',3);
+        $this->getJson($url.'/reconcile')->assertOk();
+        $this->assertSame(760,(int)DB::table('sp01_journal')->where('debit','wip')->sum('amount_cents'));
+        $this->assertSame(760,(int)DB::table('sp01_journal')->where('credit','wip')->sum('amount_cents'));
+        $this->actingAs($this->actor($company,'viewer',false));
+        $this->postJson($url.'/finishOrder',$finish)->assertForbidden();
+        $costs = [];
+        foreach ($finish['serials'] as $serial) {
+            $costs[] = $this->postJson($url.'/traceSerial',compact('serial'))->assertOk()
+                ->assertJsonPath('data.materials.0.source','GR')
+                ->assertJsonPath('data.partner','PARTNER1')->json('data.unit_cents');
+        }
+        sort($costs);
+        $this->assertSame([253,253,254],$costs);
+        $this->postJson($url.'/plan',['units'=>3,'lines'=>[['sku'=>'BOX','per_unit'=>1]]])
+            ->assertOk()->assertJsonPath('data.complete',true)->assertJsonPath('data.cost_cents',760);
+        $this->actingAs($this->actor($this->company('Foreign factory'),'outsidefactory',true));
+        $this->postJson($url.'/traceSerial',['serial'=>'S1'])->assertForbidden();
+    }
 }

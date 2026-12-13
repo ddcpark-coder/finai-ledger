@@ -4,7 +4,7 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
 
-test('SP01 session, typed POS, retry, MRP purchase and issue, source, tenant switch', async () => {
+test('SP01 session, typed POS, retry, MRP, production and serials, source, tenant switch', async () => {
   function element() {
     return {
       children: [], append(child) { this.children.push(child); },
@@ -41,6 +41,18 @@ test('SP01 session, typed POS, retry, MRP purchase and issue, source, tenant swi
         assert.deepEqual(data,{document:'D1'});
         return send({document:'D1',material_cents:0,lines:[{sku:'A',quantity:6}]});
       }
+      if (url === base + '/startOrder') {
+        assert.deepEqual(data,{document:'D1',sku:'FG'});
+        return send({document:'D1',sku:'FG',status:'started',units:2,total_cents:120});
+      }
+      if (url === base + '/inspectOrder') {
+        assert.deepEqual(data,{document:'D1',decision:'pass',reference:'QC1'});
+        return send({document:'D1',sku:'FG',status:'pass',units:2,total_cents:120});
+      }
+      if (url === base + '/finishOrder') {
+        assert.deepEqual(data,{document:'D1',serials:['SN1','SN2']});
+        return send({document:'D1',sku:'FG',status:'finished',units:2,total_cents:120,serials:data.serials});
+      }
       if (url === base + '/events') {
         assert.deepEqual(data,{channel:'pos',sku:'P',quantity:3,unit_cents:5,event_key:'E'});
         items.push({...data,status:'failed',error_code:'LEDGER_REJECTED',attempts:1});
@@ -75,9 +87,22 @@ test('SP01 session, typed POS, retry, MRP purchase and issue, source, tenant swi
     assert.equal(slots.planResult.children[0].textContent,
       complete ? 'Izdaja materiala · D1' : 'Osnutek nabave · D1');
   }
+  const submit = async entries => {
+    const box = slots.production.children.at(-1);
+    entries.forEach((value,i) => box.children[0].children[i+1].children[0].value = value);
+    box.onsubmit({preventDefault(){}});
+    await flush();
+  };
+  await submit(['FG']);
+  await submit(['QC1','pass']);
+  await submit(['SN1\nSN2']);
+  assert.equal(slots.production.children[0].textContent,'D1 · Zaključeno');
+  assert.equal(slots.production.children.at(-1).children[1].children[0].textContent,'SN2');
   id++;
   await slots.refresh.onclick();
   assert.equal(slots.workspace.hidden,true);
+  assert.equal(slots.production.children.length,0);
+  assert.equal(slots.documentKey.value,'');
   assert.equal(slots.planResult.children.length,0);
   assert.equal(slots.items.children.length,0);
 });
