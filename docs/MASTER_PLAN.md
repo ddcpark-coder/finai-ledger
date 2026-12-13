@@ -1,4 +1,6 @@
-# FinAI / e-integrator — MASTER PLAN 3.0
+# FinAI / e-integrator — MASTER PLAN 3.0 (arhiv predhodnega načrta)
+
+**Aktivni operativni načrt:** [MASTER_PLAN_V4.md](MASTER_PLAN_V4.md), potrjen 13. 12. 2026. Vse nespremenjene obvezne zahteve tega dokumenta ostanejo v veljavi; vrstni red faz določa V4.
 
 Potrjeno z nadaljevanjem NN, 2026-12-01. Operativna nadgradnja obstoječega NEXT46–59 načrta, ne začetek novega projekta. Veljajo PROJECT_RULES.md, strožje FinAI projektne omejitve in dokumentirani izolirani deploy postopki. Ta načrt ne odobri javne prijave, resničnih podatkov, migracij na gostovanju ali produkcijskega knjiženja.
 

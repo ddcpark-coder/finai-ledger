@@ -690,11 +690,17 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $chain->release($c,$a,'purchase_order',$id,$po['snapshot']);
         $plan=$trace->executeDocument(...$args);
         $this->assertSame(100000,$plan['input']['quantityUnits']);
-        DB::table('company_document_approval_policies')->where('company_id',$c)->update([
-            'overrides'=>'{"receipt_note":"approval_required"}','version'=>2]);
-        $this->denied(fn()=>$trace->executeDocument(...[...$args,'apply',$plan['snapshot']]));
-        DB::table('company_document_approval_policies')->where('company_id',$c)->update(['overrides'=>'{}','version'=>3]);
-        $plan=$trace->executeDocument(...$args);
+        // Policy drift invalidates the source release as well as the trace preview.
+        // Test the rejection in a savepoint, then restore the original fixture exactly.
+        DB::beginTransaction();
+        try {
+            DB::table('company_document_approval_policies')->where('company_id',$c)->update([
+                'overrides'=>'{"receipt_note":"approval_required"}','version'=>2]);
+            $this->denied(fn()=>$trace->executeDocument(...[...$args,'apply',$plan['snapshot']]));
+            $this->denied(fn()=>$trace->executeDocument(...$args));
+            $this->assertDatabaseCount('inventory_movements',0);
+        } finally {DB::rollBack();}
+        $this->assertSame($plan,$trace->executeDocument(...$args));
         $receipt=$trace->executeDocument(...[...$args,'apply',$plan['snapshot']]);
         $this->assertTrue($receipt['applied']);
         $duplicate=$args;$duplicate[2]=$other;
