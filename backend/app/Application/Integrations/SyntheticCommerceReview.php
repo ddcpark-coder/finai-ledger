@@ -133,7 +133,7 @@ final class SyntheticCommerceReview
         foreach ($page['items'] as $item) {
             $group = &$groups[$item['provider']][$item['status']];
             if ($item['total_cents'] > PHP_INT_MAX - $group['amount_cents']) {
-                throw new \\DomainException('Synthetic evidence amount overflow.');
+                throw new \DomainException('Synthetic evidence amount overflow.');
             }
             $group['count']++;
             $group['amount_cents'] += $item['total_cents'];
