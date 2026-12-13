@@ -162,4 +162,35 @@ final class Sp01StockLedgerTest extends TestCase
             ->update(['amount_cents' => 601]);
         $this->denied(fn () => $ledger->reconcile($c, $a));
     }
+
+    public function test_completion_conserves_cost_and_supports_sales_and_reissue(): void
+    {
+        $this->artisan('migrate', [
+            '--path' => 'database/sp01/2026_12_13_000001_create_sp01_stock_ledger.php',
+            '--force' => true,
+        ])->run();
+        config()->set('finai.synthetic_commerce_staging_enabled', true);
+        $company = Company::query()->create(['name' => 'Synthetic finish', 'active' => true]);
+        $c = $company->id;
+        $a = $this->actor($company, 'producer', true)->id;
+        $ledger = app(StockLedger::class);
+        $ledger->receive($c,$a,'GR','P','L',2,100);
+        $ledger->issue($c,$a,'WIP:WO:1','P','L',2);
+        $this->denied(fn () => $ledger->finish($c,$a,'WO','FG',3,199,50,40,11));
+        $result = $ledger->finish($c,$a,'WO','FG',3,200,50,40,11);
+        $this->assertSame(301,$result['total_cents']);
+        $this->assertSame([2,1],array_column($result['lots'],'quantity'));
+        $this->assertSame([100,101],array_column($result['lots'],'unit_cents'));
+        $this->denied(fn () => $ledger->finish($c,$a,'WO','FG',3,200,0,0,0));
+        $this->assertDatabaseHas('sp01_journal',['source'=>'COST:WO:external',
+            'debit'=>'wip','credit'=>'external','amount_cents'=>11]);
+        $this->assertDatabaseHas('sp01_journal',['source'=>'FG:WO:1',
+            'debit'=>'inventory','credit'=>'wip','amount_cents'=>200]);
+        $ledger->sell($c,$a,'SALE','FG','FG_WO_1',2,500);
+        $ledger->issue($c,$a,'WIP:SECOND:1','FG','FG_WO_2',1);
+        $ledger->finish($c,$a,'SECOND','NEXT',1,101,0,0,0);
+        $this->assertSame(4,$ledger->reconcile($c,$a)['lots']);
+        DB::table('sp01_journal')->where('source','FG:WO:2')->update(['amount_cents'=>100]);
+        $this->denied(fn () => $ledger->reconcile($c,$a));
+    }
 }

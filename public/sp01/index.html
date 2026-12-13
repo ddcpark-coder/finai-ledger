@@ -43,6 +43,19 @@
 </fieldset>
 </form>
 <div id="planResult" tabindex="-1" aria-live="polite"></div>
+<h2>Proizvodni nalog</h2>
+<form id="lookup" autocomplete="off">
+<fieldset id="lookupFields">
+<legend>Iskanje po oznaki izdaje materiala</legend>
+<p>Za začetek izberite izdajo. Za nadzor kakovosti naj drug uporabnik odpre že začeti nalog v istem podjetju.</p>
+<div class="grid">
+<label>Oznaka izdaje<input id="documentKey" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64" required></label>
+<button value="/workDocument">Prikaži izdajo</button>
+<button value="/order">Odpri nalog</button>
+</div>
+</fieldset>
+</form>
+<div id="production" tabindex="-1" aria-live="polite"></div>
 <h2>Prodaja po vračilih na tej strani <output id="net"></output></h2>
 <p>Razprite posamezni dogodek za pregled postavke in povezave z izvorom.</p>
 <button id="first">Prva stran</button> <button id="next">Naslednja stran</button>

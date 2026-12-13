@@ -41,3 +41,6 @@ Kosovnica → uskladitev dnevnika → prosti LOT po prevzemih → strošek in pr
 
 ### SP01.4 • proizvodnja in nabava
 Testna pot povezuje večnivojsko kosovnico, predlog nabave, sledljive izdaje LOT in kalkulacijo s sintetičnim dnevnikom. Izolirana migracija database/sp01/2026_12_14_000004_create_sp01_work_documents.php ostaja izven rednih migracij. Odprti so naročanje pri dobavitelju, prevzem gotovih izdelkov, obračun dela in režije v poslovni GL, uradni DMS, serijske številke, kakovost, kooperanti in prenosna obnova. Formalno 8/20.
+
+### SP01.5 • proizvodni nalogi in prevzem
+Izdaja materiala → nalog z oznako kooperanta → neodvisna kontrola → prevzem po vrednostnih serijah → sledenje po serijski številki. Stroški se uskladijo v sintetičnem dnevniku. Izhodni LOT je na voljo za naslednjo kosovnico. Integracijska veja brez namestitve. Odprti so register in dokumenti kooperantov, izhodna sled serij pri prodaji, poslovna GL, uradni dokumenti, prenosna obnova in prevzem na napravah. Formalno 8/20.

@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Api;
 use App\Application\Integrations\CompanyWorkflowAccess;
 use App\Application\Sp01\CommerceEngine;
 use App\Application\Sp01\MaterialPlan;
+use App\Application\Sp01\ProductionOrder;
+use App\Application\Sp01\SerialTrace;
 use App\Application\Sp01\WorkDocument;
 use App\Application\Sp01\StockLedger;
 use App\Http\Controllers\Controller;
@@ -22,7 +24,7 @@ final class Sp01Controller extends Controller
         $action = $request->route()->getName();
         try {
             CompanyWorkflowAccess::requirePermission($companyId, $actor,
-                in_array($action, ['sp01.report','sp01.reconcile','sp01.plan','sp01.reviewPlan','sp01.workDocument'], true) ? 'orders.read' : 'orders.write');
+                in_array($action, ['sp01.report','sp01.reconcile','sp01.plan','sp01.reviewPlan','sp01.workDocument','sp01.order','sp01.traceSerial'], true) ? 'orders.read' : 'orders.write');
         } catch (\DomainException) {
             abort(403);
         }
@@ -30,6 +32,12 @@ final class Sp01Controller extends Controller
         $bom = ['units'=>'required|integer|between:1,10000',
             'lines'=>'required|array|min:1|max:30'];
         $rules = match ($action) {
+            'sp01.startOrder' => ['document'=>$key,'sku'=>$key,'partner'=>['sometimes', ...$key],
+                'external_cents'=>'sometimes|integer|between:0,1000000000'],
+            'sp01.inspectOrder' => ['document'=>$key,'decision'=>'required|string|in:pass,hold','reference'=>$key],
+            'sp01.finishOrder' => ['document'=>$key,'serials'=>'required|array|min:1|max:10000'],
+            'sp01.order' => ['document'=>$key],
+            'sp01.traceSerial' => ['serial'=>$key],
             'sp01.plan' => $bom,
             'sp01.savePlan' => $bom + ['document'=>$key,'digest'=>'required|string|size:64'],
             'sp01.reviewPlan','sp01.purchase','sp01.workDocument' => ['document'=>$key],
@@ -56,12 +64,15 @@ final class Sp01Controller extends Controller
         if ($action !== 'sp01.webhook') {
             abort_if((bool) array_diff(array_keys($request->all()), array_keys($rules)), 422);
             $input = $request->validate($rules);
-            foreach (['quantity', 'unit_cents','labor_cents','overhead_cents'] as $field) {
+            foreach (['quantity', 'unit_cents','labor_cents','overhead_cents','external_cents'] as $field) {
                 abort_if(isset($input[$field]) && !is_int($input[$field]), 422);
             }
         }
         try {
             $data = match ($action) {
+                'sp01.startOrder','sp01.inspectOrder','sp01.finishOrder','sp01.order' =>
+                    app(ProductionOrder::class)->run($companyId,$actor,$input,$action),
+                'sp01.traceSerial' => app(SerialTrace::class)->find($companyId,$actor,$input['serial']),
                 'sp01.purchase','sp01.issue','sp01.workDocument' =>
                     app(WorkDocument::class)->run($companyId,$actor,$input,$action),
                 'sp01.plan','sp01.savePlan','sp01.reviewPlan' =>
