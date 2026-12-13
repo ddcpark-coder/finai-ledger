@@ -81,6 +81,14 @@ Route::middleware(['auth:web','verified',RequirePrivilegedTwoFactor::class,'thro
         [SyntheticReceiptSyncController::class, 'store'])
         ->whereNumber('companyId')->where('documentId', '[A-Z0-9-]+');
 
+    // Authenticated synthetic inbox only. No external callbacks.
+    foreach (['report', 'events', 'retry', 'receive'] as $operation) {
+        $path = '/companies/{companyId}/demo/sp01'.($operation === 'report' ? '' : '/'.$operation);
+        Route::match([$operation === 'report' ? 'GET' : 'POST'], $path,
+            [\App\Http\Controllers\Api\Sp01Controller::class, 'handle'])
+            ->whereNumber('companyId')->name('sp01.'.$operation);
+    }
+
     // Local/testing only + explicit flag + session/verified/TOTP + company RBAC.
     // PII-free synthetic staged orders. No live webhook or booking route.
     Route::get('/companies/{companyId}/demo/commerce-review',

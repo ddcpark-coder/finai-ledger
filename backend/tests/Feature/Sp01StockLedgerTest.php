@@ -1,0 +1,96 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Application\Sp01\StockLedger;
+use App\Models\Company;
+use App\Models\User;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+final class Sp01StockLedgerTest extends TestCase
+{
+    private function actor(Company $company, string $login, bool $write): User
+    {
+        $actor = User::query()->create([
+            'name' => $login, 'email' => $login.'@example.test',
+            'password' => 'synthetic-only-test-password', 'active' => true,
+        ]);
+        $actor->forceFill(['email_verified_at' => now()])->save();
+        $roleId = DB::table('roles')->insertGetId([
+            'key' => 'sp01-'.$actor->id, 'name' => 'SP01 role', 'system' => true,
+        ]);
+        if ($write) {
+            $permission = DB::table('permissions')
+                ->where('key', 'orders.write')->value('id');
+            if (! $permission) {
+                $permission = DB::table('permissions')->insertGetId([
+                    'key' => 'orders.write', 'name' => 'Orders write',
+                ]);
+            }
+            DB::table('permission_role')->insert([
+                'role_id' => $roleId, 'permission_id' => $permission,
+            ]);
+        }
+        // Read permission is distinct from write, enabling true reviewer-only
+        // actors to inspect the PII-free inbox without changing any order.
+        $readPermission = DB::table('permissions')->where('key', 'orders.read')->value('id');
+        if (! $readPermission) {
+            $readPermission = DB::table('permissions')->insertGetId([
+                'key' => 'orders.read', 'name' => 'Synthetic commerce review read',
+            ]);
+        }
+        DB::table('permission_role')->insert([
+            'role_id' => $roleId, 'permission_id' => $readPermission,
+        ]);
+        $actor->companies()->attach($company->id, [
+            'role_id' => $roleId, 'status' => 'active', 'joined_at' => now(),
+        ]);
+        return $actor;
+    }
+
+
+    private function denied(callable $attempt): void
+    {
+        try {
+            $attempt();
+            $this->fail('Expected operation to be denied.');
+        } catch (\DomainException $e) {
+            $this->assertNotEmpty($e->getMessage());
+        }
+    }
+
+    public function test_lot_reservations_approval_journal_and_full_return(): void
+    {
+        $this->artisan('migrate', [
+            '--path' => 'database/sp01/2026_12_13_000001_create_sp01_stock_ledger.php',
+            '--force' => true,
+        ])->run();
+        config()->set('finai.synthetic_commerce_staging_enabled', true);
+        $company = Company::query()->create(['name' => 'Synthetic lot', 'active' => true]);
+        $c = $company->id;
+        $a = $this->actor($company, 'seller', true)->id;
+        $b = $this->actor($company, 'reviewer', true)->id;
+        $ledger = app(StockLedger::class);
+        $this->denied(fn () => $ledger->receive($c + 1, $a, 'GR', 'P', 'L', 5, 120));
+        $ledger->receive($c, $a, 'GR', 'P', 'L', 5, 120);
+        $ledger->sell($c, $a, 'S', 'P', 'L', 4, 800, true);
+        $this->denied(fn () => $ledger->sell($c, $a, 'X', 'P', 'L', 2, 400));
+        $this->denied(fn () => $ledger->approve($c, $a, 'S'));
+        $this->assertDatabaseCount('sp01_journal', 1);
+        $this->assertDatabaseHas('sp01_lots', ['on_hand' => 5, 'reserved' => 4]);
+        $ledger->approve($c, $b, 'S');
+        $this->assertDatabaseHas('sp01_journal', ['actor_id' => $b, 'source' => 'S',
+            'debit' => 'cost_of_sales', 'credit' => 'inventory', 'amount_cents' => 480]);
+        $ledger->sell($c, $a, 'POS', 'P', 'L', 1, 200);
+        $this->assertDatabaseHas('sp01_lots', ['on_hand' => 0, 'reserved' => 0]);
+        $ledger->reverse($c, $a, 'S', 'RMA');
+        $this->denied(fn () => $ledger->reverse($c, $a, 'S', 'RMA2'));
+        $this->assertDatabaseHas('sp01_lots', ['on_hand' => 4, 'reserved' => 0]);
+        $this->assertDatabaseHas('sp01_journal', ['source' => 'RMA',
+            'debit' => 'revenue', 'credit' => 'receivable', 'amount_cents' => 800]);
+        $this->assertDatabaseHas('sp01_journal', ['source' => 'RMA',
+            'debit' => 'inventory', 'credit' => 'cost_of_sales', 'amount_cents' => 480]);
+        $this->assertDatabaseCount('sp01_journal', 7);
+    }
+}
