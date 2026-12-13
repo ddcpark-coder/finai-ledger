@@ -1755,8 +1755,9 @@ final class SyntheticWarehouseTransfer
             foreach ($types as $role=>$type) {
                 $id=$mapping[$role];
                 $this->require(is_int($id) && $id>0 && !isset($seen[$id]));
-                $a=DB::table('accounts')->where('company_id',$company)->where('id',$id)->where('active',true)
-                    ->where('postable',true)->where('requires_open_item',false)->lockForUpdate()->first();
+                $query=DB::table('accounts')->where('company_id',$company)->where('id',$id)->where('requires_open_item',false);
+                if (!$historical) $query->where('active',true)->where('postable',true);
+                $a=$query->lockForUpdate()->first();
                 $this->require($a!==null && $a->type===$type && preg_match('/^[0-9]{3,8}$/D',$a->code)===1 &&
                     $a->name==='Synthetic account '.$a->code);
                 $accounts[$role]=['accountId'=>$id,'code'=>$a->code,'type'=>$type];
@@ -1869,6 +1870,56 @@ final class SyntheticWarehouseTransfer
         });
     }
 
+    /** Financial inverse preview only: inventory reversal has not been proven. */
+    public function qaProductionReversalPreview(int $company,int $actor,string $reference,string $date): array
+    {
+        $this->qaGuard();
+        $this->require(DB::connection()->getDatabaseName()===':memory:' &&
+            preg_match('/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/D',$date)===1 &&
+            checkdate((int)substr($date,5,2),(int)substr($date,8,2),(int)substr($date,0,4)));
+        return $this->transaction($company,$actor,'projects.approve',function() use($company,$actor,$reference,$date) {
+            $this->guard($company,$actor,'ledger.post');
+            $proof=$this->qaReadPostedProduction($company,$actor,$reference);
+            $records=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_production_ledger')
+                ->where('entity_id',$reference)->where('event_type','synthetic_production.ledger_posted')->limit(2)->get();
+            $this->require($records->count()===1 && (int)$records->first()->actor_user_id!==$actor);
+            $plan=json_decode($records->first()->metadata,true,64,JSON_THROW_ON_ERROR)['plan'];
+            $order=$this->qaOperation($company,$reference);
+            $this->require($order!==null && $actor!==(int)$order->applied_by && $actor!==(int)$order->approved_by);
+            $calendar=$plan['calendar'];
+            $period=\App\Application\Accounting\LedgerPostingGuard::openPeriod($company,$calendar['yearId'],$calendar['periodId']);
+            $this->require($date>=$period->starts_on && $date<=$period->ends_on);
+            $events=[];$debit=0;$credit=0;$previous=null;
+            // Undo in reverse source sequence; keep zero-cent evidence without empty journals.
+            foreach (array_reverse($plan['events'],true) as $i=>$event) {
+                $source=$this->qaOperation($company,$event['recordedExecution']['sourceReference']);
+                $this->require($source!==null && $actor!==(int)$source->applied_by && $actor!==(int)$source->approved_by &&
+                    $date>=$event['calendar']['proposedDate']);
+                $original=$proof['events'][$i];$lines=[];
+                if ($original['journalId']!==null) {
+                    // Preview a new accounting action only against currently postable accounts.
+                    \App\Application\Accounting\LedgerPostingGuard::journalEntries($company,$original['journalId']);
+                    foreach ($event['lines'] as $l) $lines[]=['lineNo'=>$l['lineNo'],'role'=>$l['role'],'accountId'=>$l['accountId'],
+                        'debitCents'=>$l['creditCents'],'creditCents'=>$l['debitCents']];
+                }
+                $dr=array_sum(array_column($lines,'debitCents'));$cr=array_sum(array_column($lines,'creditCents'));
+                $this->require($dr===$cr && $dr===$event['creditCents'] && $cr===$event['debitCents']);
+                $debit+=$dr;$credit+=$cr;
+                $body=['sourceEventId'=>$event['sourceEventId'],'originalProposalId'=>$event['proposalId'],
+                    'originalJournalId'=>$original['journalId'],'previousInverse'=>$previous,'lines'=>$lines,
+                    'debitCents'=>$dr,'creditCents'=>$cr,'zeroCentEvent'=>$event['zeroCentEvent']];
+                $previous=hash('sha256',json_encode($body,JSON_THROW_ON_ERROR));
+                $events[]=$body+['inverseId'=>$previous];
+            }
+            $body=['companyId'=>$company,'reference'=>$reference,'originalPlanSnapshot'=>$proof['planSnapshot'],
+                'yearId'=>$calendar['yearId'],'periodId'=>$calendar['periodId'],'proposedDate'=>$date,
+                'events'=>$events,'lastInverse'=>$previous,'totalDebitCents'=>$debit,'totalCreditCents'=>$credit,
+                'syntheticOnly'=>true,'financialInverseOnly'=>true,'stockInverseVerified'=>false,
+                'postingAllowed'=>false,'stockChanged'=>false,'posted'=>false];
+            return $body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
+        });
+    }
+
     private function completedProductionLedger(int $company,int $actor,string $reference,array $mapping,
         int $yearId,int $periodId,string $date,string $expected,?int $reader): array
     {
@@ -1931,7 +1982,9 @@ final class SyntheticWarehouseTransfer
                         $j->status==='posted' && $j->posted_at!==null && $j->reversal_of_id===null &&
                         (int)$j->created_by===$actor && (int)$j->posted_by===$actor &&
                         !DB::table('journals')->where('reversal_of_id',$jid)->exists());
-                    $lines=\App\Application\Accounting\LedgerPostingGuard::journalEntries($company,$jid);
+                    $lines=$verifyOnly?
+                        \App\Application\Accounting\LedgerPostingGuard::historicalProductionEntries($company,$jid):
+                        \App\Application\Accounting\LedgerPostingGuard::journalEntries($company,$jid);
                     $this->require(count($lines)===count($event['lines']));
                     foreach ($lines as $k=>$l) {
                         $e=$event['lines'][$k];

@@ -78,7 +78,9 @@ final class SyntheticLedgerReports
         $raw=DB::table('journal_entries')->where('journal_id',$j->id)->orderBy('line_no')->limit(101)->get();
         $this->require($raw->count()>=2 && $raw->count()<=100);
         foreach ($raw as $l) {$this->money($l->debit);$this->money($l->credit);}
-        $entries=LedgerPostingGuard::journalEntries($company,(int)$j->id);
+        $entries=isset($productionProofs[(int)$j->id])?
+            LedgerPostingGuard::historicalProductionEntries($company,(int)$j->id):
+            LedgerPostingGuard::journalEntries($company,(int)$j->id);
         $this->require(count($entries)===$raw->count());
         $lines=[];$debit=0;$credit=0;$seen=[];
         foreach ($entries as $l) {

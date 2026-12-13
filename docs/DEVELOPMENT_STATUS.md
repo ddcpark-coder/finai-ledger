@@ -484,3 +484,6 @@ Explicit preparation of balanced synthetic draft after confirmed three-way match
 
 ## Package 10 — R77 accepted; R78 candidate
 #352 exact head 3657ccf09fa334bbee14230e297927f7e054272e 2/2 CI PASS, main 1cbcd1788d181166fd4829470eb7c04717d76381. R76 API push 48951612594 PASS. R78 separates historical reader authorization from original poster current membership; private verify-only path can reconcile closed/locked accounting periods with unchanged source, mapping, journals and lock evidence. No write permission or reopened period; active accounts still required, historical role attestation not independently certified. Tests pending exact-head CI. Reversal and shared native/offline review remain open; 8/20 packages and 3/5 package 09 unchanged.
+
+## Package 10 — R78 accepted; R79 candidate
+#353 exact head 304c9f4c620277934eb6629965d96cfe1ccdeff6 2/2 CI PASS, main 5a3cf6efd9a9f81ede4311b9669e56515de37e0d. R77 API push 48952026639 PASS. R79 candidate: historical production account identity survives deactivation, without changing generic journal write validation. Independent same-period financial inverse preview, no actual reversal because inventory inverse is unverified. Targeted integration tests, CI pending. 8/20 packages and 3/5 package 09 unchanged. Native/offline acceptance and actual source dates still open.

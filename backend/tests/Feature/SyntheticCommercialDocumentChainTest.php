@@ -1279,6 +1279,33 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame(0,$card['account']['closingDebitCents']);
         $this->assertSame($report,$reports->preview(...$reportArgs));
         $this->assertDatabaseCount('journals',1);
+        $reversalReviewer=$this->actor($company,'execution-reversal-reviewer',
+            ['ledger.read','ledger.post','projects.read','projects.approve','inventory.read']);
+        $inverseArgs=[$company->id,$reversalReviewer->id,$ref,'2026-12-10'];
+        $inverse=$s->qaProductionReversalPreview(...$inverseArgs);
+        $this->assertSame(30200,$inverse['totalDebitCents']);
+        $this->assertSame(30200,$inverse['totalCreditCents']);
+        $this->assertSame($jid,$inverse['events'][0]['originalJournalId']);
+        $this->assertFalse($inverse['stockInverseVerified']);$this->assertFalse($inverse['postingAllowed']);
+        foreach ($dated['events'][0]['lines'] as $i=>$l) {
+            $this->assertSame($l['accountId'],$inverse['events'][0]['lines'][$i]['accountId']);
+            $this->assertSame($l['debitCents'],$inverse['events'][0]['lines'][$i]['creditCents']);
+            $this->assertSame($l['creditCents'],$inverse['events'][0]['lines'][$i]['debitCents']);
+        }
+        $this->assertSame($inverse,$s->qaProductionReversalPreview(...$inverseArgs));
+        $this->denied(fn()=>$s->qaProductionReversalPreview($company->id,$reader->id,$ref,'2026-12-10'));
+        $this->denied(fn()=>$s->qaProductionReversalPreview($company->id,$reversalReviewer->id,$ref,'2026-12-02'));
+        $this->assertDatabaseCount('journals',1);
+        // Retired accounts remain valid historical identities, not posting targets.
+        DB::table('accounts')->where('id',$mapping['finished_goods'])->update(['active'=>false,'postable'=>false]);
+        $this->assertSame($proof,$s->qaReadPostedProduction(...$readArgs));
+        $this->assertSame($report,$reports->preview(...$reportArgs));
+        $this->denied(fn()=>$s->qaPostCompletedProduction(...$postArgs));
+        $this->denied(fn()=>$s->qaProductionReversalPreview(...$inverseArgs));
+        DB::table('accounts')->where('id',$mapping['finished_goods'])->update(['type'=>'synthetic_wip']);
+        $this->denied(fn()=>$s->qaReadPostedProduction(...$readArgs));
+        $this->denied(fn()=>$reports->preview(...$reportArgs));
+        DB::table('accounts')->where('id',$mapping['finished_goods'])->update(['active'=>true,'postable'=>true,'type'=>'synthetic_inventory']);
         // Current poster privileges are not a condition of historical evidence.
         DB::table('company_user')->where('company_id',$company->id)->where('user_id',$poster->id)->update(['status'=>'inactive']);
         $this->assertSame($proof,$s->qaReadPostedProduction(...$readArgs));
@@ -1292,6 +1319,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame($report,$reports->preview(...$reportArgs));
         $this->denied(fn()=>$s->qaPostCompletedProduction(...$postArgs));
         $this->assertDatabaseHas('accounting_periods',['id'=>$period,'status'=>'locked']);
+        $this->denied(fn()=>$s->qaProductionReversalPreview(...$inverseArgs));
         $lockAudit=DB::table('audit_logs')->where('company_id',$company->id)->where('entity_type','accounting_period')
             ->where('entity_id',(string)$period)->where('event_type','accounting_period.locked')->first();
         DB::table('audit_logs')->where('id',$lockAudit->id)->update(['event_type'=>'accounting_period.invalid']);
