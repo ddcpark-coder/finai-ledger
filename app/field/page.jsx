@@ -1,6 +1,7 @@
 "use client";
 import OfflinePurchaseReview from "../procurement/OfflinePurchaseReview";
 import OfflineAdvanceReview from "../documents/OfflineAdvanceReview";
+import OfflineProductionReview from "../documents/OfflineProductionReview";
 
 import {useEffect,useRef,useState} from "react";
 import Link from "next/link";
@@ -539,6 +540,7 @@ export default function FieldDemo(){
   </section>
   <OfflinePurchaseReview/>
         <OfflineAdvanceReview/>
+        <OfflineProductionReview/>
   <BusinessBriefCompact key={companyId} companyId={companyId} mode="mobile"/>
   <p className="small">Ni dejanskega prevzema, kvalificiranega podpisa, avtomatske sinhronizacije, bančnih ali računovodskih knjižb. Brskalnik lahko lokalne podatke izbriše; to ni produkcijska hramba.</p>
   <Link href="/">Nazaj v FinAI</Link>

@@ -197,6 +197,39 @@ function commercialTaxProof(d,c,n,item,month){
   p.sourceGrossCents===p.sourceNetCents+p.sourceTaxCents&&p.previousGrossCents+p.grossCents===p.cumulativeGrossCents&&p.cumulativeGrossCents<=p.sourceGrossCents);
  return d;
 }
+const productionRoles=["material_stock","work_in_progress","finished_goods","labor_absorption","overhead_absorption"];
+export function productionLedgerProof(d,c,ref){
+ const cents=v=>Number.isSafeInteger(v)&&v>=0;
+ need(id(c)&&/^SYN-VAL-WO-[0-9]{1,12}$/.test(ref)&&d?.companyId===c&&d.reference===ref&&id(d.fiscalYearId)&&
+  ["posted","compensated"].includes(d.status)&&hash(d.snapshot)&&hash(d.originalPlanSnapshot)&&
+  d.syntheticOnly===true&&d.readOnly===true&&d.postingAllowed===false&&d.stockChanged===false&&d.actualBusinessDatesVerified===false&&d.wipCents===0&&
+  Array.isArray(d.events)&&d.events.length>=1&&d.events.length<=140&&Array.isArray(d.rows)&&d.rows.length===5);
+ const eventIds=new Set(),proposals=new Set(),journals=new Set();
+ for(const e of d.events){
+  need(hash(e.sourceEventId)&&hash(e.proposalId)&&!eventIds.has(e.sourceEventId)&&!proposals.has(e.proposalId)&&
+   (e.journalId===null||(id(e.journalId)&&!journals.has(e.journalId))));
+  eventIds.add(e.sourceEventId);proposals.add(e.proposalId);if(e.journalId!==null)journals.add(e.journalId);
+ }
+ need(journals.size>0);
+ const comp=d.compensation,done=d.status==="compensated";
+ if(done)need(d.events.length===1&&comp&&id(comp.journalId)&&!journals.has(comp.journalId)&&
+  comp.originalJournalId===d.events[0].journalId&&comp.sourceEventId===d.events[0].sourceEventId&&hash(comp.proposalId)&&hash(comp.planSnapshot));
+ else need(comp===null);
+ const keys=["originalDebitCents","originalCreditCents","compensationDebitCents","compensationCreditCents"];
+ const totals=Object.fromEntries(keys.map(k=>[k,0]));
+ const roles=new Set();let net=0;
+ for(const r of d.rows){
+  need(productionRoles.includes(r.role)&&!roles.has(r.role)&&keys.every(k=>cents(r[k]))&&Number.isSafeInteger(r.netCents)&&
+   r.compensationDebitCents===(done?r.originalCreditCents:0)&&r.compensationCreditCents===(done?r.originalDebitCents:0)&&
+   r.netCents===r.originalDebitCents-r.originalCreditCents+r.compensationDebitCents-r.compensationCreditCents);
+  roles.add(r.role);net+=r.netCents;need(Number.isSafeInteger(net));
+  if(r.role==="work_in_progress")need(r.netCents===0);
+  for(const k of keys){totals[k]+=r[k];need(Number.isSafeInteger(totals[k]));}
+ }
+ need(net===0&&keys.every(k=>totals[k]===d[k])&&d.originalDebitCents===d.originalCreditCents&&
+  d.originalDebitCents>0&&d.compensationDebitCents===d.compensationCreditCents);
+ return d;
+}
 export function createArchiveQaClient({base=DMS_QA_BASE,origin=typeof location==="undefined"?"":location.origin,
  fetcher=globalThis.fetch,cookie=()=>typeof document==="undefined"?"":document.cookie,cryptoProvider=globalThis.crypto}={}){
  need(archiveQaAvailable(base,origin));
@@ -215,6 +248,13 @@ export function createArchiveQaClient({base=DMS_QA_BASE,origin=typeof location==
   return r;
  };
  return {
+  async productionLedger(c,ref){
+   need(id(c)&&typeof ref==="string"&&/^SYN-VAL-WO-[0-9]{1,12}$/.test(ref)&&archiveQaAvailable(base,origin));
+   const response=await fetcher(base.replace(/\/$/,"")+"/companies/"+c+"/demo/production-ledger/"+ref,
+    {method:"GET",headers:{Accept:"application/json","X-Requested-With":"XMLHttpRequest"},credentials:"include",cache:"no-store",redirect:"error"});
+   if(!response.ok)throw Error("Pregled proizvodnih dokazil zavrnjen ("+response.status+").");
+   return productionLedgerProof((await response.json()).data,c,ref);
+  },
   async preview(c,k,n){return proof((await (await req(c,k,n)).json()).data,c,k,n);},
   async confirm(c,k,n,p){
    proof(p,c,k,n);need(p.archiveId===null);

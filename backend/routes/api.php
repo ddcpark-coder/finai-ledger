@@ -182,6 +182,11 @@ Route::middleware(['auth:web','verified',RequirePrivilegedTwoFactor::class,'thro
         [\App\Http\Controllers\Api\SyntheticCommercialController::class,'advanceReceipt'])
         ->whereNumber('companyId')->whereNumber('documentId')->whereNumber('accountId')->where('reference','SYN-BTX-[0-9]{1,12}');
 
+    // R82: read-only production ledger/compensation proof; never a posting endpoint.
+    Route::get('/companies/{companyId}/demo/production-ledger/{reference}',
+        [\App\Http\Controllers\Api\SyntheticCommercialController::class,'productionLedgerEvidence'])
+        ->whereNumber('companyId')->where('reference','SYN-VAL-WO-[0-9]{1,12}');
+
     // R72: read-only financial and original-cost stock reconciliation.
     Route::get('/companies/{companyId}/demo/archive-evidence/adjustment_document/{documentId}/receivable/{itemId}/return-evidence',
         [\App\Http\Controllers\Api\SyntheticCommercialController::class,'commercialReturnEvidence'])

@@ -1,0 +1,25 @@
+{
+  "schema": "finai.production.review.qa.v1",
+  "syntheticOnly": true,
+  "currency": "EUR",
+  "materials": [
+    {
+      "openingPieces": 10,
+      "consumedPieces": 8,
+      "unitCostCents": 1250
+    },
+    {
+      "openingPieces": 5,
+      "consumedPieces": 2,
+      "unitCostCents": 800
+    }
+  ],
+  "plannedPieces": 4,
+  "goodPieces": 3,
+  "scrapPieces": 1,
+  "laborCents": 2500,
+  "overheadCents": 1000,
+  "expectedMaterialCents": 11600,
+  "expectedOutputCents": 15100,
+  "expectedJournalCents": 30200
+}

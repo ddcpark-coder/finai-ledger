@@ -1,0 +1,14 @@
+# Paketa 09 in 10 – združeni prevzem (13. 12. 2026)
+
+## Zakaj napredek stoji
+8/20 = formalno sprejeti paketi, ne delež kode. Paket 09: 3/5 omejenih QA meril (R60 matrika), merili 3 in 5 odprti. R61–73 bistveno dopolnili avanse/korekcije in zaloge, brez popolnega zakonitega dokumenta, enotnega večzahtevnega prevzema in trajnega platformnega izvajanja. Paket 10: R74–82 preveč ozko poglabljanje proizvodnega računovodstva; obvezni LOT/serije, inventura, MRP, kakovost, kooperanti, več skladišč, trajnost in uskladitev niso celovito prevzeti. Ne označuj nepreverjenega obsega kot narejenega. R81.1 potrjen in nameščen; R82 začetno 7/8 CI, 403 na prvem HTTP testu. Dopolnjena testna seja z Origin kot obstoječi uspešni primeri; brez sprememb middleware. R82 združeno vključuje PHP/JS/C# skupni sintetični primer, offline panel v field in offline, Windows self-test. Čaka CI.
+
+## Preostali združeni sklopi – cilj, ne zagotovilo števila PR
+| Sklop | Obseg | Dokaz sprejema |
+|---|---|---|
+| A – P09 komercialna vertikala | Ponudba, predračun, račun, avans, korekcija, vračilo, DMS, odobritev in poravnava | En večzahtevni test celotnega toka, pravilni saldakonti, dokazila, stanje zalog, davčni kontrolni izračuni; pravna veljavnost ostane ločen gate |
+| B – P10 operativne zaloge | Popis/razlike, LOT/serije, več skladišč, rezervacije, izdaje/prevzemi | Trajna izolirana testna baza, sledljivost od izvora, količine/vrednosti, ponovni zagon in revizija |
+| C – P10 proizvodna vertikala | MRP, delovni nalogi, faze, kakovost, kooperanti, WIP in stroški | Enoten proizvodni primer in kontrola z GL, varen storno za podprti obseg, zavrnitev nepodprtega |
+| D – skupni prevzem 09/10 | WEB, Windows, Mobile, obnova, uporabniški tok | Neodvisni platformni rezultati, trajna izvedba in obnovitev; popravki samo neuspešnih/novih funkcij; brez lažnega native/offline PASS |
+
+Pravila: ne odpiraj nadaljnjega samostojnega cikla za poliranje R74–82, razen napake, ki blokira prevzem. Za vsak sklop najprej preveri obstoječe dokaze, zapri vrzeli v enem PR, kadar odvisnosti dovolijo. Ob blokadi nadaljuj drugi sklop. Ne izključi zahtevanih meril in ne razglasi GO. R82 skupni offline primer ni trajno lokalno knjiženje ali fizični preizkus naprave. Ocena 17–25 ciklov ni bila ponovno izmerjena in ni zanesljiva; število prihodnjih NN ni merilo. Vse izključno FinAI, brez Vercel, brez resničnih podatkov in gostovanih migracij.

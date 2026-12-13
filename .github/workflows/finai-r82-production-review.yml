@@ -1,0 +1,41 @@
+name: FinAI R82 grouped production cross-platform review
+on:
+  pull_request:
+    paths:
+      - "app/documents/offlineProductionReview.mjs"
+      - "app/documents/OfflineProductionReview.jsx"
+      - "tests/fixtures/r82-production-review.json"
+      - "tests/r82ProductionReview.test.mjs"
+      - "desktop/windows/ProductionReviewQa.cs"
+      - ".github/workflows/finai-r82-production-review.yml"
+permissions:
+  contents: read
+jobs:
+  shared-review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test tests/r82ProductionReview.test.mjs
+  windows-review:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - shell: pwsh
+        run: |
+          dotnet publish desktop/windows/EIntegrator.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishTrimmed=false -o dist/r82-qa
+          if ($LASTEXITCODE -ne 0) { throw 'R82 native compilation failed' }
+          $exe = (Resolve-Path 'dist/r82-qa/EIntegrator.Desktop.exe').Path
+          $result = Start-Process -FilePath $exe -ArgumentList '--production-review-self-test' -Wait -PassThru
+          if ($result.ExitCode -ne 0) { throw "FINAI_R82_WINDOWS_QA_FAILURE=$($result.ExitCode)" }
+          Write-Output 'FINAI_R82_WINDOWS_QA=PASS'
