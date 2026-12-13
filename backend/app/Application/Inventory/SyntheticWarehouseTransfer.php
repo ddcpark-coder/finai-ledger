@@ -1920,6 +1920,84 @@ final class SyntheticWarehouseTransfer
         });
     }
 
+    /**
+     * Exact inverse feasibility for a single, whole-batch completion.
+     * No later position change is permitted, including reservation churn.
+     * The preview is not permission to execute a stock or financial reversal.
+     */
+    public function qaCompletedProductionStockInversePreview(int $company,int $actor,string $reference,string $date): array
+    {
+        $this->qaGuard();
+        $this->require(DB::connection()->getDatabaseName()===':memory:');
+        return $this->transaction($company,$actor,'projects.approve',function() use($company,$actor,$reference,$date) {
+            $this->guard($company,$actor,'inventory.write');
+            $financial=$this->qaProductionReversalPreview($company,$actor,$reference,$date);
+            $order=$this->qaOperation($company,$reference);
+            $this->require($order!==null && $order->status==='production_completed');
+            $plan=$this->productionStored($company,$order);
+            $this->require(!$this->productionStageHistory($company,$order,$plan)['hasRecords'] &&
+                count($financial['events'])===1 && !$financial['events'][0]['zeroCentEvent']);
+            $completion=$this->qaOperation($company,'SYN-VAL-PC-'.substr($reference,strlen('SYN-VAL-WO-')));
+            $this->require($completion!==null && $completion->status==='applied');
+            $p=json_decode($completion->plan,true,32,JSON_THROW_ON_ERROR);
+            $this->qaStored($completion,$company,$p['input'],$completion->snapshot);
+            $this->require($p['input']['reference']===$reference && $p['input']['planSnapshot']===$order->snapshot &&
+                $p['outputProduct']===$plan['input']['output'] &&
+                count($p['lines'])===count($plan['lines']) && $p['input']['good']>0 &&
+                $p['input']['good']+$p['input']['scrap']===$plan['input']['units']);
+            $positions=[];$material=0;$seen=[];
+            $check=function(int $product,array $before,array $after,string $role) use($company,&$positions,&$seen) {
+                $this->require(!isset($seen[$product]));
+                $seen[$product]=true;
+                $this->productionPiece($company,$product);
+                $place=$this->location($company,$before['warehouseId'],$before['locationId']);
+                $current=$this->qaPosition($company,$product,$place);
+                $this->require($current['version']===$before['version']+1 &&
+                    $current['quantity']===$after['quantity'] && $current['value']===$after['value'] &&
+                    $current['version']<2147483646 && $this->qaReserved($company,$product,$current)===0);
+                $target=StockValuation::state($before['quantity'],$before['value']);
+                $this->require($target['averageCost']===$before['averageCost']);
+                $positions[]=['role'=>$role,'productId'=>$product,'current'=>$current,'restored'=>$target,
+                    'nextVersion'=>$current['version']+1,'quantityDelta'=>$target['quantity']-$current['quantity'],
+                    'valueDelta'=>$target['value']-$current['value']];
+            };
+            foreach ($p['lines'] as $i=>$l) {
+                $planned=$plan['lines'][$i];
+                $this->require($l['product']===$planned['product'] && $l['consumed']===$planned['required'] &&
+                    $l['before']['warehouseId']===$planned['position']['warehouseId'] &&
+                    $l['before']['locationId']===$planned['position']['locationId']);
+                $issue=StockValuation::issue($l['before']['quantity'],$l['before']['value'],$l['consumed']);
+                $this->require($issue['after']===$l['after'] && $issue['issuedValue']===$l['value']);
+                $material+=$l['value'];
+                $check($l['product'],$l['before'],$l['after'],'material');
+            }
+            $output=$p['outputBefore'];
+            $this->require($output['warehouseId']===$plan['input']['warehouse'] && $output['locationId']===$plan['input']['location'] &&
+                $p['materialValue']===$material && $p['actualValue']===$material+
+                    ($p['input']['laborCents']+$p['input']['overheadCents'])*1000000);
+            $this->require(StockValuation::state($output['quantity']+$p['input']['good']*10000,
+                $output['value']+$p['actualValue'])===$p['outputAfter']);
+            $check($p['outputProduct'],$output,$p['outputAfter'],'finished_goods');
+            $project=\App\Domain\Production\ProductionJournalProjection::project($material,
+                $p['input']['laborCents'],$p['input']['overheadCents'],$p['actualValue'],$p['actualValue']);
+            $totals=[];
+            foreach ($financial['events'][0]['lines'] as $l) {
+                $totals[$l['role']]=($totals[$l['role']]??0)+$l['debitCents']-$l['creditCents'];
+            }
+            foreach (['material_stock'=>$project['materialCents'],'work_in_progress'=>0,
+                'finished_goods'=>-$project['receivedCents'],'labor_absorption'=>$p['input']['laborCents'],
+                'overhead_absorption'=>$p['input']['overheadCents']] as $role=>$amount)
+                $this->require(($totals[$role]??0)===$amount);
+            $body=['companyId'=>$company,'reference'=>$reference,'completionSnapshot'=>$completion->snapshot,
+                'financialInverse'=>$financial,'positions'=>$positions,'quantityScale'=>10000,'valueScale'=>100000000,
+                'materialRestoredValue'=>$material,'finishedGoodsRemovedValue'=>$p['actualValue'],
+                'netStockValueDelta'=>$material-$p['actualValue'],'singleCompletionOnly'=>true,
+                'stockInverseFeasibilityVerified'=>true,'syntheticOnly'=>true,'stockChanged'=>false,
+                'posted'=>false,'postingAllowed'=>false];
+            return $body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
+        });
+    }
+
     private function completedProductionLedger(int $company,int $actor,string $reference,array $mapping,
         int $yearId,int $periodId,string $date,string $expected,?int $reader): array
     {
