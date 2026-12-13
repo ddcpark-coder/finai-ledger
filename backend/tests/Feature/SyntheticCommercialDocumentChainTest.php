@@ -2649,6 +2649,25 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertDatabaseCount('inventory_movements',0);
         $this->assertSame(2,DB::table('audit_logs')->where('event_type','synthetic_adjustment.compensation_posted')->count());
         $this->assertSame(1,DB::table('audit_logs')->where('event_type','synthetic_inventory.return_compensated')->count());
+        // Grouped P09 acceptance: preserve the entire commercial chain across an
+        // actual SQLite file reopen, not just a second read of in-memory objects.
+        $archiveHashes=[];
+        foreach ([$advanceEvent,$creditEvent,$returnEvent] as $eventId)
+            $archiveHashes[$eventId]=hash('sha256',$vault->readCommercialArchive($c,$reviewer->id,'adjustment_document',$eventId));
+        $ageingBefore=$settlement->ageing($c,$reviewer->id,[$item],'2026-11-30');
+        $this->openCrmQaFile();
+        $this->reopenCrmQaFile();
+        $this->assertSame($ageingBefore,$settlement->ageing($c,$reviewer->id,[$item],'2026-11-30'));
+        $this->assertSame($afterReturn,$settlement->commercialReturnEvidence($c,$compensator->id,$item,$returnEvent));
+        $this->assertSame($afterTax,$settlement->commercialTaxEvidence(...$taxArgs));
+        foreach ($archiveHashes as $eventId=>$sha)
+            $this->assertSame($sha,hash('sha256',$vault->readCommercialArchive($c,$reviewer->id,'adjustment_document',$eventId)));
+        foreach ($products as $product) {
+            $position=$stock->qaReadPosition($c,$stockReader->id,$product,$wh,$loc);
+            $this->assertSame(0,$position['quantity']);$this->assertSame(0,$position['value']);
+        }
+        $this->assertDatabaseCount('journals',7);
+        $this->assertDatabaseCount('synthetic_documents',3);
         DB::table('journal_entries')->where('journal_id',$returnDone['journalId'])->where('line_no',1)->update(['credit'=>0]);
         $this->denied(fn()=>$settlement->ageing($c,$reviewer->id,[$item],'2026-11-30'));
         $this->denied(fn()=>$settlement->commercialTaxEvidence(...$taxArgs));

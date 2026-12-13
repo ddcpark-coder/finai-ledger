@@ -21,6 +21,7 @@ final class RealInventoryTransactionSyntheticTest extends TestCase
         // Production migration paths and real databases remain untouched.
         Schema::create('products', function (Blueprint $t): void {
             $t->id(); $t->unsignedBigInteger('company_id'); $t->boolean('active')->default(true);
+            $t->string('sku')->default('SYN-STOCK-1');$t->boolean('track_inventory')->default(true);
         });
         Schema::create('warehouses', function (Blueprint $t): void {
             $t->id(); $t->unsignedBigInteger('company_id'); $t->boolean('active')->default(true);
@@ -314,6 +315,64 @@ final class RealInventoryTransactionSyntheticTest extends TestCase
         }
         $this->assertCount(103,$read->execute($company,$product)['locations']);
         $this->assertSame('115',$read->execute($company,$product)['total_on_hand']);
+    }
+
+    public function test_tracked_lot_serial_transfer_count_and_issue_reconcile_to_physical_movements(): void
+    {
+        config(['finai.synthetic_warehouse_transfer_enabled'=>true,'finai.synthetic_persistent_valuation_enabled'=>true]);
+        $a=$this->fixture('Synthetic trace A');$b=$this->fixture('Synthetic trace B');
+        $company=$a['company']->id;$product=$a['product'];$actor=$a['user']->id;
+        DB::table('inventory_balances')->where('product_id',$product)->update(['on_hand'=>0,'available'=>0]);
+        $permission=DB::table('permissions')->where('key','inventory.read')->value('id') ??
+            DB::table('permissions')->insertGetId(['key'=>'inventory.read','name'=>'Inventory read']);
+        $role=DB::table('company_user')->where('company_id',$company)->where('user_id',$actor)->value('role_id');
+        DB::table('permission_role')->insert(['role_id'=>$role,'permission_id'=>$permission]);
+        $wh=DB::table('warehouses')->insertGetId(['company_id'=>$company,'code'=>'SYN-WH-2']);
+        $loc=DB::table('warehouse_locations')->insertGetId(['warehouse_id'=>$wh,'code'=>'SYN-LOC-2']);
+        $one=['warehouseId'=>$a['warehouse'],'locationId'=>$a['location']];
+        $two=['warehouseId'=>$wh,'locationId'=>$loc];
+        $s=app(\App\Application\Inventory\SyntheticTrackedInventory::class);
+        $input=fn($kind,$tracking,$code,$n,$from,$to)=>['kind'=>$kind,'tracking'=>$tracking,'code'=>$code,
+            'quantityUnits'=>$n,'from'=>$from,'to'=>$to];
+        $apply=function($ref,$i) use($s,$company,$actor,$product) {
+            $p=$s->execute($company,$actor,$product,$ref,$i);
+            return $s->execute($company,$actor,$product,$ref,$i,'apply',$p['snapshot']);
+        };
+        $receipt=$input('receipt','lot','SYN-LOT-1',100000,null,$one);
+        $p=$s->execute($company,$actor,$product,'RECEIPT-1',$receipt);
+        $this->reject(fn()=>$s->execute($company,$actor,$product,'RECEIPT-1',$receipt,'apply',str_repeat('0',64)));
+        $this->assertDatabaseCount('inventory_movements',0);
+        $r=$apply('RECEIPT-1',$receipt);
+        $this->reject(fn()=>$s->execute($company,$actor,$product,'RECEIPT-1',$receipt,'apply',$p['snapshot']));
+        $apply('TRANSFER-1',$input('transfer','lot','SYN-LOT-1',40000,$one,$two));
+        $apply('COUNT-1',$input('count','lot','SYN-LOT-1',39999,$two,null));
+        $apply('ISSUE-1',$input('issue','lot','SYN-LOT-1',20000,$one,null));
+        $apply('SERIAL-1',$input('receipt','serial','SYN-SERIAL-1',10000,null,$one));
+        $this->reject(fn()=>$s->execute($company,$actor,$product,'DUP-SERIAL',$input('receipt','serial','SYN-SERIAL-1',10000,null,$two)));
+        $this->reject(fn()=>$s->execute($company,$actor,$product,'BAD-COUNT',$input('count','serial','SYN-SERIAL-1',10000,$two,null)));
+        $apply('SERIAL-XFER',$input('transfer','serial','SYN-SERIAL-1',10000,$one,$two));
+        $apply('SERIAL-ISSUE',$input('issue','serial','SYN-SERIAL-1',10000,$two,null));
+        $review=$s->review($company,$actor,$product);
+        $this->assertCount(7,$review['events']);
+        $this->assertSame(40000,$review['positions']['SYN-LOT-1'][$one['warehouseId'].':'.$one['locationId']]);
+        $this->assertSame(39999,$review['positions']['SYN-LOT-1'][$two['warehouseId'].':'.$two['locationId']]);
+        $this->assertSame(0,array_sum($review['positions']['SYN-SERIAL-1']));
+        $this->assertFalse($review['valuationVerified']);
+        $this->assertSame('7.9999',app(\App\Application\Inventory\GetInventoryAvailability::class)->execute($company,$product)['total_on_hand']);
+        $this->assertDatabaseCount('inventory_movements',9);
+        $this->reject(fn()=>$s->review($company,$b['user']->id,$product));
+        $this->reject(fn()=>$s->execute($company,$actor,$product,'FOREIGN',$input('transfer','lot','SYN-LOT-1',1,$one,
+            ['warehouseId'=>$b['warehouse'],'locationId'=>$b['location']])));
+        // Later unrelated movement invalidates the tracked-stock reconciliation.
+        DB::beginTransaction();
+        try {
+            app(PostInventoryMovement::class)->execute($company,$product,$one['warehouseId'],$one['locationId'],
+                'receipt',1,'untracked',1,$actor);
+            $this->reject(fn()=>$s->review($company,$actor,$product));
+        } finally {DB::rollBack();}
+        $this->assertSame($review,$s->review($company,$actor,$product));
+        DB::table('inventory_movements')->where('id',$r['movementIds'][0])->update(['quantity'=>9]);
+        $this->reject(fn()=>$s->review($company,$actor,$product));
     }
 
     public function test_missing_audit_table_rolls_back_reservation_and_stock_issue(): void
