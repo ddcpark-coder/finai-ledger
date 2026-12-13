@@ -4,7 +4,7 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
 
-test('SP01 session, typed POS, retry, source, tenant switch', async () => {
+test('SP01 session, typed POS, retry, MRP purchase and issue, source, tenant switch', async () => {
   function element() {
     return {
       children: [], append(child) { this.children.push(child); },
@@ -16,6 +16,8 @@ test('SP01 session, typed POS, retry, source, tenant switch', async () => {
   const form = element();
   form.elements = {lot:{parentElement:{}},channel:{value:'pos'},source_key:{parentElement:{}}};
   const getElementById = id => slots[id] ??= element();
+  const bom = {units:2,lines:[{sku:'A',per_unit:3}]};
+  let complete = false;
   let id = 4;
   const items = [];
   const ctx = vm.createContext({
@@ -29,6 +31,16 @@ test('SP01 session, typed POS, retry, source, tenant switch', async () => {
       if (url === base) return send({items,net_cents:items[0]?.signed_cents || 0,errors:[]});
       assert.equal(options.headers['X-XSRF-TOKEN'],'demo=');
       const data = JSON.parse(options.body);
+      const preview = {...bom,items:[],complete,cost_cents:0,digest:'a'.repeat(64)};
+      if (url === base + '/plan') return send(preview);
+      if (url === base + '/savePlan') {
+        assert.deepEqual(data,{...bom,digest:preview.digest,document:'D1'});
+        return send({document:'D1',plan:preview,changed:false});
+      }
+      if (url === base + (complete ? '/issue' : '/purchase')) {
+        assert.deepEqual(data,{document:'D1'});
+        return send({document:'D1',material_cents:0,lines:[{sku:'A',quantity:6}]});
+      }
       if (url === base + '/events') {
         assert.deepEqual(data,{channel:'pos',sku:'P',quantity:3,unit_cents:5,event_key:'E'});
         items.push({...data,status:'failed',error_code:'LEDGER_REJECTED',attempts:1});
@@ -52,8 +64,20 @@ test('SP01 session, typed POS, retry, source, tenant switch', async () => {
   items.push({...items[0],event_key:'R',channel:'rma',source_key:'E',signed_cents:-15});
   await slots.refresh.onclick();
   assert.equal(slots.items.children[1].children.at(-1).href,'#event-E');
+  for (const available of [false,true]) {
+    complete = available;
+    await ctx.run('/plan',bom);
+    const save = slots.planResult.children.at(-1);
+    save.children[0].children[0].value = 'D1';
+    save.onsubmit({preventDefault(){}});
+    await flush();
+    await slots.planResult.children.at(-1).onclick();
+    assert.equal(slots.planResult.children[0].textContent,
+      complete ? 'Izdaja materiala · D1' : 'Osnutek nabave · D1');
+  }
   id++;
   await slots.refresh.onclick();
   assert.equal(slots.workspace.hidden,true);
+  assert.equal(slots.planResult.children.length,0);
   assert.equal(slots.items.children.length,0);
 });

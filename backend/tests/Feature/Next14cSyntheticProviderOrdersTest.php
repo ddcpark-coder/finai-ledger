@@ -604,4 +604,46 @@ final class Next14cSyntheticProviderOrdersTest extends TestCase
         DB::table('sp01_plans')->where('company_id',$company->id)->update(['snapshot'=>'{}']);
         $this->postJson($url.'/reviewPlan',['document'=>'WO1'])->assertStatus(409);
     }
+
+    public function test_bom_to_purchase_and_idempotent_wip_with_cent_remainder(): void
+    {
+        $this->artisan('migrate',['--path'=>'database/sp01','--force'=>true])->run();
+        $company = $this->company('Synthetic production');
+        $url = '/api/companies/'.$company->id.'/demo/sp01';
+        $writer = $this->actor($company,'factory',true);
+        $this->actingAs($writer);
+        $bom = ['units'=>3,'lines'=>[['sku'=>'KIT','per_unit'=>2,
+            'components'=>[['sku'=>'P','per_unit'=>2]]]]];
+        $save = function ($document) use ($url,$bom) {
+            $digest = $this->postJson($url.'/plan',$bom)->assertOk()->json('data.digest');
+            $this->postJson($url.'/savePlan',$bom+compact('document','digest'))->assertOk();
+            return compact('document');
+        };
+        $short = $save('WO1');
+        $this->postJson($url.'/issue',$short)->assertStatus(409);
+        $this->postJson($url.'/purchase',$short)->assertOk()->assertJsonPath('data.lines.0.quantity',12);
+        $this->postJson($url.'/purchase',$short)->assertOk();
+        $this->assertDatabaseCount('sp01_work_documents',1);
+        $this->assertDatabaseCount('sp01_journal',0);
+        foreach ([['R1','A',5,100],['R2','B',7,101]] as [$source,$lot,$quantity,$unit_cents]) {
+            $this->postJson($url.'/receive',compact('source','lot','quantity','unit_cents')+['sku'=>'P'])->assertOk();
+        }
+        $work = $save('WO2');
+        $this->postJson($url.'/purchase',$work)->assertStatus(409);
+        $this->postJson($url.'/issue',$work+['labor_cents'=>-1])->assertStatus(422);
+        $body = $work+['labor_cents'=>100,'overhead_cents'=>26];
+        $this->actingAs($this->actor($company,'observer',false));
+        $this->postJson($url.'/issue',$body)->assertForbidden();
+        $this->actingAs($writer);
+        $this->postJson($url.'/issue',$body)->assertOk()
+            ->assertJsonPath('data.material_cents',1207)->assertJsonPath('data.total_cents',1333)
+            ->assertJsonPath('data.base_unit_cents',444)->assertJsonPath('data.extra_cent_units',1);
+        $this->postJson($url.'/issue',$body)->assertOk();
+        $this->postJson($url.'/issue',$work)->assertStatus(409);
+        $this->postJson($url.'/workDocument',$work)->assertOk()->assertJsonPath('data.lines.1.source','R2');
+        $this->assertDatabaseCount('sp01_work_documents',2);
+        $this->assertDatabaseCount('sp01_journal',4);
+        $this->assertSame(0,(int)DB::table('sp01_lots')->sum('on_hand'));
+        $this->assertSame(1207,(int)DB::table('sp01_journal')->where('debit','wip')->sum('amount_cents'));
+    }
 }

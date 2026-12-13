@@ -94,6 +94,40 @@ final class Sp01StockLedgerTest extends TestCase
         $this->assertDatabaseCount('sp01_journal', 7);
     }
 
+    public function test_material_issue_preserves_reservations_and_reconciles_wip(): void
+    {
+        $this->artisan('migrate', [
+            '--path' => 'database/sp01/2026_12_13_000001_create_sp01_stock_ledger.php',
+            '--force' => true,
+        ])->run();
+        config()->set('finai.synthetic_commerce_staging_enabled', true);
+        $company = Company::query()->create(['name' => 'Synthetic materials', 'active' => true]);
+        $c = $company->id;
+        $a = $this->actor($company, 'operator', true)->id;
+        $reader = $this->actor($company, 'observer', false)->id;
+        $ledger = app(StockLedger::class);
+        $ledger->receive($c, $a, 'GR', 'P', 'L', 5, 120);
+        $ledger->sell($c, $a, 'S', 'P', 'L', 2, 500, true);
+        $this->denied(fn () => $ledger->issue($c, $reader, 'WO', 'P', 'L', 1));
+        $this->denied(fn () => $ledger->issue($c, $a, 'WO', 'P', 'L', 4));
+        $stock = DB::table('sp01_lots')->where('company_id', $c);
+        $stock->update(['unit_cost' => 121]);
+        $this->denied(fn () => $ledger->issue($c, $a, 'WO', 'P', 'L', 2));
+        $stock->update(['unit_cost' => 120]);
+        $issue = $ledger->issue($c, $a, 'WO', 'P', 'L', 2);
+        $this->assertSame(240, (int) $issue['total_cents']);
+        $this->denied(fn () => $ledger->issue($c, $a, 'WO', 'P', 'L', 1));
+        $this->denied(fn () => $ledger->reverse($c, $a, 'WO', 'RMA'));
+        $this->assertDatabaseHas('sp01_lots', ['on_hand' => 3, 'reserved' => 2]);
+        $this->assertDatabaseHas('sp01_journal', ['source' => 'WO',
+            'debit' => 'wip', 'credit' => 'inventory', 'amount_cents' => 240]);
+        $this->assertSame(['lots' => 1, 'movements' => 3, 'entries' => 2],
+            $ledger->reconcile($c, $reader));
+        DB::table('sp01_journal')->where('company_id', $c)->where('source', 'WO')
+            ->update(['debit' => 'cost_of_sales']);
+        $this->denied(fn () => $ledger->reconcile($c, $reader));
+    }
+
     public function test_atomic_batches_and_independent_reconciliation(): void
     {
         $this->artisan('migrate', [

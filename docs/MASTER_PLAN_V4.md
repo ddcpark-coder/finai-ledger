@@ -38,3 +38,6 @@ Dodani so paketna rezervacija in odobritev, neodvisna rekonstrukcija LOT in knji
 
 ### SP01.3 • P10 • enonivojski MRP
 Kosovnica → uskladitev dnevnika → prosti LOT po prevzemih → strošek in primanjkljaj → primerjava shranjenega predloga z aktualnim. Uporablja izolirane testne tabele. Odprti ostajajo izvedba nabavnega naloga, dejanska izdaja v proizvodnjo, večnivojska kosovnica in prevzemna merila prejšnjih sklopov. Formalno 8/20.
+
+### SP01.4 • proizvodnja in nabava
+Testna pot povezuje večnivojsko kosovnico, predlog nabave, sledljive izdaje LOT in kalkulacijo s sintetičnim dnevnikom. Izolirana migracija database/sp01/2026_12_14_000004_create_sp01_work_documents.php ostaja izven rednih migracij. Odprti so naročanje pri dobavitelju, prevzem gotovih izdelkov, obračun dela in režije v poslovni GL, uradni DMS, serijske številke, kakovost, kooperanti in prenosna obnova. Formalno 8/20.

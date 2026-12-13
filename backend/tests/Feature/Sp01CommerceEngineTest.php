@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Application\Sp01\CommerceEngine;
+use App\Application\Sp01\MaterialPlan;
 use App\Application\Sp01\StockLedger;
 use App\Models\Company;
 use App\Models\User;
@@ -154,6 +155,47 @@ final class Sp01CommerceEngineTest extends TestCase
         self::assertSame(5, (int)DB::table('sp01_lots')->value('on_hand'));
         self::assertSame(5, DB::table('sp01_journal')->count());
         self::assertSame(0, $engine->report($cid, $uid)['net_cents']);
+    }
+
+    public function test_multilevel_materials_preserve_snapshot_and_bound_expansion(): void
+    {
+        $company = $this->company('Synthetic BOM');
+        $cid = $company->id;
+        $uid = $this->actor($company, 'planner', true)->id;
+        (new StockLedger())->receive($cid, $uid, 'receipt', 'P', 'lot1', 18, 5);
+        $planner = new MaterialPlan();
+        $preview = fn ($lines) => $planner->run($cid, $uid, ['units'=>2,'lines'=>$lines], 'sp01.plan');
+        $leaf = ['sku'=>'P','per_unit'=>1];
+        $assembly = fn ($sku, $per, $children) => ['sku'=>$sku,'per_unit'=>$per,'components'=>$children];
+        $lines = [$assembly('A', 2, [$assembly('B', 4, [$leaf])]), $leaf];
+        $plan = $preview($lines);
+        self::assertSame($lines, $plan['lines']);
+        self::assertCount(1, $plan['items']);
+        self::assertSame(18, $plan['items'][0]['required']);
+        self::assertSame(90, $plan['cost_cents']);
+        self::assertTrue($plan['complete']);
+        self::assertNotSame($plan['digest'], $preview([['sku'=>'P','per_unit'=>9]])['digest']);
+        $planner->run($cid, $uid, ['units'=>2,'lines'=>$lines,'digest'=>$plan['digest'],
+            'document'=>'BOM1'], 'sp01.savePlan');
+        $review = $planner->run($cid, $uid, ['document'=>'BOM1'], 'sp01.reviewPlan');
+        self::assertSame($plan, $review['plan']);
+        self::assertFalse($review['changed']);
+        $this->denied(fn () => $preview([$assembly('P', 1, [$leaf])]));
+        $this->denied(fn () => $preview([$assembly('A', 1, [['sku'=>'B','per_unit'=>1]]),
+            $assembly('B', 1, [['sku'=>'A','per_unit'=>1]])]));
+        self::assertSame(198, $preview([$assembly('A', 1, array_fill(0, 99, $leaf))])['items'][0]['required']);
+        $this->denied(fn () => $preview([$assembly('A', 1, array_fill(0, 100, $leaf))]));
+        $deep = $huge = [$leaf];
+        foreach (['A','B','C','D'] as $sku) {
+            $deep = [$assembly($sku, 1, $deep)];
+            $huge = [$assembly($sku, 10000, $huge)];
+        }
+        self::assertSame(2, $preview($deep)['items'][0]['required']);
+        $this->denied(fn () => $preview([$assembly('E', 1, $deep)]));
+        $this->denied(fn () => $preview($huge));
+        $large = [$assembly('X', 3000, [$assembly('Y', 10000,
+            [$assembly('Z', 10000, [['sku'=>'P','per_unit'=>10000]])])])];
+        $this->denied(fn () => $preview([...$large, ...$large]));
     }
 
     public function test_maximum_page_value_and_one_cent_return_across_cursor(): void
