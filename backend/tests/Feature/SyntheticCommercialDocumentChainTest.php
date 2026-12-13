@@ -658,6 +658,74 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->denied(fn()=>$s->qaReadPosition($company->id,$writer->id,$product,$a,$al));
     }
 
+    public function test_document_bound_lot_receipt_delivery_and_private_file_reopen(): void
+    {
+        $this->artisan('migrate',['--path'=>'database/migrations/2026_11_03_000016_create_inventory_tables.php','--force'=>true])->assertExitCode(0);
+        config(['finai.synthetic_warehouse_transfer_enabled'=>true,'finai.synthetic_persistent_valuation_enabled'=>true]);
+        $this->artisan('migrate',['--path'=>'tests/fixtures/valuation-migrations/2026_12_02_000001_create_qa_valuation_tables.php','--force'=>true])->assertExitCode(0);
+        // Existing stock command expects the optional project column; fixture only.
+        if (!\Illuminate\Support\Facades\Schema::hasColumn('inventory_movements','project_id'))
+            \Illuminate\Support\Facades\Schema::table('inventory_movements',fn($table)=>$table->unsignedBigInteger('project_id')->nullable());
+        $company=Company::create(['name'=>'Synthetic trace commercial','active'=>true]);
+        $foreign=Company::create(['name'=>'Synthetic trace foreign','active'=>true]);
+        $writer=$this->actor($company,'trace-doc-writer',['procurement.read','procurement.write','quotes.read','quotes.write',
+            'orders.read','orders.write','inventory.read','inventory.write']);
+        $outsider=$this->actor($foreign,'trace-doc-foreign',['inventory.read','inventory.write','procurement.read','orders.read']);
+        $c=$company->id;$a=$writer->id;$partner=$this->partner($company);
+        $unit=DB::table('units_of_measure')->insertGetId(['company_id'=>$c,'code'=>'SYN-KOS','name'=>'Synthetic unit']);
+        $products=[];
+        foreach ([1,2] as $i) $products[]=DB::table('products')->insertGetId(['company_id'=>$c,'unit_of_measure_id'=>$unit,
+            'sku'=>'SYN-STOCK-'.$i,'name'=>'Synthetic inventory product','track_inventory'=>true]);
+        [$product,$other]=$products;
+        $wh=DB::table('warehouses')->insertGetId(['company_id'=>$c,'code'=>'SYN-WH-1','name'=>'Synthetic warehouse']);
+        $loc=DB::table('warehouse_locations')->insertGetId(['warehouse_id'=>$wh,'code'=>'SYN-LOC-1']);
+        DB::table('company_document_approval_policies')->insert(['company_id'=>$c,'default_mode'=>'direct','overrides'=>'{}','version'=>1]);
+        $chain=app(SyntheticCommercialDocumentChain::class);
+        $trace=app(\App\Application\Inventory\SyntheticTrackedInventory::class);
+        $valuation=app(\App\Application\Inventory\SyntheticWarehouseTransfer::class);
+        $po=$chain->createDraft($c,$a,'purchase_order',$partner,'8601','2026-11-10','2026-11-30',
+            [['quantity'=>10,'unitCents'=>1250,'taxPermille'=>220]]);
+        $id=$po['documentId'];$args=[$c,$a,$product,'purchase_order',$id,'lot','SYN-LOT-86',$wh,$loc];
+        $this->denied(fn()=>$trace->executeDocument(...$args));
+        $chain->release($c,$a,'purchase_order',$id,$po['snapshot']);
+        $plan=$trace->executeDocument(...$args);
+        $this->assertSame(100000,$plan['input']['quantityUnits']);
+        DB::table('company_document_approval_policies')->where('company_id',$c)->update([
+            'overrides'=>'{"receipt_note":"approval_required"}','version'=>2]);
+        $this->denied(fn()=>$trace->executeDocument(...[...$args,'apply',$plan['snapshot']]));
+        DB::table('company_document_approval_policies')->where('company_id',$c)->update(['overrides'=>'{}','version'=>3]);
+        $plan=$trace->executeDocument(...$args);
+        $receipt=$trace->executeDocument(...[...$args,'apply',$plan['snapshot']]);
+        $this->assertTrue($receipt['applied']);
+        $duplicate=$args;$duplicate[2]=$other;
+        $this->denied(fn()=>$trace->executeDocument(...$duplicate));
+        $this->denied(fn()=>$valuation->qaDocumentAction($c,$a,'purchase_order',$id,$product,$wh,$loc,'preview'));
+        $this->denied(fn()=>$valuation->qaDocumentBatch($c,$a,'purchase_order',$id,'1',
+            [['product'=>$product,'warehouse'=>$wh,'location'=>$loc]],[10],'preview'));
+        $q=$chain->createDraft($c,$a,'quote',$partner,'8602','2026-11-10','2026-11-30',
+            [['quantity'=>4,'unitCents'=>2000,'taxPermille'=>220]]);
+        $chain->release($c,$a,'quote',$q['documentId'],$q['snapshot']);
+        $chain->simulateCustomerAcceptance($c,$a,$q['documentId']);
+        $o=$chain->deriveDraft($c,$a,'sales_order',$q['documentId'],'2026-11-11');
+        $chain->release($c,$a,'sales_order',$o['documentId'],$o['snapshot']);
+        $delivery=$chain->derivePartialDelivery($c,$a,$o['documentId'],'8602','2026-11-12',[4]);
+        $chain->release($c,$a,'delivery_note',$delivery['documentId'],$delivery['snapshot']);
+        $out=[$c,$a,$product,'delivery_note',$delivery['documentId'],'lot','SYN-LOT-86',$wh,$loc];
+        $preview=$trace->executeDocument(...$out);
+        $trace->executeDocument(...[...$out,'apply',$preview['snapshot']]);
+        $review=$trace->review($c,$a,$product);
+        $this->assertSame(60000,$review['positions']['SYN-LOT-86'][$wh.':'.$loc]);
+        $this->assertSame(['purchase_order','delivery_note'],array_map(fn($e)=>$e['document']['kind'],$review['events']));
+        $this->assertDatabaseCount('inventory_movements',2);
+        $this->assertDatabaseCount('journals',0);
+        $this->assertFalse($review['valuationVerified']);
+        $this->denied(fn()=>$trace->review($c,$outsider->id,$product));
+        $this->openCrmQaFile();$this->reopenCrmQaFile();
+        $this->assertSame($review,$trace->review($c,$a,$product));
+        DB::table('delivery_note_lines')->where('delivery_note_id',$delivery['documentId'])->update(['quantity'=>3]);
+        $this->denied(fn()=>$trace->review($c,$a,$product));
+    }
+
     public function test_document_linked_qa_valuation_uses_source_quantities_net_cost_and_unique_references(): void
     {
         $this->artisan('migrate',['--path'=>'database/migrations/2026_11_03_000016_create_inventory_tables.php','--force'=>true])->assertExitCode(0);

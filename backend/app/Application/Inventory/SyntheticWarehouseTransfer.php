@@ -487,6 +487,8 @@ final class SyntheticWarehouseTransfer
                 (is_string($expected) && (bool)preg_match('/^[a-f0-9]{64}$/D',$expected))));
         $permission=in_array($action,['review','approve'],true)?'inventory.approve':'inventory.write';
         return $this->transaction($company,$actor,$permission,function() use($company,$actor,$documentKind,$documentId,$product,$warehouse,$location,$action,$expected) {
+            $this->require(!DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_trace_document')
+                ->where('entity_id',$documentKind.'-'.$documentId)->exists());
             $source=app(SyntheticCommercialDocumentChain::class)->inventorySourceProof($company,$actor,$documentKind,$documentId);
             $prefix=($documentKind==='purchase_order'?'SYN-VAL-BP-':'SYN-VAL-BD-').$documentId.'-';
             $this->require(!DB::table('qa_valuation_operations')->where('company_id',$company)->where('reference','like',$prefix.'%')->exists());
@@ -524,6 +526,8 @@ final class SyntheticWarehouseTransfer
     {
         $this->require(in_array($kind,['purchase_order','delivery_note'],true) && $id>0 && $id<=999999999999 &&
             (bool)preg_match('/^[0-9]{1,12}$/D',$batch));
+        $this->require(!DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_trace_document')
+            ->where('entity_id',$kind.'-'.$id)->exists());
         $source=app(SyntheticCommercialDocumentChain::class)->inventoryBatchSourceProof($company,$actor,$kind,$id);
         $receipt=$kind==='purchase_order';
         $prefix=($receipt?'SYN-VAL-BP-':'SYN-VAL-BD-').$id.'-';
