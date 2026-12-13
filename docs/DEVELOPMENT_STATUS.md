@@ -487,3 +487,6 @@ Explicit preparation of balanced synthetic draft after confirmed three-way match
 
 ## Package 10 — R78 accepted; R79 candidate
 #353 exact head 304c9f4c620277934eb6629965d96cfe1ccdeff6 2/2 CI PASS, main 5a3cf6efd9a9f81ede4311b9669e56515de37e0d. R77 API push 48952026639 PASS. R79 candidate: historical production account identity survives deactivation, without changing generic journal write validation. Independent same-period financial inverse preview, no actual reversal because inventory inverse is unverified. Targeted integration tests, CI pending. 8/20 packages and 3/5 package 09 unchanged. Native/offline acceptance and actual source dates still open.
+
+## Package 10 — R79 accepted; R80 candidate
+#354 head 8832db38914a480009ebb8dfdb5755ff61c9c2c7 2/2 CI PASS, main dd56f1fb56ac5e5262e54288d33f9d1989353564. R78 API push 49155153105 PASS. R80 adds combined financial and physical inverse feasibility for single completion, exact original stock value/quantity, current position version and zero reservations, independent reviewer and no mutation. CI pending. Staged/multi-period inverse, actual execution and platform acceptance remain open. 8/20 packages and 3/5 package 09 unchanged.

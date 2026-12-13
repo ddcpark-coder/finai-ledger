@@ -1232,13 +1232,6 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->denied(fn()=>$s->qaProductionJournalProjection($company->id,$approver->id,$ref));
         $this->denied(fn()=>$s->qaProductionJournalProjection($other->id,$outsider->id,$ref));
         $this->denied(fn()=>$s->qaProductionReservation(...[...$reserve,'release']));
-        $args[4]=1;$args[10]='SYN-VAL-WO-302';
-        $p2=$s->qaProductionOrder(...[...$args,'preview']);$ap=$args;$ap[1]=$approver->id;
-        $s->qaProductionOrder(...[...$ap,'approve',$p2['snapshot']]);$s->qaProductionOrder(...[...$args,'plan',$p2['snapshot']]);
-        $res=[$company->id,$writer->id,$args[10],$p2['snapshot']];
-        $s->qaProductionReservation(...[...$res,'reserve']);
-        $this->assertSame('production_released',$s->qaProductionReservation(...[...$res,'release'])['status']);
-        $this->assertSame(20000,$s->qaAvailability($company->id,$writer->id,$a,$warehouse,$location)['available']);
         foreach (['inventory_balances','inventory_movements','inventory_reservations','journals'] as $table)
             $this->assertDatabaseCount($table,0);
         $poster=$this->actor($company,'execution-ledger-poster',['projects.approve','projects.read','inventory.read','ledger.post']);
@@ -1292,6 +1285,32 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
             $this->assertSame($l['debitCents'],$inverse['events'][0]['lines'][$i]['creditCents']);
             $this->assertSame($l['creditCents'],$inverse['events'][0]['lines'][$i]['debitCents']);
         }
+        $this->assertSame($inverse,$s->qaProductionReversalPreview(...$inverseArgs));
+        $stockReviewer=$this->actor($company,'execution-stock-inverse-reviewer',
+            ['ledger.read','ledger.post','projects.read','projects.approve','inventory.read','inventory.write']);
+        $stockArgs=[$company->id,$stockReviewer->id,$ref,'2026-12-10'];
+        $combined=$s->qaCompletedProductionStockInversePreview(...$stockArgs);
+        $this->assertTrue($combined['stockInverseFeasibilityVerified']);
+        $this->assertFalse($combined['postingAllowed']);
+        $this->assertFalse($combined['stockChanged']);
+        $this->assertSame($inverse,$combined['financialInverse']);
+        $this->assertSame([80000,20000,-30000],array_column($combined['positions'],'quantityDelta'));
+        $this->assertSame(11600000000,$combined['materialRestoredValue']);
+        $this->assertSame(15100000000,$combined['finishedGoodsRemovedValue']);
+        $this->assertSame(-3500000000,$combined['netStockValueDelta']);
+        $this->assertSame($combined,$s->qaCompletedProductionStockInversePreview(...$stockArgs));
+        $this->denied(fn()=>$s->qaCompletedProductionStockInversePreview(...$inverseArgs));
+        $this->assertSame(15100000000,$s->qaReadPosition($company->id,$writer->id,$output,$warehouse,$location)['value']);
+        $this->assertDatabaseCount('journals',1);
+        $args[4]=1;$args[10]='SYN-VAL-WO-302';
+        $p2=$s->qaProductionOrder(...[...$args,'preview']);$ap=$args;$ap[1]=$approver->id;
+        $s->qaProductionOrder(...[...$ap,'approve',$p2['snapshot']]);$s->qaProductionOrder(...[...$args,'plan',$p2['snapshot']]);
+        $res=[$company->id,$writer->id,$args[10],$p2['snapshot']];
+        $s->qaProductionReservation(...[...$res,'reserve']);
+        $this->assertSame('production_released',$s->qaProductionReservation(...[...$res,'release'])['status']);
+        $this->assertSame(20000,$s->qaAvailability($company->id,$writer->id,$a,$warehouse,$location)['available']);
+        // Reservation/release increments position versions even when values match.
+        $this->denied(fn()=>$s->qaCompletedProductionStockInversePreview(...$stockArgs));
         $this->assertSame($inverse,$s->qaProductionReversalPreview(...$inverseArgs));
         $this->denied(fn()=>$s->qaProductionReversalPreview($company->id,$reader->id,$ref,'2026-12-10'));
         $this->denied(fn()=>$s->qaProductionReversalPreview($company->id,$reversalReviewer->id,$ref,'2026-12-02'));
