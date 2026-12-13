@@ -19,3 +19,5 @@ R82.2 14/14 PASS merged 35d204b84bd768fcfae82117644c493401c189f9. B: new tracked
 R83.1: initial 179/180 integration PASS; LOT/serial passed, reopen blocked by memory-only bank gate. Strict test-file-only linked advance readback, no bank write or generic gate relaxation. C: consolidated single-level MRP against shared stock pool and preferred supplier lead time. Quality/outsourcing, actual procurement integration and device execution still open. CI pending.
 
 R84: R83.1 merged after 2/2 PASS; P09 private file readback verified. C: opt-in quality release gate and whole-batch external service evidence on deferred work orders, with independent inspection and receipt linkage; actual subcontract purchase/transit/cost and partial release remain open. No new hosted migrations or device execution. Exact-head CI pending.
+
+R85: R84 merged 2/2 PASS. A/C: one shortage to supplier-bound purchase draft, source fingerprint and mapped receipt, duplicate conversion prevention; explicit confirmation via exact snapshot, ordinary approval policy retained. Integrated test candidate. LOT-to-commercial document integration and native durable execution still open.

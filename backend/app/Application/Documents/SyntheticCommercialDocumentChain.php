@@ -192,9 +192,34 @@ final class SyntheticCommercialDocumentChain
         $meta=$event?json_decode($event->metadata,true,16,JSON_THROW_ON_ERROR):[];
         return array_key_exists('allocation',$meta)?[(int)$event->id,$meta]:null;
     }
+    private function mrpProof(int $company,string $kind,object $row,array $items): ?array
+    {
+        if ($kind!=='purchase_order') return null;
+        $managed=preg_match('/^SYN-PO-97[0-9]{10}$/D',$row->number)===1;
+        $rows=DB::table('audit_logs')->where('company_id',$company)->where('entity_type',$kind)
+            ->where('entity_id',(string)$row->id)->where('event_type','synthetic_commercial.mrp_source')->limit(2)->get();
+        if (!$managed) {$this->denyUnless($rows->isEmpty());return null;}
+        $this->denyUnless(\App\Application\CRM\CrmQaDatabase::allowed() && $rows->count()===1);
+        $r=$rows->first();$m=json_decode($r->metadata,true,32,JSON_THROW_ON_ERROR);$p=$m['proposal'];
+        $body=$p;unset($body['snapshot']);
+        $this->denyUnless($m['documentId']===(int)$row->id && $p['companyId']===$company &&
+            $p['actorId']===(int)$r->actor_user_id && $p['actorId']===(int)$row->created_by &&
+            $p['reference']===substr($row->number,7) && $p['partnerId']===(int)$row->partner_id &&
+            $p['orderDate']===$row->order_date && $p['deliveryDate']===$row->expected_delivery_date &&
+            $items===[$p['item']] && $p['syntheticOnly']===true && $p['purchaseOrderCreated']===false &&
+            $p['sent']===false && hash_equals($p['snapshot'],hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))));
+        return $p;
+    }
+
     private function releaseFingerprint(int $company,string $kind,object $row,iterable $lines): string
     {
         $proof=$this->partialProof($company,$kind,(int)$row->id)??$this->crmQuoteProof($company,$kind,$row);
+        if ($kind==='purchase_order') {
+            $items=[];
+            foreach ($lines as $l) $items[]=['quantity'=>(int)$l->ordered_quantity,
+                'unitCents'=>(int)round((float)$l->unit_price*100),'taxPermille'=>(int)round((float)$l->tax_rate*10)];
+            $proof=$this->mrpProof($company,$kind,$row,$items);
+        }
         return $proof===null?$this->fingerprint($row,$lines):
             hash('sha256',json_encode([$row,$lines,$proof],JSON_THROW_ON_ERROR));
     }
@@ -241,6 +266,7 @@ final class SyntheticCommercialDocumentChain
             $row->approved_at===null && $row->approved_by===null);
         $crm=$this->crmQuoteProof($company,$kind,$row);
         if ($crm!==null) $this->denyUnless($items===[['quantity'=>1,'unitCents'=>$crm[1]['valueCents'],'taxPermille'=>$crm[1]['taxPermille']]]);
+        $this->mrpProof($company,$kind,$row,$items);
         return [$row,$lines,$items];
     }
     private function verifyDerived(int $company,string $kind,object $row,iterable $lines,array $items): void
@@ -431,6 +457,8 @@ final class SyntheticCommercialDocumentChain
         if ($partial!==null) $parts[]=$partial;
         $crm=$this->crmQuoteProof($company,$kind,$row);
         if ($crm!==null) $parts[]=$crm;
+        $mrp=$this->mrpProof($company,$kind,$row,$items);
+        if ($mrp!==null) $parts[]=$mrp;
         return ['companyId'=>$company,'documentId'=>$id,'kind'=>$kind,'syntheticOnly'=>true,
             'requiresApproval'=>DocumentApprovalPolicy::requiresApproval($kind,$policy['defaultMode'],$policy['overrides']),
             'policyVersion'=>$policy['version'],'snapshot'=>hash('sha256',json_encode($parts,JSON_THROW_ON_ERROR))];
@@ -514,9 +542,41 @@ final class SyntheticCommercialDocumentChain
     }
     public function createDraft(int $company,int $actor,string $kind,int $partner,string $reference,string $date,string $until,array $items): array
     {
+        $this->denyUnless($kind!=='purchase_order'||preg_match('/^97[0-9]{10}$/D',$reference)!==1);
+        return $this->createDraftInternal($company,$actor,$kind,$partner,$reference,$date,$until,$items,null);
+    }
+
+    /** Recompute the MRP proposal inside the same transaction as the draft. */
+    public function createMrpPurchaseDraft(int $company,int $actor,array $demands,int $product,int $warehouse,int $location,
+        string $reference,string $date,int $taxPermille,string $expected): array
+    {
+        $this->denyUnless(\App\Application\CRM\CrmQaDatabase::allowed() &&
+            preg_match('/^97[0-9]{10}$/D',$reference)===1);
+        return $this->transaction($company,$actor,['procurement.write','procurement.read'],function() use($company,$actor,$demands,$product,$warehouse,$location,$reference,$date,$taxPermille,$expected) {
+            $proposal=app(\App\Application\Inventory\SyntheticWarehouseTransfer::class)->qaMrpPurchaseProposal(
+                $company,$actor,$demands,$product,$warehouse,$location,$reference,$date,$taxPermille);
+            $this->denyUnless(hash_equals($proposal['snapshot'],$expected));
+            // Prevent repeated conversion of the same shortage or overlapping demand set.
+            $rows=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','purchase_order')
+                ->where('event_type','synthetic_commercial.mrp_source')->limit(201)->get();
+            $this->denyUnless($rows->count()<200);
+            foreach ($rows as $r) {
+                $m=json_decode($r->metadata,true,32,JSON_THROW_ON_ERROR);
+                $prior=$m['proposal'];
+                $this->denyUnless(($prior['productId']!==$product || $prior['warehouseId']!==$warehouse ||
+                    $prior['locationId']!==$location) ||
+                    !array_intersect($prior['demandReferences'],$proposal['demandReferences']));
+            }
+            return $this->createDraftInternal($company,$actor,'purchase_order',$proposal['partnerId'],$reference,
+                $date,$proposal['deliveryDate'],[$proposal['item']],$proposal);
+        });
+    }
+
+    private function createDraftInternal(int $company,int $actor,string $kind,int $partner,string $reference,string $date,string $until,array $items,?array $mrp): array
+    {
         $this->denyUnless(in_array($kind,['quote','purchase_order'],true));
         [$table,$lt,$fk,$prefix,$write]=$this->mapping($kind);
-        return $this->transaction($company,$actor,[$write],function() use($company,$actor,$kind,$partner,$reference,$date,$until,$items,$table,$lt,$fk,$prefix) {
+        return $this->transaction($company,$actor,[$write],function() use($company,$actor,$kind,$partner,$reference,$date,$until,$items,$table,$lt,$fk,$prefix,$mrp) {
             $this->partner($company,$partner);$this->validDate($date);$this->validDate($until);
             $this->denyUnless($until>=$date && (bool)preg_match('/^[0-9]{1,12}$/D',$reference));
             $this->denyUnless($kind!=='quote'||preg_match('/^98[0-9]{10}$/D',$reference)!==1);
@@ -528,6 +588,7 @@ final class SyntheticCommercialDocumentChain
                 'currency'=>'EUR','status'=>'synthetic_draft','created_by'=>$actor,'created_at'=>now(),'updated_at'=>now()]);
             $this->writeLines($kind,$lt,$fk,$id,$lines);
             $this->event($company,$actor,$kind,$id,'draft_created',['syntheticOnly'=>true]);
+            if ($mrp!==null) $this->event($company,$actor,$kind,$id,'mrp_source',['proposal'=>$mrp,'documentId'=>$id]);
             return $this->previewLocked($company,$kind,$id);
         });
     }
@@ -548,7 +609,9 @@ final class SyntheticCommercialDocumentChain
         return $this->transaction($company,$actor,[$write],function() use($company,$actor,$kind,$id,$expected,$date,$until,$items,$table,$lt,$fk) {
             $s=$this->previewLocked($company,$kind,$id);
             [$current]=$this->load($company,$kind,$id,'synthetic_draft');
-            $this->denyUnless($this->crmQuoteProof($company,$kind,$current)===null && hash_equals($s['snapshot'],$expected));
+            $this->denyUnless($this->crmQuoteProof($company,$kind,$current)===null &&
+                ($kind!=='purchase_order'||preg_match('/^SYN-PO-97[0-9]{10}$/D',$current->number)!==1) &&
+                hash_equals($s['snapshot'],$expected));
             $this->validDate($date);$this->validDate($until);$this->denyUnless($until>=$date);
             [$totals,$lines]=$this->compute($items);
             $dates=$kind==='quote'?['issue_date'=>$date,'valid_until'=>$until]:['order_date'=>$date,'expected_delivery_date'=>$until];
@@ -725,7 +788,7 @@ final class SyntheticCommercialDocumentChain
     public function inventorySourceProof(int $company,int $actor,string $kind,int $id): array
     {
         $proof=$this->inventoryBatchSourceProof($company,$actor,$kind,$id);
-        $this->denyUnless(count($proof['items'])===1);
+        $this->denyUnless(count($proof['items'])===1 && !isset($proof['mrpMapping']));
         return ['companyId'=>$company,'kind'=>$kind,'documentId'=>$id,'item'=>$proof['items'][0],
             'sourceFingerprint'=>$proof['sourceFingerprint'],'syntheticOnly'=>true];
     }
@@ -744,8 +807,11 @@ final class SyntheticCommercialDocumentChain
                 $items=$source['items'];$fingerprint=$source['sourceFingerprint'];
             }
             $this->denyUnless(array_is_list($items) && count($items)>=1 && count($items)<=100);
-            return ['companyId'=>$company,'kind'=>$kind,'documentId'=>$id,'items'=>$items,
+            $proof=['companyId'=>$company,'kind'=>$kind,'documentId'=>$id,'items'=>$items,
                 'sourceFingerprint'=>$fingerprint,'syntheticOnly'=>true];
+            if ($kind==='purchase_order' && ($mrp=$this->mrpProof($company,$kind,$row,$items))!==null)
+                $proof['mrpMapping']=[['product'=>$mrp['productId'],'warehouse'=>$mrp['warehouseId'],'location'=>$mrp['locationId']]];
+            return $proof;
         });
     }
 
