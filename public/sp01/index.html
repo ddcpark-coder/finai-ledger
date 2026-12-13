@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="sl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prodaja in vračila · FinAI</title>
+<link rel="stylesheet" href="screen.css">
+<script src="commerce.js" defer></script>
+<main>
+<header><strong>FinAI &nbsp; / &nbsp; SP01</strong><span>Testno okolje · samo sintetični podatki</span></header>
+<h1>Prodaja in vračila</h1>
+<p id="company"></p>
+<button type="button" id="refresh">Osveži podatke</button>
+<p role="status" id="status"></p>
+<section id="workspace" hidden>
+<form autocomplete="off">
+<fieldset>
+<legend>Nov dogodek</legend>
+<p>Za ponovitev uporabite isti ključ in iste podatke. Za nov dogodek uporabite nov ključ. Ključi in SKU dovoljujejo do 64 črk A–Z, a–z, številk, vezajev ali podčrtajev.</p>
+<div class="grid">
+<label>Kanal<select name="channel"><option value="commerce">Spletna trgovina</option><option value="pos">Blagajna</option><option value="rma">Vračilo</option><option value="receive">Prevzem zaloge</option></select></label>
+<label>Ključ dogodka<input name="event_key" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64" required></label>
+<label>LOT (obvezen pri prevzemu)<input name="lot" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64"></label>
+<label>Artikel (SKU)<input name="sku" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64" required></label>
+<label>Količina<input name="quantity" type="number" min="1" max="10000" required></label>
+<label>Cena enote (centi EUR)<input name="unit_cents" type="number" min="1" max="100000000" required></label>
+<label hidden>Ključ izvorne prodaje<input name="source_key" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64" required disabled></label>
+<button>Pošlji dogodek</button>
+</div>
+</fieldset>
+</form>
+<button type="button" id="reconcile">Preveri zalogo in knjižbe</button>
+<h2>Prodaja po vračilih na tej strani <output id="net"></output></h2>
+<p>Razprite posamezni dogodek za pregled postavke in povezave z izvorom.</p>
+<button id="first">Prva stran</button> <button id="next">Naslednja stran</button>
+<div id="items"></div>
+<h2>Dnevnik napak</h2>
+<ul id="errors"></ul>
+</section>
+</main>
+</html>

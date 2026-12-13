@@ -162,6 +162,44 @@ final class Next14cSyntheticProviderOrdersTest extends TestCase
         }
     }
 
+    public function test_phase2_commerce_evidence_is_scoped_read_only_and_source_linked(): void
+    {
+        $company = $this->company('Synthetic A');
+        $foreign = $this->company('Synthetic B');
+        $writer = $this->actor($company, 'writer', true);
+        $reader = $this->actor($company, 'reader', false);
+        $outsider = $this->actor($foreign, 'outsider', true);
+        $review = app(SyntheticCommerceReview::class);
+        $ids = [];
+        foreach (['shopify', 'woocommerce'] as $provider) {
+            $warehouse = $this->fixtures($company, $provider);
+            [$raw, $headers] = $this->signed($provider, $this->payload($provider));
+            $ids[$provider] = $this->send($company->id, $writer->id,
+                $provider, $raw, $headers, $warehouse)['id'];
+            $this->send($company->id, $writer->id, $provider, $raw, $headers, $warehouse);
+        }
+        $review->decide($company->id, $writer->id, $ids['shopify'], 'hold');
+        $page = $review->evidence($company->id, $reader->id, limit: 1);
+        $this->assertSame('current_page_only', $page['scope']);
+        $this->assertSame('staged_order_amount_not_revenue', $page['measure']);
+        $this->assertFalse($page['posting']);
+        $this->assertSame(['count' => 1, 'amount_cents' => 25000,
+            'source_ids' => [$ids['shopify']]], $page['groups']['shopify']['hold']);
+        $this->assertSame(0, $page['groups']['woocommerce']['review']['count']);
+        $next = $review->evidence($company->id, $reader->id, $page['next_cursor'], 1);
+        $this->assertSame([$ids['woocommerce']], $next['groups']['woocommerce']['review']['source_ids']);
+        $this->assertNull($next['next_cursor']);
+        $this->assertSame(25000, $next['groups']['woocommerce']['review']['amount_cents']);
+        $this->rejects(fn () => $review->evidence($company->id, $outsider->id));
+        $this->assertDatabaseCount('commerce_order_events', 2);
+        $this->assertDatabaseCount('audit_logs', 3);
+        DB::table('commerce_order_events')->where('id', $ids['shopify'])
+            ->update(['fingerprint' => str_repeat('0', 64)]);
+        $this->rejects(fn () => $review->evidence($company->id, $reader->id));
+        config()->set('finai.synthetic_commerce_staging_enabled', false);
+        $this->rejects(fn () => $review->evidence($company->id, $reader->id));
+    }
+
     public function test_both_provider_shaped_orders_stage_only_synthetic_review_and_dedupe(): void
     {
         $company = $this->company('Synthetic A');
@@ -470,4 +508,55 @@ final class Next14cSyntheticProviderOrdersTest extends TestCase
     }
 
 
+
+    public function test_sp01_session_to_lot_sale_report_and_return(): void
+    {
+        $this->artisan('migrate', ['--path' => 'database/sp01', '--force' => true])->run();
+        $company = $this->company('SP01 Demo');
+        $url = '/api/companies/'.$company->id.'/demo/sp01';
+        $this->getJson($url)->assertUnauthorized();
+        $this->actingAs($this->actor($this->company('Other'), 'outside', true));
+        $this->getJson($url)->assertForbidden();
+        $this->actingAs($this->actor($company, 'reader', false));
+        $this->postJson($url.'/events', [])->assertForbidden();
+        $writer = $this->actor($company, 'writer', true);
+        $this->actingAs($writer);
+        $line = ['sku'=>'BOX', 'lot'=>'L1', 'quantity'=>2, 'unit_cents'=>500];
+        $this->postJson($url.'/receive', ['source'=>'GR1', 'unit_cents'=>200] + $line)->assertOk();
+        $sale = ['channel'=>'pos', 'event_key'=>'POS1'] + $line;
+        foreach ([true, '2', 1.5, 0, -1, 10001, null] as $bad) {
+            $this->postJson($url.'/events', ['quantity'=>$bad] + $sale)->assertStatus(422);
+        }
+        $this->postJson($url.'/events', ['amount'=>1] + $sale)->assertStatus(422);
+        $this->assertDatabaseCount('sp01_events', 0);
+        $this->postJson($url.'/events', $sale)->assertOk()->assertJsonPath('data.status','processed');
+        $this->postJson($url.'/events', $sale)->assertOk();
+        $this->getJson($url)->assertOk()->assertJsonPath('data.net_cents',1000)
+            ->assertJsonPath('data.items.0.event_key','POS1');
+        $this->postJson($url.'/events', [
+            'channel'=>'rma', 'event_key'=>'RET1', 'source_key'=>'POS1',
+        ] + array_diff_key($line, ['lot'=>true]))->assertOk()->assertJsonPath('data.status','processed');
+        $this->getJson($url)->assertOk()->assertJsonPath('data.net_cents',0);
+        $this->getJson($url.'/reconcile')->assertOk()->assertJsonPath('data.entries', 5);
+        $this->postJson($url.'/reserve', ['lines'=>[
+            ['source'=>'B1','sku'=>'BOX','lot'=>'L1','quantity'=>1,'total_cents'=>500],
+            ['source'=>'B2','sku'=>'BOX','lot'=>'L1','quantity'=>1,'total_cents'=>300],
+        ]])->assertOk();
+        $this->postJson($url.'/approve', ['sources'=>['B1','B2']])->assertStatus(409);
+        $this->actingAs($this->actor($company, 'second', true));
+        $this->postJson($url.'/approve', ['sources'=>['B1','B2']])->assertOk();
+        $this->getJson($url.'/reconcile')->assertOk()->assertJsonPath('data.entries', 9);
+        $this->actingAs($writer);
+        $payload = ['event_key'=>'W1','channel'=>'commerce','sku'=>'BOX','quantity'=>1,'unit_cents'=>1];
+        $key = random_bytes(32);
+        config()->set('finai.sp01_webhook_keys.'.$company->id, $key);
+        $time = (string) time();
+        $signature = hash_hmac('sha256', implode('.', [$company->id,$writer->id,$time,json_encode($payload)]), $key);
+        $headers = ['X-Sp01-Time'=>$time,'X-Sp01-Signature'=>$signature];
+        $this->postJson($url.'/webhook', $payload, $headers)->assertOk();
+        $this->postJson($url.'/webhook', ['quantity'=>2] + $payload, $headers)->assertStatus(409);
+        $this->getJson($url)->assertJsonPath('data.net_cents',1);
+        config()->set('finai.synthetic_commerce_staging_enabled', false);
+        $this->getJson($url)->assertNotFound();
+    }
 }

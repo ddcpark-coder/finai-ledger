@@ -24,3 +24,14 @@ Faza 3 se začne vzporedno s fazo 1; fazi 4 in 5 gradita stabilne pogodbe in pom
 5. Academy: za vsak uporabniški proces stabilen help ID, dejanski zaslon ali jasno označen QA postopek, predpogoji, koraki, pričakovani rezultat, odpravljanje napak, status, revizija in platforma. Posnetki in 15–90 s videi iz preverjenih UI; ne simuliraj uporabniških zaslonov. Glej [ACADEMY_RELEASE_STANDARD_V4.md](ACADEMY_RELEASE_STANDARD_V4.md).
 ## Operativno
 NN pomeni nadaljuj po fazah; združi največjo sklenjeno vertikalo in sledi testnim dokazom. Brez Vercela; WEB/API Hiper M izolirani einteg86, Windows brez interneta, Mobile PWA. Brez pisanja na laskot48. Brez nepregledanega spreminjanja dostopov ali gostovanih migracij. Vselej loči implementirano, testirano, združeno, nameščeno in odobreno za resnične podatke. Ob blokadi nadaljuj neodvisno varno delo; ne šteje se števila NN/PR kot napredka.
+
+## SP01 • kandidat za fazi 1 in 2
+R87 065d665, CI 49170173854 in 49170173861 PASS. [Postopek in arhitektura](academy/sp01.md).
+Potrjenih ostaja 8/20. Meritve SP01 so omejene na sintetični tok.
+- P09 – preveriti plačane popravke, avanse, formatne kontrole in celotno sled DMS.
+- P10 – en prevzem na LOT, rezervacije, drugi odobritelj in sintetični dnevnik. Odprti so večvrstični MRP, serije, kakovost, kooperanti, uskladitev s poslovno GL in prenosna obnova.
+- P11 – interni dogodki in RMA. Odprti so podpisani zunanji webhooki, sočasnost na ciljni bazi in preizkus pogodbe na napravah.
+- P12 – znesek strani in izvorni dogodki. Odprti so preverjanje v prijavljenem brskalniku, dostopnost ter povezava do uradnih dokumentov.
+
+### SP01 • drugi sklop
+Dodani so paketna rezervacija in odobritev, neodvisna rekonstrukcija LOT in knjižb, preverjanje tipov ter podpisan interni vhod za dogodke. Posebni testni shemi ostajata zunaj običajnih migracij. Preizkus brskalnika uporablja simuliran API. Za formalni sprejem ostajajo dejanski prijavljeni E2E, zunanji adapterji in preostala merila prvega sklopa.

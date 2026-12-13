@@ -131,6 +131,7 @@
     },
     {
       "id": "B01",
+      "syntheticQa": "academy/sp01.md",
       "name": "Računovodstvo",
       "category": "business",
       "activation": "selectable",
@@ -194,6 +195,7 @@
     },
     {
       "id": "B07",
+      "syntheticQa": "academy/sp01.md",
       "name": "Zaloge",
       "category": "business",
       "activation": "selectable",
@@ -246,6 +248,7 @@
     },
     {
       "id": "B12",
+      "syntheticQa": "academy/sp01.md",
       "name": "Poslovna analitika",
       "category": "business",
       "activation": "selectable",
@@ -268,6 +271,7 @@
     },
     {
       "id": "D02",
+      "syntheticQa": "academy/sp01.md",
       "name": "Commerce & POS",
       "category": "addon",
       "activation": "optional",
@@ -310,6 +314,7 @@
     },
     {
       "id": "D06",
+      "syntheticQa": "academy/sp01.md",
       "name": "Integration & Extensions",
       "category": "addon",
       "activation": "optional",

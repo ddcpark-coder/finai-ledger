@@ -1,0 +1,109 @@
+{
+  "version": "1.1-draft",
+  "clients": [
+    "web",
+    "windows",
+    "mobile"
+  ],
+  "scope": "synthetic-only",
+  "base": "/api/companies/{companyId}/demo/sp01",
+  "identity": "verified session, company-scoped permission",
+  "key": "^[A-Za-z0-9_-]{1,64}$",
+  "money": "integer EUR cents",
+  "quantity": [
+    1,
+    10000
+  ],
+  "unit_cents": [
+    1,
+    100000000
+  ],
+  "POST /events": {
+    "required": [
+      "event_key",
+      "channel",
+      "sku",
+      "quantity",
+      "unit_cents"
+    ],
+    "channel": [
+      "commerce",
+      "pos",
+      "rma"
+    ],
+    "rma": "source_key required; omit lot; return full quantity for LOT",
+    "sales": "optional lot triggers stock and journal; maximum line 1000000000 cents",
+    "replay": "persist same event_key and payload per company; changed payload conflicts"
+  },
+  "POST /receive": [
+    "source",
+    "sku",
+    "lot",
+    "quantity",
+    "unit_cents"
+  ],
+  "POST /retry": {
+    "required": [
+      "event_key"
+    ],
+    "errors": [
+      "SOURCE_PENDING",
+      "LEDGER_REJECTED"
+    ],
+    "totalAttempts": 3
+  },
+  "GET /": {
+    "query": "after_id",
+    "pageSize": 50,
+    "data": [
+      "items",
+      "errors",
+      "net_cents",
+      "next_cursor",
+      "currency",
+      "demo_only"
+    ]
+  },
+  "eventReceipt": [
+    "event_key",
+    "status",
+    "attempts",
+    "error_code"
+  ],
+  "status": [
+    "processed",
+    "failed"
+  ],
+  "http": {
+    "200": "check data.status for business failures",
+    "401": "sign in",
+    "403": "permission denied",
+    "404": "disabled",
+    "409": "conflict",
+    "422": "invalid input"
+  },
+  "GET /reconcile": [
+    "lots",
+    "movements",
+    "entries"
+  ],
+  "POST /reserve": {
+    "lines": [
+      "source",
+      "sku",
+      "lot",
+      "quantity",
+      "total_cents"
+    ],
+    "maxLines": 50
+  },
+  "POST /approve": {
+    "sources": "1..50, distinct approver"
+  },
+  "POST /webhook": {
+    "X-Sp01-Time": "Unix seconds +/-300",
+    "X-Sp01-Signature": "lowercase hex HMAC SHA256 of companyId.actorId.timestamp.rawBody",
+    "maxBytes": 4096,
+    "body": "same JSON as /events"
+  }
+}

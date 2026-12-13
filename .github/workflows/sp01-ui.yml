@@ -1,0 +1,18 @@
+name: SP01 synthetic UI
+on:
+  pull_request:
+    paths: ['public/sp01/**','tests/sp01*.cjs','.github/workflows/sp01-ui.yml']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node --test tests/sp01-client.test.cjs
+      - run: |
+          npm install --prefix "$RUNNER_TEMP/ui" --no-audit --ignore-scripts --no-fund playwright-core@1.56.1
+          NODE_PATH="$RUNNER_TEMP/ui/node_modules" CHROMIUM_PATH="$(command -v google-chrome)" node tests/sp01-ui.cjs
