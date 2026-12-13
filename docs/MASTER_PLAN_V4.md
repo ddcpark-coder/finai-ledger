@@ -35,3 +35,6 @@ Potrjenih ostaja 8/20. Meritve SP01 so omejene na sintetični tok.
 
 ### SP01 • drugi sklop
 Dodani so paketna rezervacija in odobritev, neodvisna rekonstrukcija LOT in knjižb, preverjanje tipov ter podpisan interni vhod za dogodke. Posebni testni shemi ostajata zunaj običajnih migracij. Preizkus brskalnika uporablja simuliran API. Za formalni sprejem ostajajo dejanski prijavljeni E2E, zunanji adapterji in preostala merila prvega sklopa.
+
+### SP01.3 • P10 • enonivojski MRP
+Kosovnica → uskladitev dnevnika → prosti LOT po prevzemih → strošek in primanjkljaj → primerjava shranjenega predloga z aktualnim. Uporablja izolirane testne tabele. Odprti ostajajo izvedba nabavnega naloga, dejanska izdaja v proizvodnjo, večnivojska kosovnica in prevzemna merila prejšnjih sklopov. Formalno 8/20.
