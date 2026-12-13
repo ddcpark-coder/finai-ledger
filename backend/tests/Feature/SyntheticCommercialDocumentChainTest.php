@@ -1692,6 +1692,12 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
             $s->qaProductionReservation($company->id,$writer->id,$order[10],$planned['snapshot'],'reserve');
         }
         $ref='SYN-VAL-WO-402';
+        $supplier=$this->partner($company);
+        $qualityArgs=[$company->id,$approver->id,$ref,$supplier,350];
+        $q=$s->qaConfigureProductionQuality(...[...$qualityArgs,'preview']);
+        $this->denied(fn()=>$s->qaConfigureProductionQuality(...[...$qualityArgs,'save',str_repeat('0',64)]));
+        $s->qaConfigureProductionQuality(...[...$qualityArgs,'save',$q['snapshot']]);
+        $this->denied(fn()=>$s->qaProductionComplete($company->id,$writer->id,$ref,2,0,0,0,'preview'));
         $first=[$company->id,$writer->id,$ref,1,1,0,[50000,5000],0,0];
         $this->denied(fn()=>$s->qaProductionStage(...[...$first,'preview']));
         $tooMuch=$first;$tooMuch[6]=[50001,5000];
@@ -1711,6 +1717,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $progress=$s->qaProductionProgress($company->id,$writer->id,$ref);
         $this->assertSame(6650000000,$progress['wipValue']);
         $second=[$company->id,$writer->id,$ref,2,1,0,[0,5000],0,0];
+        $this->denied(fn()=>$s->qaProductionStage(...[...$second,'preview']));
         $p=$s->qaProductionStage(...[...$second,'preview',null,false,true]);
         $this->assertSame([10000,0],$p['materialQuantityVariance']);
         $this->assertSame(7050000000,$p['cumulativeValue']);
@@ -1725,12 +1732,31 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame(7050000000,$progress['pendingOutputValue']);
         $this->assertSame(2,$progress['remainingOutputUnits']);
         $receipt=[$company->id,$writer->id,$ref,1,1];
+        $this->denied(fn()=>$s->qaProductionOutputReceipt(...[...$receipt,'preview']));
+        $event=function($who,$kind,$accepted) use($company,$s,$ref) {
+            $args=[$company->id,$who,$ref,$kind,$accepted];
+            $p=$s->qaProductionQualityEvent(...[...$args,'preview']);
+            return $s->qaProductionQualityEvent(...[...$args,'save',$p['snapshot']]);
+        };
+        $this->denied(fn()=>$event($approver->id,'inspection',2));
+        $dispatch=$event($writer->id,'dispatch',0);
+        $this->assertSame(700,$dispatch['quotedExternalCostCents']);
+        $this->assertFalse($dispatch['stockChanged']);
+        $this->denied(fn()=>$event($writer->id,'dispatch',0));
+        $event($writer->id,'return',0);
+        $failed=$event($approver->id,'inspection',1);
+        $this->assertFalse($failed['releaseAllowed']);
+        $this->denied(fn()=>$s->qaProductionOutputReceipt(...[...$receipt,'preview']));
+        $passed=$event($approver->id,'inspection',2);
+        $this->assertTrue($passed['releaseAllowed']);
+        $this->denied(fn()=>$event($approver->id,'inspection',2));
         $this->denied(fn()=>$s->qaProductionOutputReceipt($company->id,$writer->id,$ref,2,1,'preview'));
         $this->denied(fn()=>$s->qaProductionOutputReceipt($company->id,$writer->id,$ref,1,3,'preview'));
         $this->denied(fn()=>$s->qaProductionOutputReceipt($other->id,$outsider->id,$ref,1,1,'preview'));
         $this->denied(fn()=>$s->qaProductionOutputReceipt($company->id,$approver->id,$ref,1,1,'preview'));
         $preview=$s->qaProductionOutputReceipt(...[...$receipt,'preview']);
         $this->assertSame(3525000000,$preview['allocation']['receiptValue']);
+        $this->assertSame($passed['snapshot'],$preview['input']['qualitySnapshot']);
         $this->denied(fn()=>$s->qaProductionOutputReceipt(...[...$receipt,'apply',str_repeat('0',64)]));
         $s->qaProductionOutputReceipt(...[...$receipt,'apply',$preview['snapshot']]);
         $this->assertTrue($s->qaProductionOutputReceipt(...[...$receipt,'apply',$preview['snapshot']])['replayed']);
@@ -1772,6 +1798,12 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame($settled['projection']['totalDebitCents'],array_sum(array_column($finalEvents['events'],'debitCents')));
         $this->assertSame($settled['projection']['totalCreditCents'],array_sum(array_column($finalEvents['events'],'creditCents')));
         $this->assertCount(4,array_unique(array_column($finalEvents['events'],'eventId')));
+        DB::beginTransaction();
+        try {
+            DB::table('audit_logs')->where('company_id',$company->id)->where('entity_type','synthetic_production_quality')
+                ->where('entity_id',$ref)->where('event_type','synthetic_production.return')->update(['event_type'=>'synthetic_production.invalid']);
+            $this->denied(fn()=>$s->qaProductionProgress($company->id,$writer->id,$ref));
+        } finally {DB::rollBack();}
         $fraction=\App\Domain\Production\ProductionJournalProjection::project(1500000,1,0,2500000,1200000);
         $this->assertSame(3,$fraction['totalCents']);$this->assertSame(1,$fraction['receivedCents']);
         $this->assertSame(2,$fraction['wipCents']);$this->assertSame(-700000,$fraction['wipRoundingResidualValue']);
