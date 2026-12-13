@@ -86,8 +86,10 @@ final class LedgerPostingGuard
         }
         $j=DB::table('journals')->where('id',$journalId)->where('company_id',$companyId)->first();
         if (!$j || $j->status!=='posted' || $j->reversal_of_id!==null ||
-            $j->description!=='Synthetic production cost journal' ||
-            preg_match('/^SYN-PROD-[0-9]{1,12}-[1-9][0-9]{0,2}$/D',$j->number)!==1 ||
+            !(($j->description==='Synthetic production cost journal' &&
+                preg_match('/^SYN-PROD-[0-9]{1,12}-[1-9][0-9]{0,2}$/D',$j->number)===1) ||
+              ($j->description==='Synthetic production compensation journal' &&
+                preg_match('/^SYN-PROD-COMP-[0-9]{1,12}$/D',$j->number)===1)) ||
             $j->number!==$j->document_ref) {
             throw new \DomainException('Not a historical production journal.');
         }

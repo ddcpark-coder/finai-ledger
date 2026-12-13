@@ -1302,6 +1302,55 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->denied(fn()=>$s->qaCompletedProductionStockInversePreview(...$inverseArgs));
         $this->assertSame(15100000000,$s->qaReadPosition($company->id,$writer->id,$output,$warehouse,$location)['value']);
         $this->assertDatabaseCount('journals',1);
+        $applyArgs=[...$stockArgs,$combined['snapshot']];
+        $bad=$applyArgs;$bad[4]=str_repeat('0',64);
+        $this->denied(fn()=>$s->qaApplyCompletedProductionCompensation(...$bad));
+        $this->assertDatabaseCount('journals',1);
+        // Force a late failure after journal and stock writes, then prove rollback.
+        DB::unprepared("CREATE TRIGGER qa_compensation_abort BEFORE INSERT ON audit_logs
+            WHEN NEW.event_type='synthetic_production.compensation_posted'
+            BEGIN SELECT RAISE(ABORT,'synthetic rollback fixture'); END");
+        try {
+            try {$s->qaApplyCompletedProductionCompensation(...$applyArgs);$this->fail('Expected late failure');}
+            catch (\Illuminate\Database\QueryException $e) {$this->assertStringContainsString('synthetic rollback fixture',$e->getMessage());}
+        } finally {DB::unprepared('DROP TRIGGER qa_compensation_abort');}
+        $this->assertDatabaseCount('journals',1);
+        $this->assertSame($combined,$s->qaCompletedProductionStockInversePreview(...$stockArgs));
+        // Isolated savepoint preserves the original fixture for later R80 checks.
+        DB::beginTransaction();
+        try {
+            $comp=$s->qaApplyCompletedProductionCompensation(...$applyArgs);
+            $this->assertTrue($comp['qaPosted']);$this->assertTrue($comp['stockChanged']);
+            $this->assertFalse($comp['realPostingAllowed']);
+            $this->assertDatabaseCount('journals',2);
+            $this->assertDatabaseHas('journals',['id'=>$jid,'status'=>'posted']);
+            $this->assertDatabaseHas('journals',['id'=>$comp['journalId'],'number'=>'SYN-PROD-COMP-301','status'=>'posted']);
+            $this->assertSame(100000,$s->qaReadPosition($company->id,$writer->id,$a,$warehouse,$location)['quantity']);
+            $this->assertSame(50000,$s->qaReadPosition($company->id,$writer->id,$b,$warehouse,$location)['quantity']);
+            $this->assertSame(0,$s->qaReadPosition($company->id,$writer->id,$output,$warehouse,$location)['value']);
+            $this->assertSame($proof,$s->qaReadPostedProduction(...$readArgs));
+            $this->assertSame($comp['journalId'],$s->qaReadProductionCompensation(...$readArgs)['journalId']);
+            $this->assertSame('SYN-WH-1',$combined['positions'][0]['current']['warehouseCode']);
+            $this->assertSame('SYN-LOC-1',$combined['positions'][0]['current']['locationCode']);
+            DB::table('warehouse_locations')->where('id',$location)->update(['code'=>'SYN-LOC-99']);
+            $this->denied(fn()=>$s->qaReadProductionCompensation(...$readArgs));
+            DB::table('warehouse_locations')->where('id',$location)->update(['code'=>'SYN-LOC-1']);
+            $this->assertSame($comp['journalId'],$s->qaReadProductionCompensation(...$readArgs)['journalId']);
+            $after=$reports->preview(...$reportArgs);
+            $this->assertSame(60400,$after['totals']['periodDebitCents']);
+            $this->assertSame(60400,$after['totals']['periodCreditCents']);
+            $this->assertSame(0,$after['totals']['closingDebitCents']);
+            $this->assertSame(0,$after['totals']['closingCreditCents']);
+            $this->denied(fn()=>$s->qaApplyCompletedProductionCompensation(...$applyArgs));
+            $this->denied(fn()=>$s->qaPostCompletedProduction(...$postArgs));
+            $this->assertDatabaseCount('journals',2);
+            $this->denied(fn()=>app(\App\Application\Accounting\ReverseJournal::class)->execute($comp['journalId'],$poster->id,'SYN-GL-REV-302','2026-12-10'));
+            DB::table('audit_logs')->where('company_id',$company->id)->where('entity_type','synthetic_production_compensation')
+                ->where('entity_id',$ref)->update(['event_type'=>'synthetic_production.invalid']);
+            $this->denied(fn()=>$reports->preview(...$reportArgs));
+        } finally {DB::rollBack();}
+        $this->assertDatabaseCount('journals',1);
+        $this->assertSame($combined,$s->qaCompletedProductionStockInversePreview(...$stockArgs));
         $args[4]=1;$args[10]='SYN-VAL-WO-302';
         $p2=$s->qaProductionOrder(...[...$args,'preview']);$ap=$args;$ap[1]=$approver->id;
         $s->qaProductionOrder(...[...$ap,'approve',$p2['snapshot']]);$s->qaProductionOrder(...[...$args,'plan',$p2['snapshot']]);
@@ -1311,6 +1360,7 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertSame(20000,$s->qaAvailability($company->id,$writer->id,$a,$warehouse,$location)['available']);
         // Reservation/release increments position versions even when values match.
         $this->denied(fn()=>$s->qaCompletedProductionStockInversePreview(...$stockArgs));
+        $this->denied(fn()=>$s->qaApplyCompletedProductionCompensation(...$applyArgs));
         $this->assertSame($inverse,$s->qaProductionReversalPreview(...$inverseArgs));
         $this->denied(fn()=>$s->qaProductionReversalPreview($company->id,$reader->id,$ref,'2026-12-10'));
         $this->denied(fn()=>$s->qaProductionReversalPreview($company->id,$reversalReviewer->id,$ref,'2026-12-02'));
