@@ -1,5 +1,5 @@
 {
-  "version": "1.2-draft",
+  "version": "1.3-draft",
   "clients": [
     "web",
     "windows",
@@ -119,7 +119,8 @@
       "digest",
       "units",
       "lines"
-    ]
+    ],
+    "components": "optional recursive lines per assembly, 5 levels and 100 nodes total"
   },
   "POST /savePlan": [
     "document",
@@ -135,5 +136,21 @@
       "changed",
       "document"
     ]
-  }
+  },
+  "POST /purchase": [
+    "document"
+  ],
+  "POST /issue": {
+    "required": [
+      "document"
+    ],
+    "optional": [
+      "labor_cents",
+      "overhead_cents"
+    ],
+    "rounding": "extra_cent_units receive base_unit_cents + 1"
+  },
+  "POST /workDocument": [
+    "document"
+  ]
 }

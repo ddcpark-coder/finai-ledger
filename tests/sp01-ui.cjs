@@ -9,6 +9,8 @@ const path = require('node:path');
     page.setDefaultTimeout(3000);
     const items = [];
     let company = 7;
+    let complete = false;
+    let preview;
     await page.route('**/*', async route => {
       const req = route.request();
       const url = new URL(req.url()).pathname;
@@ -21,10 +23,24 @@ const path = require('node:path');
       if (url === api+'/plan') {
         assert.equal(req.headers()['x-xsrf-token'],'demo=');
         assert.deepEqual(req.postDataJSON(),{units:2,lines:[{sku:'A',per_unit:3},{sku:'B',per_unit:1}]});
-        return send({complete:false,cost_cents:120,items:[
+        preview = {...req.postDataJSON(),digest:(complete ? 'a' : 'b').repeat(64),complete,cost_cents:complete ? 140 : 120,items:[
           {sku:'A',required:6,allocated:6,shortage:0,cost_cents:120,lots:[{lot:'L1',source:'R1',quantity:6,unit_cents:20}]},
-          {sku:'B',required:2,allocated:0,shortage:2,cost_cents:0,lots:[]}
-        ]});
+          complete ? {sku:'B',required:2,allocated:2,shortage:0,cost_cents:20,lots:[{lot:'L2',source:'R2',quantity:2,unit_cents:10}]} :
+            {sku:'B',required:2,allocated:0,shortage:2,cost_cents:0,lots:[]}
+        ]};
+        return send(preview);
+      }
+      if (url === api+'/savePlan') {
+        const {units,lines,digest} = preview;
+        const document = complete ? 'D2' : 'D1';
+        assert.deepEqual(req.postDataJSON(),{units,lines,digest,document});
+        return send({plan:preview,current:preview,document,changed:false});
+      }
+      if (url === api+(complete ? '/issue' : '/purchase')) {
+        const document = complete ? 'D2' : 'D1';
+        assert.deepEqual(req.postDataJSON(),{document});
+        return send({document,kind:complete ? 'issue' : 'purchase',material_cents:complete ? 140 : 0,
+          lines:[{sku:'B',quantity:2}]});
       }
       if (url === api+'/reconcile') return send({lots:2,movements:4,entries:6});
       if (url === api) return send({items,net_cents:items[0]?.signed_cents || 0,errors:[]});
@@ -67,6 +83,14 @@ const path = require('node:path');
     await page.getByLabel('Število izdelkov').fill('2');
     await page.getByText('Izračunaj potrebe').click();
     await page.getByText('Primanjkljaj materiala').waitFor();
+    for (const available of [false,true]) {
+      complete = available;
+      if (complete) await page.getByText('Izračunaj potrebe').click();
+      await page.getByLabel('Oznaka načrta').fill(complete ? 'D2' : 'D1');
+      await page.getByText('Shrani načrt').click();
+      await page.getByText(complete ? 'Izdaj material' : 'Pripravi osnutek nabave').click();
+      await page.getByText(complete ? 'Izdaja materiala · D2' : 'Osnutek nabave · D1').waitFor();
+    }
     await page.setViewportSize({width:1366,height:768});
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     company++;

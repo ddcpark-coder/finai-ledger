@@ -64,6 +64,48 @@ final class MaterialPlan
         });
     }
 
+    /** Assemblies are expanded, only leaves consume available lots. */
+    private function expand(array $lines, int $units, array $parents, int &$nodes,
+        array &$items, array &$edges): void
+    {
+        $max = 9007199254740991; // Exact integer across web, desktop and mobile.
+        if (count($parents) >= 5 || !$lines || !array_is_list($lines) ||
+            count($lines) > 100 - $nodes) {
+            throw new DomainException('Invalid BOM structure.');
+        }
+        $nodes += count($lines);
+        foreach ($lines as $line) {
+            if (!is_array($line) || array_diff(array_keys($line), ['sku','per_unit','components'])) {
+                throw new DomainException('Invalid BOM fields.');
+            }
+            $sku = $line['sku'] ?? null;
+            $per = $line['per_unit'] ?? null;
+            if (!is_string($sku) || !preg_match('/^[A-Za-z0-9_-]{1,64}$/D',$sku) ||
+                !is_int($per) || $per < 1 || $per > 10000 || $units > intdiv($max, $per)) {
+                throw new DomainException('Invalid BOM.');
+            }
+            if (in_array($sku, $parents, true)) {
+                throw new DomainException('Circular BOM.');
+            }
+            foreach ($parents as $parent) {
+                $edges[$parent][$sku] = true;
+            }
+            $required = $units * $per;
+            if (array_key_exists('components', $line)) {
+                if (!is_array($line['components'])) {
+                    throw new DomainException('Invalid BOM components.');
+                }
+                $this->expand($line['components'], $required, [...$parents, $sku], $nodes, $items, $edges);
+                continue;
+            }
+            $items[$sku] ??= ['sku'=>$sku,'required'=>0,'allocated'=>0,'cost_cents'=>0,'lots'=>[]];
+            if ($items[$sku]['required'] > $max - $required) {
+                throw new DomainException('Unsafe material quantity.');
+            }
+            $items[$sku]['required'] += $required;
+        }
+    }
+
     private function calculate(int $company, mixed $units, array $lines): array
     {
         if (!is_int($units) || $units < 1 || $units > 10000 ||
@@ -71,15 +113,20 @@ final class MaterialPlan
             throw new DomainException('Invalid production batch.');
         }
         $items = [];
-        foreach ($lines as $line) {
-            $sku = $line['sku'] ?? null;
-            $per = $line['per_unit'] ?? null;
-            if (!is_string($sku) || !preg_match('/^[A-Za-z0-9_-]{1,64}$/D',$sku) ||
-                !is_int($per) || $per < 1 || $per > 10000) {
-                throw new DomainException('Invalid BOM.');
+        $nodes = 0;
+        $edges = [];
+        $this->expand($lines, $units, [], $nodes, $items, $edges);
+        // A cycle can also span separate branches, e.g. A -> B and B -> A.
+        while ($edges) {
+            $before = count($edges);
+            foreach ($edges as $sku => $children) {
+                if (!array_intersect_key($children, $edges)) {
+                    unset($edges[$sku]);
+                }
             }
-            $items[$sku] ??= ['sku'=>$sku,'required'=>0,'allocated'=>0,'cost_cents'=>0,'lots'=>[]];
-            $items[$sku]['required'] += $units * $per;
+            if (count($edges) === $before) {
+                throw new DomainException('Circular BOM.');
+            }
         }
         $stock = DB::table('sp01_lots as l')->join('sp01_movements as m',function ($join) {
             $join->on('m.company_id','=','l.company_id')->on('m.sku','=','l.sku')->on('m.lot','=','l.lot');

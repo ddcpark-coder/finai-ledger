@@ -17,6 +17,13 @@ final class StockLedger
         return $this->apply($companyId, $actorId, 'receipt', $source, $sku, $lot, $qty, $unitCost);
     }
 
+    /** Issue unreserved material to production at the verified receipt cost. */
+    public function issue(int $companyId, int $actorId, string $source, string $sku,
+        string $lot, int $qty): array
+    {
+        return $this->apply($companyId, $actorId, 'issue', $source, $sku, $lot, $qty);
+    }
+
     public function sell(int $companyId, int $actorId, string $source, string $sku,
         string $lot, int $qty, int $totalCents, bool $dual = false): array
     {
@@ -58,6 +65,7 @@ final class StockLedger
             $approval = $action === 'approve';
             $return = $action === 'return';
             $receipt = $action === 'receipt';
+            $issue = $action === 'issue';
             $reserve = $action === 'reserve';
 
             if ($approval || $return) {
@@ -72,7 +80,8 @@ final class StockLedger
                 $lot = $previous->lot;
                 $qty = (int) $previous->quantity;
                 $amount = (int) $previous->total_cents;
-            } elseif ($previous || $qty < 1 || $qty > 1000000 || $amount < 1 || $amount > 1000000000) {
+            } elseif ($previous || $qty < 1 || $qty > 1000000
+                || (! $issue && ($amount < 1 || $amount > 1000000000))) {
                 throw new DomainException('Duplicate source or invalid quantity/amount.');
             }
 
@@ -96,7 +105,20 @@ final class StockLedger
                     || (! $return && ! $approval && $stock->on_hand - $stock->reserved < $qty)) {
                     throw new DomainException('Insufficient available stock.');
                 }
+                if ($issue) {
+                    $origin = (clone $docs)->where('kind', 'receipt')->where('status', 'posted')
+                        ->where('sku', $sku)->where('lot', $lot)->lockForUpdate()->first();
+                    if (! $origin || $origin->quantity < $stock->on_hand || $stock->reserved < 0
+                        || $stock->unit_cost < 1 || $stock->unit_cost > 1000000000
+                        || (int) $origin->cost_cents !== (int) $origin->total_cents
+                        || (int) $origin->cost_cents !== $origin->quantity * $stock->unit_cost) {
+                        throw new DomainException('Invalid material receipt valuation.');
+                    }
+                }
                 $cost = $qty * (int) $stock->unit_cost;
+                if ($issue) {
+                    $amount = $cost;
+                }
                 if (($return || $approval) && $cost !== (int) $previous->cost_cents) {
                     throw new DomainException('Lot valuation mismatch.');
                 }
@@ -119,8 +141,11 @@ final class StockLedger
                 ]);
             }
             if (! $reserve) {
-                $pairs = $receipt ? [['inventory', 'payable', $amount]] :
-                    [['receivable', 'revenue', $amount], ['cost_of_sales', 'inventory', $cost]];
+                $pairs = match ($action) {
+                    'receipt' => [['inventory', 'payable', $amount]],
+                    'issue' => [['wip', 'inventory', $cost]],
+                    default => [['receivable', 'revenue', $amount], ['cost_of_sales', 'inventory', $cost]],
+                };
                 foreach ($pairs as [$debit, $credit, $value]) {
                     DB::table('sp01_journal')->insert($identity + [
                         'debit' => $return ? $credit : $debit,
@@ -201,8 +226,12 @@ final class StockLedger
                     continue;
                 }
                 $check(isset($balances[$key]) && $cost === $qty * $balances[$key][2]
-                    && $total <= 1000000000);
-                if ($doc->kind === 'sale') {
+                    && ($doc->kind === 'issue' || $total <= 1000000000));
+                if ($doc->kind === 'issue') {
+                    $check($doc->status === 'posted' && $cost === $total);
+                    $balances[$key][0] -= $qty;
+                    $pairs[$doc->source] = ['wip' => ['inventory', $cost]];
+                } elseif ($doc->kind === 'sale') {
                     $check(in_array($doc->status, ['posted', 'reserved', 'reversed'], true));
                     if ($doc->status === 'reserved') {
                         $balances[$key][1] += $qty;

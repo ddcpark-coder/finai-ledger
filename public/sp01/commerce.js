@@ -135,7 +135,7 @@ plan.onsubmit = event => {
   });
   run('/plan',{units:Number(byId('units').value),lines});
 };
-function showPlan(data) {
+function showPlan(data, saved) {
   add(resultPanel,'h3',data.complete ? 'Material je na voljo' : 'Primanjkljaj materiala');
   add(resultPanel,'strong','Strošek razpoložljivega materiala · ' + money(data.cost_cents));
   for (const item of data.items) {
@@ -145,6 +145,37 @@ function showPlan(data) {
     for (const lot of item.lots) {
       add(list,'li','LOT ' + lot.lot + ' · prevzem ' + lot.source + ' · ' + lot.quantity + ' × ' + money(lot.unit_cents));
     }
+  }
+  if (!saved) {
+    const save = add(resultPanel,'form','');
+    save.className = 'grid';
+    const key = add(add(save,'label','Oznaka načrta'),'input','');
+    Object.assign(key,{required:true,maxLength:64,pattern:'[A-Za-z0-9_\\-]{1,64}',autocomplete:'off'});
+    add(save,'button','Shrani načrt');
+    save.onsubmit = event => {
+      event.preventDefault();
+      run('/savePlan',{units:data.units,lines:data.lines,digest:data.digest,document:key.value});
+    };
+  } else {
+    add(resultPanel,'p','Shranjen načrt · ' + saved.document);
+    if (saved.changed) {
+      add(resultPanel,'strong','Zaloga se je spremenila. Ponovite izračun in uporabite novo oznako načrta.');
+    } else {
+      const action = add(resultPanel,'button',data.complete ? 'Izdaj material' : 'Pripravi osnutek nabave');
+      action.type = 'button';
+      action.onclick = () => run(data.complete ? '/issue' : '/purchase',{document:saved.document});
+    }
+  }
+  resultPanel.focus();
+}
+function showDocument(path, result) {
+  add(resultPanel,'h3',(path === '/issue' ? 'Izdaja materiala' : 'Osnutek nabave') + ' · ' + result.document);
+  if (path === '/issue' && Number.isSafeInteger(result.material_cents)) {
+    add(resultPanel,'strong','Strošek materiala · ' + money(result.material_cents));
+  }
+  const lines = add(resultPanel,'ul','');
+  for (const line of result.lines) {
+    add(lines,'li',[line.sku, line.lot, line.source, line.quantity ?? line.shortage].filter(v => v != null).join(' · '));
   }
   resultPanel.focus();
 }
@@ -169,7 +200,7 @@ async function run(path, body, after = cursor) {
     companyId = company.id;
     byId('company').textContent = company.name + ' · ID ' + company.id;
     const api = '/api/companies/' + company.id + '/demo/sp01';
-    if (path === '/plan') {
+    if (['/plan','/savePlan','/purchase','/issue'].includes(path)) {
       const result = await call(api + path, body);
       const current = await call('/api/me/active-company');
       if (current?.id !== company.id) {
@@ -180,8 +211,13 @@ async function run(path, body, after = cursor) {
         toggleSource();
         throw new Error('changed');
       }
-      showPlan(result);
-      byId('status').textContent = 'Načrt pripravljen.';
+      if (path === '/plan') showPlan(result);
+      else if (path === '/savePlan') showPlan(result.plan, result);
+      else showDocument(path, result);
+      byId('status').textContent = {
+        '/plan':'Načrt pripravljen.', '/savePlan':'Načrt shranjen.',
+        '/purchase':'Osnutek pripravljen.', '/issue':'Material izdan.'
+      }[path];
       return;
     }
     if (path === '/reconcile') {
@@ -206,7 +242,7 @@ async function run(path, body, after = cursor) {
     byId('net').textContent = '';
     const notices = {company:'Najprej izberite podjetje.',changed:'Podjetje se je spremenilo. Osvežite podatke.',
       401:'Prijavite se.',403:'Dostop zavrnjen.',404:'Preverite dostopnost testnega modula.',
-      409:path === '/plan' ? 'Preverite oznake materialov in količine.' : path === '/reconcile' ? 'Zaloga in knjižbe se ne ujemajo. Preverite izvorne premike.' : 'Konflikt dogodka. Preverite ključ in podatke.',422:'Preverite vnesene podatke.',429:'Počakajte pred ponovnim poskusom.'};
+      409:['/savePlan','/purchase','/issue'].includes(path) ? 'Preverite oznako načrta in ponovno izračunajte potrebe.' : path === '/plan' ? 'Preverite oznake materialov in količine.' : path === '/reconcile' ? 'Zaloga in knjižbe se ne ujemajo. Preverite izvorne premike.' : 'Konflikt dogodka. Preverite ključ in podatke.',422:'Preverite vnesene podatke.',429:'Počakajte pred ponovnim poskusom.'};
     byId('status').textContent = receipt + ' ' + (notices[error.message] || 'Preverite sejo in povezavo. Pred ponovitvijo osvežite stanje.');
     if (error.message === 'changed') { companyId = undefined; cursor = 0; }
   } finally {
