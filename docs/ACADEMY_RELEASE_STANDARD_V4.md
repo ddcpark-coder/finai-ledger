@@ -12,3 +12,5 @@ Potrjen razvojni proces 13. 12. 2026. Navodilo je del vsake funkcionalne izdaje,
 | FINAI.B07.LOT.DOCUMENT | academy/v4-lot-document-qa.md | QA-VERIFIED R86.1; UI še ni integriran |
 | FINAI.B08.QUALITY.RELEASE | academy/v4-quality-release-qa.md | QA-VERIFIED R84; UI še ni integriran |
 Obstoječa navodila R31–R82 ostanejo; migracija help ID po relevantnih poslovnih izdajah, ne množično preimenovanje.
+
+| FINAI.B07.LOT.VALUE | academy/v4-lot-valuation-qa.md | DRAFT R87; CI in UI še nista potrjena |

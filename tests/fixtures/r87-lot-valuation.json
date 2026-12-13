@@ -1,0 +1,18 @@
+{
+  "schema": "finai.lot.valuation.qa.v1",
+  "syntheticOnly": true,
+  "currency": "EUR",
+  "receiptPieces": 10,
+  "unitCents": 1250,
+  "issuedPieces": 4,
+  "transferPieces": 2,
+  "countLossPieces": 1,
+  "expectedReceivedCents": 12500,
+  "expectedIssuedCents": 5000,
+  "expectedAdjustmentCents": 1250,
+  "expectedClosingCents": 6250,
+  "expectedLocationPieces": [
+    3,
+    2
+  ]
+}

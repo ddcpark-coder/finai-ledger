@@ -24,3 +24,6 @@ Faza 3 se začne vzporedno s fazo 1; fazi 4 in 5 gradita stabilne pogodbe in pom
 5. Academy: za vsak uporabniški proces stabilen help ID, dejanski zaslon ali jasno označen QA postopek, predpogoji, koraki, pričakovani rezultat, odpravljanje napak, status, revizija in platforma. Posnetki in 15–90 s videi iz preverjenih UI; ne simuliraj uporabniških zaslonov. Glej [ACADEMY_RELEASE_STANDARD_V4.md](ACADEMY_RELEASE_STANDARD_V4.md).
 ## Operativno
 NN pomeni nadaljuj po fazah; združi največjo sklenjeno vertikalo in sledi testnim dokazom. Brez Vercela; WEB/API Hiper M izolirani einteg86, Windows brez interneta, Mobile PWA. Brez pisanja na laskot48. Brez nepregledanega spreminjanja dostopov ali gostovanih migracij. Vselej loči implementirano, testirano, združeno, nameščeno in odobreno za resnične podatke. Ob blokadi nadaljuj neodvisno varno delo; ne šteje se števila NN/PR kot napredka.
+
+
+Faza 1 R87 (kandidat): enoten količinski in vrednostni pregled iz dokumentne LOT zgodovine, testni prenosi in manjko, vzporedna Windows izvedba sintetičnih temeljnic v obstoječi šifrirani knjigi z reopening. Metoda tehtano povprečje po LOT/lokaciji za omejeni QA primer; dejanska računovodska politika, rezervacije, več LOT-ov, GL in celovit native stock engine ostanejo odprti. CI še ni potrjen.

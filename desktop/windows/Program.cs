@@ -131,6 +131,12 @@ internal static class Program
             catch (Exception) { return 154; }
         }
 
+        if (args.Length == 1 && args[0] == "--lot-valuation-self-test")
+        {
+            try { return LotValuationQa.SelfTest() ? 0 : 155; }
+            catch (Exception) { return 156; }
+        }
+
         ApplicationConfiguration.Initialize();
         Application.Run(new MainWindow());
         return 0;
