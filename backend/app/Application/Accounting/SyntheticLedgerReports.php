@@ -73,8 +73,11 @@ final class SyntheticLedgerReports
                 'STORNO: Synthetic isolated ledger journal','STORNO: Synthetic isolated VAT journal'],true)) ||
             ((bool)preg_match('/^SYN-(?:INV|PAY)-[1-9][0-9]{0,11}$/D',$j->number) &&
                 $j->description==='Synthetic isolated journal' && $j->status==='posted' && $j->reversal_of_id===null) ||
-            (isset($productionProofs[(int)$j->id]) && preg_match('/^SYN-PROD-[0-9]{1,12}-[1-9][0-9]{0,2}$/D',$j->number)===1 &&
-                $j->description==='Synthetic production cost journal' && $j->status==='posted' && $j->reversal_of_id===null)));
+            (isset($productionProofs[(int)$j->id]) && $j->status==='posted' && $j->reversal_of_id===null &&
+                (($j->description==='Synthetic production cost journal' &&
+                    preg_match('/^SYN-PROD-[0-9]{1,12}-[1-9][0-9]{0,2}$/D',$j->number)===1) ||
+                 ($j->description==='Synthetic production compensation journal' &&
+                    preg_match('/^SYN-PROD-COMP-[0-9]{1,12}$/D',$j->number)===1)))));
         $raw=DB::table('journal_entries')->where('journal_id',$j->id)->orderBy('line_no')->limit(101)->get();
         $this->require($raw->count()>=2 && $raw->count()<=100);
         foreach ($raw as $l) {$this->money($l->debit);$this->money($l->credit);}
@@ -182,6 +185,14 @@ final class SyntheticLedgerReports
                     $this->require(!isset($productionProofs[$id]));
                     $productionProofs[$id]=['reference'=>$ref,'planSnapshot'=>$proof['planSnapshot'],
                         'sourceEventId'=>$event['sourceEventId'],'proposalId'=>$event['proposalId']];
+                }
+                $comp=app(\App\Application\Inventory\SyntheticWarehouseTransfer::class)->qaReadProductionCompensation($company,$actor,$ref);
+                if ($comp!==null) {
+                    $id=$comp['journalId'];
+                    $this->require($comp['fiscalYearId']===$yearId && !isset($productionProofs[$id]));
+                    $productionProofs[$id]=['reference'=>$ref,'planSnapshot'=>$comp['planSnapshot'],
+                        'sourceEventId'=>$comp['sourceEventId'],'proposalId'=>$comp['proposalId'],
+                        'originalJournalId'=>$comp['originalJournalId'],'compensation'=>true];
                 }
             }
             $journals=[];$drafts=0;$lineCount=0;

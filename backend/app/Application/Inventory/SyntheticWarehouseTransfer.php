@@ -1833,7 +1833,17 @@ final class SyntheticWarehouseTransfer
     public function qaPostCompletedProduction(int $company,int $actor,string $reference,array $mapping,
         int $yearId,int $periodId,string $date,string $expected): array
     {
-        return $this->completedProductionLedger($company,$actor,$reference,$mapping,$yearId,$periodId,$date,$expected,null);
+        return $this->transaction($company,$actor,'projects.approve',function() use($company,$actor,$reference,$mapping,$yearId,$periodId,$date,$expected) {
+            $this->qaGuard();
+            $this->require(DB::connection()->getDatabaseName()===':memory:' &&
+                preg_match('/^SYN-VAL-WO-[0-9]{1,12}$/D',$reference)===1);
+            $number='SYN-PROD-COMP-'.substr($reference,strlen('SYN-VAL-WO-'));
+            $this->require(!DB::table('journals')->where('company_id',$company)->where(fn($q)=>$q
+                ->where('number',$number)->orWhere('document_ref',$number))->exists() &&
+                !DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_production_compensation')
+                    ->where('entity_id',$reference)->exists());
+            return $this->completedProductionLedger($company,$actor,$reference,$mapping,$yearId,$periodId,$date,$expected,null);
+        });
     }
 
     /** Read-only proof, never creates a journal, even if the original audit is missing. */
@@ -1880,6 +1890,7 @@ final class SyntheticWarehouseTransfer
         return $this->transaction($company,$actor,'projects.approve',function() use($company,$actor,$reference,$date) {
             $this->guard($company,$actor,'ledger.post');
             $proof=$this->qaReadPostedProduction($company,$actor,$reference);
+            $this->require($this->qaReadProductionCompensation($company,$actor,$reference)===null);
             $records=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_production_ledger')
                 ->where('entity_id',$reference)->where('event_type','synthetic_production.ledger_posted')->limit(2)->get();
             $this->require($records->count()===1 && (int)$records->first()->actor_user_id!==$actor);
@@ -1995,6 +2006,143 @@ final class SyntheticWarehouseTransfer
                 'stockInverseFeasibilityVerified'=>true,'syntheticOnly'=>true,'stockChanged'=>false,
                 'posted'=>false,'postingAllowed'=>false];
             return $body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
+        });
+    }
+
+    /** Exact whole-completion compensation. No production endpoint or hosted data. */
+    public function qaApplyCompletedProductionCompensation(int $company,int $actor,string $reference,string $date,string $expected): array
+    {
+        $this->qaGuard();
+        $this->require(DB::connection()->getDatabaseName()===':memory:' &&
+            preg_match('/^[a-f0-9]{64}$/D',$expected)===1);
+        return $this->transaction($company,$actor,'projects.approve',function() use($company,$actor,$reference,$date,$expected) {
+            $this->guard($company,$actor,'ledger.post');
+            $this->guard($company,$actor,'inventory.write');
+            $plan=$this->qaCompletedProductionStockInversePreview($company,$actor,$reference,$date);
+            $this->require(hash_equals($plan['snapshot'],$expected));
+            $financial=$plan['financialInverse'];
+            $number='SYN-PROD-COMP-'.substr($reference,strlen('SYN-VAL-WO-'));
+            $jid=DB::table('journals')->insertGetId(['company_id'=>$company,'fiscal_year_id'=>$financial['yearId'],
+                'accounting_period_id'=>$financial['periodId'],'number'=>$number,'document_ref'=>$number,
+                'posting_date'=>$date,'description'=>'Synthetic production compensation journal','status'=>'posted',
+                'created_by'=>$actor,'posted_by'=>$actor,'posted_at'=>now(),'created_at'=>now(),'updated_at'=>now()]);
+            $money=static fn(int $n):string=>intdiv($n,100).'.'.str_pad((string)($n%100),2,'0',STR_PAD_LEFT);
+            foreach ($financial['events'][0]['lines'] as $l) DB::table('journal_entries')->insert(['journal_id'=>$jid,
+                'line_no'=>$l['lineNo'],'account_id'=>$l['accountId'],'debit'=>$money($l['debitCents']),
+                'credit'=>$money($l['creditCents']),'created_at'=>now(),'updated_at'=>now()]);
+            \App\Application\Accounting\LedgerPostingGuard::journalEntries($company,$jid);
+            foreach ($plan['positions'] as $p) $this->qaSavePosition($company,$p['productId'],$p['current'],$p['restored']);
+            DB::table('audit_logs')->insert([
+                ['company_id'=>$company,'actor_user_id'=>$actor,'entity_type'=>'journal','entity_id'=>(string)$jid,
+                    'event_type'=>'journal.posted','metadata'=>json_encode(['number'=>$number,'period_id'=>$financial['periodId']],JSON_THROW_ON_ERROR),'created_at'=>now()],
+                ['company_id'=>$company,'actor_user_id'=>$actor,'entity_type'=>'synthetic_production_compensation','entity_id'=>$reference,
+                    'event_type'=>'synthetic_production.compensation_posted','metadata'=>json_encode(['plan'=>$plan,'journalId'=>$jid],JSON_THROW_ON_ERROR),'created_at'=>now()],
+            ]);
+            $proof=$this->qaReadProductionCompensation($company,$actor,$reference);
+            $this->require($proof!==null && $proof['journalId']===$jid && $proof['planSnapshot']===$expected);
+            return $proof+['qaPosted'=>true,'stockChanged'=>true,'realPostingAllowed'=>false];
+        });
+    }
+
+    /** Historical compensation evidence, independently authorized, with no writes. */
+    public function qaReadProductionCompensation(int $company,int $reader,string $reference): ?array
+    {
+        $this->qaGuard();
+        $this->require(DB::connection()->getDatabaseName()===':memory:' &&
+            preg_match('/^SYN-VAL-WO-[0-9]{1,12}$/D',$reference)===1);
+        return $this->transaction($company,$reader,'ledger.read',function() use($company,$reader,$reference) {
+            $this->guard($company,$reader,'projects.read');
+            $this->guard($company,$reader,'inventory.read');
+            $number='SYN-PROD-COMP-'.substr($reference,strlen('SYN-VAL-WO-'));
+            $records=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_production_compensation')
+                ->where('entity_id',$reference)->limit(2)->get();
+            $journals=DB::table('journals')->where('company_id',$company)->where(fn($q)=>$q
+                ->where('number',$number)->orWhere('document_ref',$number))->limit(2)->get();
+            if ($records->isEmpty() && $journals->isEmpty()) return null;
+            $this->require($records->count()===1 && $journals->count()===1);
+            $record=$records->first();$j=$journals->first();$jid=(int)$j->id;
+            $m=json_decode($record->metadata,true,64,JSON_THROW_ON_ERROR);
+            $p=$m['plan']??null;$actor=(int)$record->actor_user_id;
+            $this->require($record->event_type==='synthetic_production.compensation_posted' &&
+                ($m['journalId']??null)===$jid && is_array($p) && ($p['companyId']??null)===$company &&
+                ($p['reference']??null)===$reference && is_string($p['snapshot']??null) &&
+                ($p['stockInverseFeasibilityVerified']??null)===true && ($p['singleCompletionOnly']??null)===true &&
+                ($p['syntheticOnly']??null)===true && ($p['posted']??null)===false &&
+                ($p['stockChanged']??null)===false && ($p['postingAllowed']??null)===false);
+            $body=$p;unset($body['snapshot']);
+            $this->require(hash_equals($p['snapshot'],hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))));
+            $original=$this->qaReadPostedProduction($company,$reader,$reference);
+            $originalAudit=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_production_ledger')
+                ->where('entity_id',$reference)->where('event_type','synthetic_production.ledger_posted')->first();
+            $op=json_decode($originalAudit->metadata,true,64,JSON_THROW_ON_ERROR)['plan'];
+            $order=$this->qaOperation($company,$reference);
+            $completion=$this->qaOperation($company,'SYN-VAL-PC-'.substr($reference,strlen('SYN-VAL-WO-')));
+            $this->require($completion!==null && $completion->status==='applied' &&
+                $p['completionSnapshot']===$completion->snapshot && count($original['events'])===1 &&
+                $actor>0 && $actor!==(int)$originalAudit->actor_user_id &&
+                $actor!==(int)$order->applied_by && $actor!==(int)$order->approved_by &&
+                $actor!==(int)$completion->applied_by && $actor!==(int)$completion->approved_by);
+            $cp=json_decode($completion->plan,true,32,JSON_THROW_ON_ERROR);
+            $this->qaStored($completion,$company,$cp['input'],$completion->snapshot);
+            $f=$p['financialInverse'];$event=$f['events'][0];$old=$op['events'][0];
+            $fh=$f;unset($fh['snapshot']);
+            $this->require(hash_equals($f['snapshot'],hash('sha256',json_encode($fh,JSON_THROW_ON_ERROR))) &&
+                $f['companyId']===$company && $f['reference']===$reference && $f['originalPlanSnapshot']===$original['planSnapshot'] &&
+                $f['yearId']===$op['calendar']['yearId'] && $f['periodId']===$op['calendar']['periodId'] &&
+                count($f['events'])===1 && $event['sourceEventId']===$old['sourceEventId'] &&
+                $event['originalProposalId']===$old['proposalId'] &&
+                $event['originalJournalId']===$original['events'][0]['journalId'] &&
+                $event['previousInverse']===null && $event['zeroCentEvent']===false &&
+                $event['debitCents']===$old['creditCents'] && $event['creditCents']===$old['debitCents'] &&
+                $f['totalDebitCents']===$event['debitCents'] && $f['totalCreditCents']===$event['creditCents']);
+            $eh=$event;unset($eh['inverseId']);
+            $this->require($event['inverseId']===$f['lastInverse'] &&
+                hash_equals($event['inverseId'],hash('sha256',json_encode($eh,JSON_THROW_ON_ERROR))));
+            $period=\App\Application\Accounting\LedgerPostingGuard::historicalPeriod($company,$f['yearId'],$f['periodId']);
+            $this->require($j->number===$number && $j->document_ref===$number && $j->description==='Synthetic production compensation journal' &&
+                $j->status==='posted' && $j->document_date===null && $j->reversal_of_id===null && $j->posted_at!==null &&
+                $j->posting_date===$f['proposedDate'] && $j->posting_date>=$old['calendar']['proposedDate'] &&
+                $j->posting_date>=$period->starts_on && $j->posting_date<=$period->ends_on &&
+                (int)$j->fiscal_year_id===$f['yearId'] && (int)$j->accounting_period_id===$f['periodId'] &&
+                (int)$j->created_by===$actor && (int)$j->posted_by===$actor &&
+                !DB::table('journals')->where('reversal_of_id',$jid)->exists());
+            $lines=\App\Application\Accounting\LedgerPostingGuard::historicalProductionEntries($company,$jid);
+            $this->require(count($lines)===count($old['lines']) && count($lines)===count($event['lines']));
+            foreach ($lines as $i=>$l) {
+                $o=$old['lines'][$i];$e=$event['lines'][$i];
+                $this->require($e===['lineNo'=>$o['lineNo'],'role'=>$o['role'],'accountId'=>$o['accountId'],
+                    'debitCents'=>$o['creditCents'],'creditCents'=>$o['debitCents']] &&
+                    (int)$l->line_no===$e['lineNo'] && (int)$l->account_id===$e['accountId'] &&
+                    \App\Domain\Accounting\BalanceCalculator::toCents($l->debit)===$e['debitCents'] &&
+                    \App\Domain\Accounting\BalanceCalculator::toCents($l->credit)===$e['creditCents']);
+            }
+            $audits=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','journal')
+                ->where('entity_id',(string)$jid)->where('event_type','journal.posted')->limit(2)->get();
+            $this->require($audits->count()===1 && (int)$audits->first()->actor_user_id===$actor &&
+                json_decode($audits->first()->metadata,true,16,JSON_THROW_ON_ERROR)===['number'=>$number,'period_id'=>$f['periodId']]);
+            $sourcePositions=[];
+            foreach ($cp['lines'] as $l) $sourcePositions[]=['role'=>'material','productId'=>$l['product'],'before'=>$l['before'],'after'=>$l['after']];
+            $sourcePositions[]=['role'=>'finished_goods','productId'=>$cp['outputProduct'],'before'=>$cp['outputBefore'],'after'=>$cp['outputAfter']];
+            $this->require(count($sourcePositions)===count($p['positions']) && $p['quantityScale']===10000 && $p['valueScale']===100000000 &&
+                $p['materialRestoredValue']===$cp['materialValue'] && $p['finishedGoodsRemovedValue']===$cp['actualValue'] &&
+                $p['netStockValueDelta']===$cp['materialValue']-$cp['actualValue']);
+            foreach ($sourcePositions as $i=>$sp) {
+                $before=$sp['before'];$after=$sp['after'];$place=['warehouseId'=>$before['warehouseId'],'locationId'=>$before['locationId']];
+                $expected=['role'=>$sp['role'],'productId'=>$sp['productId'],
+                    'current'=>$place+$after+['version'=>$before['version']+1],
+                    'restored'=>StockValuation::state($before['quantity'],$before['value']),
+                    'nextVersion'=>$before['version']+2,'quantityDelta'=>$before['quantity']-$after['quantity'],
+                    'valueDelta'=>$before['value']-$after['value']];
+                $this->require($p['positions'][$i]===$expected);
+                $current=$this->qaPosition($company,$sp['productId'],$place);
+                $this->require($current['version']>=$expected['nextVersion'] &&
+                    ($current['version']!==$expected['nextVersion'] ||
+                        ($current['quantity']===$before['quantity'] && $current['value']===$before['value'])));
+            }
+            return ['companyId'=>$company,'reference'=>$reference,'journalId'=>$jid,'originalJournalId'=>$event['originalJournalId'],
+                'sourceEventId'=>$event['sourceEventId'],'proposalId'=>$event['inverseId'],'planSnapshot'=>$p['snapshot'],
+                'originalPlanSnapshot'=>$original['planSnapshot'],'fiscalYearId'=>$f['yearId'],
+                'syntheticOnly'=>true,'compensated'=>true,'readOnly'=>true,'postingAllowed'=>false];
         });
     }
 
