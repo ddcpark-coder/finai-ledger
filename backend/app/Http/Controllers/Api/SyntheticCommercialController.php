@@ -6,6 +6,7 @@ use App\Application\Documents\SyntheticCommercialDocumentChain;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\DB;
 
 final class SyntheticCommercialController
 {
@@ -334,6 +335,17 @@ final class SyntheticCommercialController
             'confirmed'=>['required','accepted']]);
         abort_unless(count($request->all())===2,422);
         return $this->reply(fn()=>$settlement->advanceClearing($companyId,$actor,$itemId,$documentId,'prepare',$input['snapshot']));
+    }
+
+    public function productionLedgerEvidence(Request $request,int $companyId,string $reference,
+        \App\Application\Inventory\SyntheticWarehouseTransfer $inventory): JsonResponse
+    {
+        $actor=$this->actor($request,$companyId);
+        abort_unless(DB::connection()->getDriverName()==='sqlite' && DB::connection()->getDatabaseName()===':memory:' &&
+            config('finai.synthetic_warehouse_transfer_enabled',false) &&
+            config('finai.synthetic_persistent_valuation_enabled',false),404);
+        abort_unless(count($request->all())===0,422);
+        return $this->reply(fn()=>$inventory->qaProductionLedgerEvidence($companyId,$actor,$reference));
     }
 
     public function commercialReturnEvidence(Request $request,int $companyId,int $documentId,int $itemId,

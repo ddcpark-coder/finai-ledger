@@ -107,3 +107,27 @@ test("financial stock return evidence validates separate units, inverse and tena
  data={...x,compensation:{journalId:11,date:"2026-11-18",snapshot},stockCompensationSnapshot:snapshot,netReceivableReductionCents:0,netRestoredCostValue:0,stockLines:[{...row,compensatedPieces:2,netRestoredCostValue:0}],costProjection:{...x.costProjection,compensated:true,netStockIncreaseCents:0,netRoundingResidualValue:0,compensationLines:x.costProjection.receiptLines.map(l=>({role:l.role,debitCents:l.creditCents,creditCents:l.debitCents}))}};
  assert.equal((await api.commercialReturn(1,2,3)).netRestoredCostValue,0);
 });
+
+test("production ledger evidence is tenant bound, balanced and read-only",async()=>{
+ const rows=[
+  ["material_stock",0,11600],["work_in_progress",15100,15100],["finished_goods",15100,0],["labor_absorption",0,2500],["overhead_absorption",0,1000]
+ ].map(([role,originalDebitCents,originalCreditCents])=>({role,originalDebitCents,originalCreditCents,compensationDebitCents:0,compensationCreditCents:0,netCents:originalDebitCents-originalCreditCents}));
+ const p={companyId:1,reference:"SYN-VAL-WO-301",fiscalYearId:2,status:"posted",originalPlanSnapshot:snapshot,
+  events:[{sourceEventId:snapshot,proposalId:"b".repeat(64),journalId:7}],compensation:null,rows,
+  originalDebitCents:30200,originalCreditCents:30200,compensationDebitCents:0,compensationCreditCents:0,wipCents:0,
+  syntheticOnly:true,readOnly:true,postingAllowed:false,stockChanged:false,actualBusinessDatesVerified:false,snapshot};
+ let data=p;const calls=[];const api=createArchiveQaClient({origin,base,fetcher:async(url,options)=>{calls.push({url,options});return {ok:true,json:async()=>({data})};}});
+ assert.deepEqual(await api.productionLedger(1,p.reference),p);
+ assert.equal(calls[0].url,base+"/companies/1/demo/production-ledger/"+p.reference);
+ assert.equal(calls[0].options.method,"GET");assert.equal(calls[0].options.body,undefined);
+ await assert.rejects(api.productionLedger(1,"../invalid"));assert.equal(calls.length,1);
+ for(const bad of [{companyId:2},{reference:"SYN-VAL-WO-302"},{postingAllowed:true},{originalDebitCents:1},
+  {rows:[rows[0],...rows.slice(0,4)]},{events:[p.events[0],p.events[0]]},{status:"compensated"},{wipCents:1}]){
+  data={...p,...bad};await assert.rejects(api.productionLedger(1,p.reference));
+ }
+ data={...p,status:"compensated",compensation:{journalId:8,originalJournalId:7,sourceEventId:snapshot,proposalId:snapshot,planSnapshot:snapshot},
+  rows:rows.map(r=>({...r,compensationDebitCents:r.originalCreditCents,compensationCreditCents:r.originalDebitCents,netCents:0})),
+  compensationDebitCents:30200,compensationCreditCents:30200};
+ assert.equal((await api.productionLedger(1,p.reference)).compensation.journalId,8);
+ data={...data,compensation:{...data.compensation,originalJournalId:9}};await assert.rejects(api.productionLedger(1,p.reference));
+});

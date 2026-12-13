@@ -2150,6 +2150,39 @@ final class SyntheticWarehouseTransfer
         });
     }
 
+    /** One read-only contract for posted production and its verified compensation. */
+    public function qaProductionLedgerEvidence(int $company,int $reader,string $reference): array
+    {
+        $this->qaGuard();
+        $this->require(DB::connection()->getDatabaseName()===':memory:');
+        return $this->transaction($company,$reader,'ledger.read',function() use($company,$reader,$reference) {
+            $proof=$this->qaReadPostedProduction($company,$reader,$reference);
+            $comp=$this->qaReadProductionCompensation($company,$reader,$reference);
+            $this->require($comp===null || ($comp['originalPlanSnapshot']===$proof['planSnapshot'] &&
+                $comp['fiscalYearId']===$proof['fiscalYearId']));
+            $rows=[];$debit=0;$credit=0;$net=0;
+            foreach ($proof['totalsByRole'] as $role=>$amount) {
+                $d=$amount['debitCents'];$c=$amount['creditCents'];
+                $this->require(is_int($d) && is_int($c) && $d>=0 && $c>=0);
+                $cd=$comp===null?0:$c;$cc=$comp===null?0:$d;
+                $rows[]=['role'=>$role,'originalDebitCents'=>$d,'originalCreditCents'=>$c,
+                    'compensationDebitCents'=>$cd,'compensationCreditCents'=>$cc,'netCents'=>$d-$c+$cd-$cc];
+                $debit+=$d;$credit+=$c;$net+=$d-$c+$cd-$cc;
+            }
+            $this->require($debit===$credit && $net===0);
+            $body=['companyId'=>$company,'reference'=>$reference,'fiscalYearId'=>$proof['fiscalYearId'],
+                'status'=>$comp===null?'posted':'compensated','originalPlanSnapshot'=>$proof['planSnapshot'],
+                'events'=>$proof['events'],'compensation'=>$comp===null?null:[
+                    'journalId'=>$comp['journalId'],'originalJournalId'=>$comp['originalJournalId'],
+                    'sourceEventId'=>$comp['sourceEventId'],'proposalId'=>$comp['proposalId'],'planSnapshot'=>$comp['planSnapshot']],
+                'rows'=>$rows,'originalDebitCents'=>$debit,'originalCreditCents'=>$credit,
+                'compensationDebitCents'=>$comp===null?0:$credit,'compensationCreditCents'=>$comp===null?0:$debit,
+                'wipCents'=>$proof['wipCents'],'syntheticOnly'=>true,'readOnly'=>true,
+                'postingAllowed'=>false,'stockChanged'=>false,'actualBusinessDatesVerified'=>false];
+            return $body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR))];
+        });
+    }
+
     private function completedProductionLedger(int $company,int $actor,string $reference,array $mapping,
         int $yearId,int $periodId,string $date,string $expected,?int $reader): array
     {

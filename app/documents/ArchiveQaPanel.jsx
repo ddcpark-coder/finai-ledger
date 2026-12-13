@@ -6,6 +6,8 @@ export default function ArchiveQaPanel({companyId}){
  const [itemId,setItemId]=useState(""),[reversalDate,setReversalDate]=useState("");
  const [bankId,setBankId]=useState(""),[bankReference,setBankReference]=useState("");
  const [taxPeriod,setTaxPeriod]=useState("");
+ const [productionRef,setProductionRef]=useState(""),[productionEvidence,setProductionEvidence]=useState(null);
+ useEffect(()=>{setProductionEvidence(null)},[companyId]);
  const mounted=useRef(false),pending=useRef(false);
  useEffect(()=>{mounted.current=true;setEnabled(archiveQaAvailable());return()=>{mounted.current=false}},[]);
  const clear=()=>{setResult(null);setNotice("")};
@@ -14,7 +16,11 @@ export default function ArchiveQaPanel({companyId}){
   pending.current=true;setBusy(true);setNotice("");const previous=result;setResult(null);
   try{
    const api=createArchiveQaClient(),args=[Number(companyId),kind,Number(id)];
-   if(["stockReturn","approveReturn","applyReturn"].includes(action)){
+   if(action==="productionLedger"){
+    setProductionEvidence(null);
+    const next=await api.productionLedger(Number(companyId),productionRef);
+    if(mounted.current)setProductionEvidence(next);
+   }else if(["stockReturn","approveReturn","applyReturn"].includes(action)){
     const args=[Number(companyId),Number(id)];
     const next=action==="stockReturn"?await api.stockReturn(...args):await api.confirmStockReturn(...args,action==="approveReturn"?"approve":"apply",previous);
     if(mounted.current)setResult(next);
@@ -69,6 +75,21 @@ export default function ArchiveQaPanel({companyId}){
    <label>ID vira (pri korekciji ID dogodka načrta)<input style={field} type="number" min="1" step="1" value={id} disabled={busy} onChange={e=>{setId(e.target.value);clear()}}/></label>
   </div>
   <button type="button" className="secondary" disabled={busy||!Number.isSafeInteger(Number(id))||Number(id)<1} onClick={()=>run("preview")}>Preveri dokazilo</button>
+  <div style={{marginTop:16,paddingTop:12,borderTop:"1px solid var(--line)"}}>
+   <h4>Proizvodne knjižbe in storno · bralni QA pregled</h4>
+   <label>Referenca proizvodnega naloga<input style={field} value={productionRef} placeholder="SYN-VAL-WO-301" disabled={busy}
+     onChange={e=>{setProductionRef(e.target.value);setProductionEvidence(null)}}/></label>
+   <button type="button" className="secondary" disabled={busy||!/^SYN-VAL-WO-[0-9]{1,12}$/.test(productionRef)} onClick={()=>run("productionLedger")}>Preglej proizvodne knjižbe</button>
+   {productionEvidence?.companyId===Number(companyId)&&productionEvidence.reference===productionRef&&<div role="status" style={{marginTop:10}}>
+    <strong>{productionEvidence.status==="compensated"?"Sintetično kompenzirano":"Sintetično knjiženo"}</strong>
+    <p>Izvorne temeljnice: {productionEvidence.events.filter(e=>e.journalId!==null).map(e=>"#"+e.journalId).join(", ")}{productionEvidence.compensation?" · nasprotna temeljnica #"+productionEvidence.compensation.journalId:""}</p>
+    <div style={{overflowX:"auto"}}><table style={{width:"100%",fontSize:12,textAlign:"left"}}><thead><tr><th>Kontna vloga</th><th>Izvorni debet</th><th>Izvorni kredit</th><th>Storno debet</th><th>Storno kredit</th><th>Neto EUR</th></tr></thead><tbody>
+    {productionEvidence.rows.map(r=><tr key={r.role}><td>{{material_stock:"Material",work_in_progress:"Nedokončana proizvodnja",finished_goods:"Končni izdelki",labor_absorption:"Delo",overhead_absorption:"Režijski stroški"}[r.role]}</td>
+      {["originalDebitCents","originalCreditCents","compensationDebitCents","compensationCreditCents","netCents"].map(k=><td key={k}>{(r[k]/100).toFixed(2)}</td>)}</tr>)}
+    </tbody></table></div>
+    <p style={{fontSize:12,color:"var(--muted)"}}>Samo testna dokazila. Brez novih knjižb ali sprememb zalog; dejanski poslovni datumi niso potrjeni.</p>
+   </div>}
+  </div>
   {kind==="adjustment_document"&&<button type="button" className="secondary" disabled={busy||!Number.isSafeInteger(Number(id))||Number(id)<1} onClick={()=>run("workflow")}>Preglej potek odobritve</button>}
   {kind==="adjustment_document"&&<div style={{marginTop:12}}>
    <label>ID odprte terjatve<input style={field} type="number" min="1" step="1" value={itemId} disabled={busy} onChange={e=>{setItemId(e.target.value);clear()}}/></label>
