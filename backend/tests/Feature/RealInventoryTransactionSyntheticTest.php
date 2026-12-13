@@ -24,9 +24,19 @@ final class RealInventoryTransactionSyntheticTest extends TestCase
         });
         Schema::create('warehouses', function (Blueprint $t): void {
             $t->id(); $t->unsignedBigInteger('company_id'); $t->boolean('active')->default(true);
+            $t->string('code')->default('SYN-WH'); $t->string('name')->default('Synthetic warehouse');
         });
         Schema::create('warehouse_locations', function (Blueprint $t): void {
-            $t->id(); $t->unsignedBigInteger('warehouse_id'); $t->boolean('active')->default(true);
+            $t->id(); $t->unsignedBigInteger('warehouse_id'); $t->boolean('active')->default(true); $t->string('code')->default('SYN-LOC');
+        });
+        Schema::create('stock_counts',function(Blueprint $t):void {
+            $t->id();$t->unsignedBigInteger('company_id');$t->unsignedBigInteger('warehouse_id');
+            $t->string('number');$t->string('status')->default('draft');$t->unsignedBigInteger('posted_by')->nullable();
+            $t->timestamp('posted_at')->nullable();$t->timestamps();
+        });
+        Schema::create('stock_count_lines',function(Blueprint $t):void {
+            $t->id();$t->unsignedBigInteger('stock_count_id');$t->unsignedBigInteger('product_id');$t->unsignedBigInteger('warehouse_location_id');
+            $t->decimal('system_quantity',18,4);$t->decimal('counted_quantity',18,4)->nullable();$t->decimal('difference',18,4)->nullable();$t->timestamps();
         });
         Schema::create('sales_orders', function (Blueprint $t): void {
             $t->id(); $t->unsignedBigInteger('company_id'); $t->string('status')->default('confirmed');
@@ -253,6 +263,57 @@ final class RealInventoryTransactionSyntheticTest extends TestCase
         $this->assertDatabaseHas('inventory_balances',[
             'company_id'=>$a['company']->id,'on_hand'=>2,'available'=>2,
         ]);
+    }
+
+    public function test_stock_count_and_complete_multiwarehouse_availability_are_tenant_safe(): void
+    {
+        $a=$this->fixture('Count A');$b=$this->fixture('Count B');
+        $company=$a['company']->id;$product=$a['product'];$user=$a['user']->id;
+        $read=app(\App\Application\Inventory\GetInventoryAvailability::class);
+        $count=app(\App\Application\Inventory\PostStockCount::class);
+        $wh=DB::table('warehouses')->insertGetId(['company_id'=>$company,'code'=>'SYN-WH-2']);
+        $loc=DB::table('warehouse_locations')->insertGetId(['warehouse_id'=>$wh,'code'=>'SYN-LOC-2']);
+        DB::table('inventory_balances')->insert(['company_id'=>$company,'product_id'=>$product,'warehouse_id'=>$wh,
+            'warehouse_location_id'=>$loc,'on_hand'=>2.0001,'reserved'=>0,'available'=>2.0001,'incoming'=>0,'created_at'=>now(),'updated_at'=>now()]);
+        $this->assertSame('14.0001',$read->execute($company,$product)['total_on_hand']);
+        $this->reject(fn()=>$read->execute($company,$b['product']));
+        // Corrupt rows cannot leak a foreign warehouse/location through joins.
+        DB::table('inventory_balances')->insert(['company_id'=>$company,'product_id'=>$product,'warehouse_id'=>$b['warehouse'],
+            'warehouse_location_id'=>$b['location'],'on_hand'=>99,'reserved'=>0,'available'=>99,'incoming'=>0,'created_at'=>now(),'updated_at'=>now()]);
+        $this->assertSame('14.0001',$read->execute($company,$product)['total_on_hand']);
+        $this->assertCount(2,$read->execute($company,$product)['locations']);
+        $id=DB::table('stock_counts')->insertGetId(['company_id'=>$company,'warehouse_id'=>$a['warehouse'],'number'=>'SYN-COUNT-1']);
+        $line=DB::table('stock_count_lines')->insertGetId(['stock_count_id'=>$id,'product_id'=>$product,
+            'warehouse_location_id'=>$a['location'],'system_quantity'=>12,'counted_quantity'=>12]);
+        $this->reject(fn()=>$count->execute($id,$b['user']->id));
+        $this->assertDatabaseHas('stock_counts',['id'=>$id,'status'=>'draft']);
+        $count->execute($id,$user);
+        $this->assertDatabaseHas('stock_counts',['id'=>$id,'status'=>'posted']);
+        $this->assertDatabaseCount('inventory_movements',0);
+        $this->assertDatabaseHas('audit_logs',['company_id'=>$company,'event_type'=>'inventory.stock_count_posted','entity_id'=>(string)$id]);
+        $this->reject(fn()=>$count->execute($id,$user));
+        $id=DB::table('stock_counts')->insertGetId(['company_id'=>$company,'warehouse_id'=>$a['warehouse'],'number'=>'SYN-COUNT-2']);
+        $line=DB::table('stock_count_lines')->insertGetId(['stock_count_id'=>$id,'product_id'=>$product,
+            'warehouse_location_id'=>$a['location'],'system_quantity'=>11,'counted_quantity'=>11.9999]);
+        $this->reject(fn()=>$count->execute($id,$user)); // stale system quantity
+        DB::table('stock_count_lines')->where('id',$line)->update(['system_quantity'=>12]);
+        DB::table('inventory_balances')->where('company_id',$company)->where('warehouse_id',$a['warehouse'])
+            ->update(['reserved'=>12,'available'=>0]);
+        $this->reject(fn()=>$count->execute($id,$user)); // would consume reserved stock
+        DB::table('inventory_balances')->where('company_id',$company)->where('warehouse_id',$a['warehouse'])
+            ->update(['reserved'=>0,'available'=>12]);
+        $count->execute($id,$user);
+        $this->assertDatabaseHas('stock_count_lines',['id'=>$line,'difference'=>-0.0001]);
+        $this->assertDatabaseHas('inventory_movements',['source_type'=>'stock_count_line','source_id'=>$line,'quantity'=>-0.0001]);
+        $this->assertSame('14',$read->execute($company,$product)['total_on_hand']);
+        // More than 100 valid locations are included, rather than silently truncated.
+        for($i=0;$i<101;$i++){
+            $l=DB::table('warehouse_locations')->insertGetId(['warehouse_id'=>$wh,'code'=>'SYN-LOC-'.($i+10)]);
+            DB::table('inventory_balances')->insert(['company_id'=>$company,'product_id'=>$product,'warehouse_id'=>$wh,
+                'warehouse_location_id'=>$l,'on_hand'=>1,'reserved'=>0,'available'=>1,'incoming'=>0,'created_at'=>now(),'updated_at'=>now()]);
+        }
+        $this->assertCount(103,$read->execute($company,$product)['locations']);
+        $this->assertSame('115',$read->execute($company,$product)['total_on_hand']);
     }
 
     public function test_missing_audit_table_rolls_back_reservation_and_stock_issue(): void

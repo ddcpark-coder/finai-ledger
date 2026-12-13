@@ -1269,6 +1269,8 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
         $this->assertNull($overview['compensation']);
         config(['finai.synthetic_commercial_chain_enabled'=>true]);
         $url='/api/companies/'.$company->id.'/demo/production-ledger/'.$ref;
+        // Match the stateful origin used by the other isolated HTTP fixtures.
+        config(['sanctum.stateful'=>['localhost']]);
         $this->withHeader('Origin','http://localhost');
         $this->flushSession();
         \Illuminate\Support\Facades\Auth::forgetGuards();
