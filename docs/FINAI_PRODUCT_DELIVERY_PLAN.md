@@ -32,3 +32,6 @@ Ciljne skupine: MSP, računovodski servisi, trgovina, proizvodnja. Trditve v ogl
 4. NEXT47 in NEXT49/50 vzporedno po odvisnostih.
 5. Academy in marketing vzporedno po potrjenih UI pogodbah.
 6. NEXT51, licence, podpora in tržni GO/NO-GO.
+
+## Aktivni vrstni red 4.0
+Uporabnik je potrdil [MASTER_PLAN_V4.md](MASTER_PLAN_V4.md) 13. 12. 2026. Academy standard je [ACADEMY_RELEASE_STANDARD_V4.md](ACADEMY_RELEASE_STANDARD_V4.md); pomoč nastaja sproti, ne šele v fazi 5. Hiper M ostaja edino ciljno spletno gostovanje, Vercel ni potreben.

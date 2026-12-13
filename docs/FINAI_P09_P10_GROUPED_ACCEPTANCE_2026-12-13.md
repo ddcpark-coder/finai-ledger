@@ -21,3 +21,7 @@ R83.1: initial 179/180 integration PASS; LOT/serial passed, reopen blocked by me
 R84: R83.1 merged after 2/2 PASS; P09 private file readback verified. C: opt-in quality release gate and whole-batch external service evidence on deferred work orders, with independent inspection and receipt linkage; actual subcontract purchase/transit/cost and partial release remain open. No new hosted migrations or device execution. Exact-head CI pending.
 
 R85: R84 merged 2/2 PASS. A/C: one shortage to supplier-bound purchase draft, source fingerprint and mapped receipt, duplicate conversion prevention; explicit confirmation via exact snapshot, ordinary approval policy retained. Integrated test candidate. LOT-to-commercial document integration and native durable execution still open.
+
+R86: R85 accepted 2/2 PASS. B/A: bounded commercial LOT linkage from released purchase through delivery, exact source and duplicate execution guards; private file reopen evidence candidate. No cost valuation integration or approval-required tracked receipts. Next acceptance focus: explicit remaining criteria and real durable Windows/Mobile workflow rather than extending isolated evidence indefinitely.
+
+R86.1: R86 initial 180/181 tests PASS; source policy version failure fixed in test savepoint, no policy gate change. User approved V4; [MASTER_PLAN_V4.md](MASTER_PLAN_V4.md) is active after merge. No new feature expansion until R86 exact-head proof and consolidated P09/P10 remaining gates. Academy topics for verified MRP, quality and draft LOT trace added.

@@ -1,0 +1,332 @@
+{
+  "schemaVersion": 1,
+  "planVersion": "4.0",
+  "status": "approved_target_design_not_runtime_configuration",
+  "date": "2026-12-13",
+  "modules": [
+    {
+      "id": "S01",
+      "name": "Identity & Access",
+      "category": "system",
+      "activation": "always",
+      "scope": "Prijava, MFA, RBAC, seje, lokalna identiteta",
+      "requires": []
+    },
+    {
+      "id": "S02",
+      "name": "Organization",
+      "category": "system",
+      "activation": "always",
+      "scope": "Podjetja, enote, tenant izolacija",
+      "requires": [
+        "S01"
+      ]
+    },
+    {
+      "id": "S03",
+      "name": "Module Manager",
+      "category": "system",
+      "activation": "always",
+      "scope": "Register, aktivacija, licence, odvisnosti",
+      "requires": [
+        "S02"
+      ]
+    },
+    {
+      "id": "S04",
+      "name": "Business Engine",
+      "category": "system",
+      "activation": "always",
+      "scope": "Transakcije, politike odobritev, poslovna pravila",
+      "requires": [
+        "S02"
+      ]
+    },
+    {
+      "id": "S05",
+      "name": "Data Management",
+      "category": "system",
+      "activation": "always",
+      "scope": "Sheme, šifranti, identifikatorji, migracije",
+      "requires": [
+        "S02"
+      ]
+    },
+    {
+      "id": "S06",
+      "name": "Security & Audit",
+      "category": "system",
+      "activation": "always",
+      "scope": "Šifriranje, revizija, integriteta",
+      "requires": [
+        "S01",
+        "S02"
+      ]
+    },
+    {
+      "id": "S07",
+      "name": "Document Engine",
+      "category": "system",
+      "activation": "always",
+      "scope": "Varna hramba in verzioniranje dokumentov",
+      "requires": [
+        "S05",
+        "S06"
+      ]
+    },
+    {
+      "id": "S08",
+      "name": "Event & Task Engine",
+      "category": "system",
+      "activation": "always",
+      "scope": "Dogodki, opravila, obvestila",
+      "requires": [
+        "S04",
+        "S06"
+      ]
+    },
+    {
+      "id": "S09",
+      "name": "Sync Engine",
+      "category": "system",
+      "activation": "conditional_service",
+      "scope": "Outbox, konflikti, idempotenca; offline brez povezave",
+      "requires": [
+        "S04",
+        "S06",
+        "S08"
+      ]
+    },
+    {
+      "id": "S10",
+      "name": "RapidUpdate",
+      "category": "system",
+      "activation": "always",
+      "scope": "Manifest, podpis, backup, rollback",
+      "requires": [
+        "S06"
+      ]
+    },
+    {
+      "id": "S11",
+      "name": "Master Control Center",
+      "category": "system",
+      "activation": "platform_only",
+      "scope": "Ločena platformna identiteta, licence in zdravje; brez privzetega dostopa do podatkov",
+      "requires": [
+        "S01",
+        "S06",
+        "S10"
+      ]
+    },
+    {
+      "id": "S12",
+      "name": "UI & Academy",
+      "category": "system",
+      "activation": "always",
+      "scope": "Shell, design tokens, jeziki, kontekstna pomoč",
+      "requires": [
+        "S03"
+      ]
+    },
+    {
+      "id": "B01",
+      "name": "Računovodstvo",
+      "category": "business",
+      "activation": "selectable",
+      "scope": "GL, saldakonti, bilance, obdobja, stroškovna mesta",
+      "requires": [
+        "S04",
+        "S05"
+      ]
+    },
+    {
+      "id": "B02",
+      "name": "Davki in e-računi",
+      "category": "business",
+      "activation": "selectable",
+      "scope": "DDV, eSLOG, FURS/eDavki, UJP/PEPPOL, AJPES glede na obveznosti",
+      "requires": [
+        "B01"
+      ]
+    },
+    {
+      "id": "B03",
+      "name": "Banke in blagajna",
+      "category": "business",
+      "activation": "selectable",
+      "scope": "Izpiski, SEPA, plačila, blagajna, likvidnost",
+      "requires": [
+        "B01"
+      ]
+    },
+    {
+      "id": "B04",
+      "name": "CRM",
+      "category": "business",
+      "activation": "selectable",
+      "scope": "Partnerji, kontakti, priložnosti, aktivnosti",
+      "requires": [
+        "S05"
+      ]
+    },
+    {
+      "id": "B05",
+      "name": "Prodaja",
+      "category": "business",
+      "activation": "selectable",
+      "scope": "Ponudbe, predračuni, naročila, dobavnice, računi",
+      "requires": [
+        "B04",
+        "B11"
+      ]
+    },
+    {
+      "id": "B06",
+      "name": "Nabava",
+      "category": "business",
+      "activation": "selectable",
+      "scope": "Dobavitelji, naročila, prevzemi, prejeti računi",
+      "requires": [
+        "B04",
+        "B11"
+      ]
+    },
+    {
+      "id": "B07",
+      "name": "Zaloge",
+      "category": "business",
+      "activation": "selectable",
+      "scope": "Skladišča, rezervacije, inventura, LOT, serije, vrednotenje",
+      "requires": [
+        "B06"
+      ]
+    },
+    {
+      "id": "B08",
+      "name": "Proizvodnja in projekti",
+      "category": "business",
+      "activation": "selectable",
+      "scope": "Kosovnice, MRP, WIP, delovni nalogi, kakovost, kooperanti",
+      "requires": [
+        "B01",
+        "B06",
+        "B07"
+      ]
+    },
+    {
+      "id": "B09",
+      "name": "Osnovna sredstva",
+      "category": "business",
+      "activation": "selectable",
+      "scope": "Register, amortizacija, izločitve",
+      "requires": [
+        "B01"
+      ]
+    },
+    {
+      "id": "B10",
+      "name": "Kadri, plače in potni nalogi",
+      "category": "business",
+      "activation": "selectable",
+      "scope": "Kadri, čas, dopusti, potni stroški, plače/partner integracija",
+      "requires": [
+        "B01"
+      ]
+    },
+    {
+      "id": "B11",
+      "name": "DMS",
+      "category": "business",
+      "activation": "selectable",
+      "scope": "Arhiv, priloge, iskanje in dokazila",
+      "requires": [
+        "S07"
+      ]
+    },
+    {
+      "id": "B12",
+      "name": "Poslovna analitika",
+      "category": "business",
+      "activation": "selectable",
+      "scope": "KPI, marže, denarni tok in drill-down",
+      "requires": [
+        "S04",
+        "S05"
+      ]
+    },
+    {
+      "id": "D01",
+      "name": "OCR & AI",
+      "category": "addon",
+      "activation": "optional",
+      "scope": "Zajem, predlogi kontiranja, pojasnila, anomalije",
+      "requires": [
+        "S07",
+        "S08"
+      ]
+    },
+    {
+      "id": "D02",
+      "name": "Commerce & POS",
+      "category": "addon",
+      "activation": "optional",
+      "scope": "Trgovine, blagajne in plačilne integracije",
+      "requires": [
+        "B05"
+      ]
+    },
+    {
+      "id": "D03",
+      "name": "Field Operations",
+      "category": "addon",
+      "activation": "optional",
+      "scope": "Terenski podpis, zajem, črtne kode, delovni nalogi",
+      "requires": [
+        "B05"
+      ]
+    },
+    {
+      "id": "D04",
+      "name": "CRM Plus",
+      "category": "addon",
+      "activation": "optional",
+      "scope": "Portal kupcev, reklamacije, servis, kampanje",
+      "requires": [
+        "B04"
+      ]
+    },
+    {
+      "id": "D05",
+      "name": "Advanced ERP & BI",
+      "category": "addon",
+      "activation": "optional",
+      "scope": "Napredna optimizacija, napovedi, simulacije",
+      "requires": [
+        "B07",
+        "B08",
+        "B12"
+      ]
+    },
+    {
+      "id": "D06",
+      "name": "Integration & Extensions",
+      "category": "addon",
+      "activation": "optional",
+      "scope": "API, webhook, uvoz/izvoz, panožne razširitve",
+      "requires": [
+        "S08",
+        "S06"
+      ]
+    }
+  ],
+  "externalConnectors": [
+    "FURS/eDavki",
+    "eSLOG/UJP/PEPPOL",
+    "AJPES",
+    "Banke/SEPA",
+    "Spletne trgovine/POS",
+    "AI/OCR ponudniki"
+  ],
+  "notes": "S09 is mandatory architecture but sync need not run for isolated offline use. S11 is platform-operated, not a tenant entitlement. Optional customer activation does not remove mandatory delivery scope. Dependencies are target baseline; specific accounting/external integrations enforce conditional legal dependencies. Runtime config/modules.php remains unchanged until migration/entitlement acceptance."
+}

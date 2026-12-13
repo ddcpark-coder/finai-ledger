@@ -92,7 +92,33 @@ final class SyntheticTrackedInventory
         return $legs;
     }
 
-    private function history(int $company,int $product): array
+    /** Released one-line documents only; this pilot never mixes trace and valuation execution. */
+    private function documentProof(int $company,int $actor,string $kind,int $id): array
+    {
+        $this->need(in_array($kind,['purchase_order','delivery_note'],true) && $id>0 && $id<=999999999999);
+        $source=app(\App\Application\Documents\SyntheticCommercialDocumentChain::class)
+            ->inventoryBatchSourceProof($company,$actor,$kind,$id);
+        $this->need(count($source['items'])===1 && !isset($source['mrpMapping']));
+        return $source;
+    }
+
+    private function documentMarker(int $company,string $kind,int $id): object|null
+    {
+        $rows=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_trace_document')
+            ->where('entity_id',$kind.'-'.$id)->limit(2)->get();
+        $this->need($rows->count()<=1);
+        return $rows->first();
+    }
+
+    private function assertNoValuation(int $company,string $kind,int $id): void
+    {
+        $single=($kind==='purchase_order'?'SYN-VAL-PO-':'SYN-VAL-DN-').$id;
+        $batch=($kind==='purchase_order'?'SYN-VAL-BP-':'SYN-VAL-BD-').$id.'-';
+        $this->need(!DB::table('qa_valuation_operations')->where('company_id',$company)
+            ->where(fn($q)=>$q->where('reference',$single)->orWhere('reference','like',$batch.'%'))->exists());
+    }
+
+    private function history(int $company,int $actor,int $product): array
     {
         $state=[];$kinds=[];$serial=[];$seen=[];$last=null;$events=[];$ids=[];
         $records=DB::table('audit_logs')->where('company_id',$company)->where('entity_type','synthetic_stock_trace')
@@ -107,6 +133,21 @@ final class SyntheticTrackedInventory
                 $r->entity_id===$this->prefix($product).$b['reference'] &&
                 preg_match('/^[A-Z0-9-]{1,40}$/D',$b['reference'])===1 && !isset($seen[$b['reference']]) &&
                 $b['actorId']===(int)$r->actor_user_id && DB::table('users')->where('id',$r->actor_user_id)->exists());
+            $source=$b['document']??null;
+            $this->need(str_starts_with($b['reference'],'DOC-')===($source!==null));
+            if ($source!==null) {
+                $kind=$source['kind'];$id=$source['documentId'];
+                $this->need($source===$this->documentProof($company,$actor,$kind,$id) &&
+                    $b['reference']==='DOC-'.($kind==='purchase_order'?'PO-':'DN-').$id &&
+                    $b['input']['kind']===($kind==='purchase_order'?'receipt':'issue') &&
+                    $b['input']['quantityUnits']===$source['items'][0]['quantity']*10000);
+                $this->assertNoValuation($company,$kind,$id);
+                $marker=$this->documentMarker($company,$kind,$id);
+                $this->need($marker!==null && $marker->event_type==='inventory.trace_document_linked' &&
+                    (int)$marker->actor_user_id===$b['actorId'] &&
+                    json_decode($marker->metadata,true,24,JSON_THROW_ON_ERROR)===[
+                        'productId'=>$product,'traceReference'=>$b['reference'],'traceSnapshot'=>$snapshot,'source'=>$source]);
+            }
             $legs=$this->derive($company,$b['input'],$state,$kinds,$serial);
             $this->need($b['legs']===$legs && count($legs)===count($b['movementIds']));
             foreach ($legs as $i=>$leg) {
@@ -155,7 +196,7 @@ final class SyntheticTrackedInventory
     {
         return DB::transaction(function() use($company,$actor,$product) {
             $this->access($company,$actor,$product,'inventory.read');
-            $h=$this->history($company,$product);
+            $h=$this->history($company,$actor,$product);
             $body=['companyId'=>$company,'productId'=>$product,'quantityScale'=>10000,
                 'positions'=>$h['state'],'tracking'=>$h['kinds'],'events'=>$h['events'],'lastEvent'=>$h['last'],
                 'syntheticOnly'=>true,'readOnly'=>true,'valuationVerified'=>false,'postingAllowed'=>false];
@@ -166,15 +207,43 @@ final class SyntheticTrackedInventory
     /** Preview and apply are distinct; a stale history or repeated reference is refused. */
     public function execute(int $company,int $actor,int $product,string $reference,array $input,string $action='preview',?string $expected=null): array
     {
+        $this->need(!str_starts_with($reference,'DOC-'));
+        return $this->executeInternal($company,$actor,$product,$reference,$input,$action,$expected,null);
+    }
+
+    /** Explicit document binding: one whole line, one LOT or one unique serial, one location. */
+    public function executeDocument(int $company,int $actor,int $product,string $kind,int $id,
+        string $tracking,string $code,int $warehouse,int $location,string $action='preview',?string $expected=null): array
+    {
+        return DB::transaction(function() use($company,$actor,$product,$kind,$id,$tracking,$code,$warehouse,$location,$action,$expected) {
+            $this->access($company,$actor,$product,'inventory.write');
+            $source=$this->documentProof($company,$actor,$kind,$id);
+            $this->need($this->documentMarker($company,$kind,$id)===null);
+            $this->assertNoValuation($company,$kind,$id);
+            $policy=\App\Domain\Documents\DocumentApprovalPolicy::forCompany($company);
+            $type=$kind==='purchase_order'?'receipt_note':'other_document';
+            $this->need(!\App\Domain\Documents\DocumentApprovalPolicy::requiresApproval($type,$policy['defaultMode'],$policy['overrides']));
+            $place=['warehouseId'=>$warehouse,'locationId'=>$location];$receipt=$kind==='purchase_order';
+            $input=['kind'=>$receipt?'receipt':'issue','tracking'=>$tracking,'code'=>$code,
+                'quantityUnits'=>$source['items'][0]['quantity']*10000,'from'=>$receipt?null:$place,'to'=>$receipt?$place:null];
+            return $this->executeInternal($company,$actor,$product,'DOC-'.($receipt?'PO-':'DN-').$id,
+                $input,$action,$expected,$source,$policy);
+        },1);
+    }
+
+    private function executeInternal(int $company,int $actor,int $product,string $reference,array $input,
+        string $action,?string $expected,?array $source,?array $policy=null): array
+    {
         $this->need(preg_match('/^[A-Z0-9-]{1,40}$/D',$reference)===1 &&
             in_array($action,['preview','apply'],true) && ($action==='preview'?$expected===null:is_string($expected)));
-        return DB::transaction(function() use($company,$actor,$product,$reference,$input,$action,$expected) {
+        return DB::transaction(function() use($company,$actor,$product,$reference,$input,$action,$expected,$source,$policy) {
             $this->access($company,$actor,$product,'inventory.write');
-            $h=$this->history($company,$product);
+            $h=$this->history($company,$actor,$product);
             $this->need(count($h['events'])<200 && !isset($h['seen'][$reference]));
             $legs=$this->derive($company,$input,$h['state'],$h['kinds'],$h['serial']);
             $plan=['companyId'=>$company,'productId'=>$product,'actorId'=>$actor,'reference'=>$reference,
                 'previous'=>$h['last'],'input'=>$input,'legs'=>$legs];
+            if ($source!==null) {$plan['document']=$source;$plan['approvalPolicy']=$policy;}
             $hash=$this->hash($plan);
             if ($action==='preview') return $plan+['snapshot'=>$hash,'syntheticOnly'=>true,'applied'=>false];
             $this->need(hash_equals($hash,$expected));
@@ -187,7 +256,12 @@ final class SyntheticTrackedInventory
                 $l['type'],$l['units']/10000,'synthetic_stock_trace',$event,$actor,null,$entity);
             $body=$plan+['movementIds'=>$ids];$body+=['snapshot'=>$this->hash($body)];
             DB::table('audit_logs')->where('id',$event)->update(['metadata'=>json_encode($body,JSON_THROW_ON_ERROR)]);
-            $checked=$this->history($company,$product);
+            if ($source!==null) DB::table('audit_logs')->insert(['company_id'=>$company,'actor_user_id'=>$actor,
+                'entity_type'=>'synthetic_trace_document','entity_id'=>$source['kind'].'-'.$source['documentId'],
+                'event_type'=>'inventory.trace_document_linked','metadata'=>json_encode([
+                    'productId'=>$product,'traceReference'=>$reference,'traceSnapshot'=>$body['snapshot'],'source'=>$source],JSON_THROW_ON_ERROR),
+                'created_at'=>now()]);
+            $checked=$this->history($company,$actor,$product);
             $this->need($checked['last']===$body['snapshot']);
             return $body+['syntheticOnly'=>true,'applied'=>true];
         });
