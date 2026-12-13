@@ -493,3 +493,5 @@ Explicit preparation of balanced synthetic draft after confirmed three-way match
 
 ## Package 10 — R80 accepted; R81 candidate
 #355 head 01902e7f5a2e94aecda15b80c71fac1eb7b6e2a9 2/2 CI PASS, main b7280d459523474a17281ddc85ba2fbe730c00f8. R79 API push 49155762466 PASS. R81 candidate: explicit single-completion synthetic compensation, atomic stock restoration and independent linked opposite journal; original posted proof preserved, repeated compensation or repost blocked, historical report verifies both journal and stock evidence. Forced late rollback and focused test. CI pending. No real data, multi-stage inverse, actual business dates, native/offline acceptance or public write endpoint. 8/20 packages and 3/5 package 09 unchanged.
+
+R81.1 correction on #356: R81 foundation 49157888691 failed 1/178 tests at historical position identity; artifact PASS. Correct full canonical warehouse/location identity and reject code drift. R80 deployment retry PASS. No merge before new exact-head CI success.

@@ -2127,7 +2127,11 @@ final class SyntheticWarehouseTransfer
                 $p['materialRestoredValue']===$cp['materialValue'] && $p['finishedGoodsRemovedValue']===$cp['actualValue'] &&
                 $p['netStockValueDelta']===$cp['materialValue']-$cp['actualValue']);
             foreach ($sourcePositions as $i=>$sp) {
-                $before=$sp['before'];$after=$sp['after'];$place=['warehouseId'=>$before['warehouseId'],'locationId'=>$before['locationId']];
+                $before=$sp['before'];$after=$sp['after'];
+                // Preserve the complete canonical location identity used by qaPosition.
+                $place=$this->location($company,$before['warehouseId'],$before['locationId']);
+                $this->require($place['warehouseCode']===$before['warehouseCode'] &&
+                    $place['locationCode']===$before['locationCode']);
                 $expected=['role'=>$sp['role'],'productId'=>$sp['productId'],
                     'current'=>$place+$after+['version'=>$before['version']+1],
                     'restored'=>StockValuation::state($before['quantity'],$before['value']),

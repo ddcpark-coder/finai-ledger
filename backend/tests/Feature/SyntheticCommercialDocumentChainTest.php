@@ -1330,6 +1330,12 @@ final class SyntheticCommercialDocumentChainTest extends TestCase
             $this->assertSame(0,$s->qaReadPosition($company->id,$writer->id,$output,$warehouse,$location)['value']);
             $this->assertSame($proof,$s->qaReadPostedProduction(...$readArgs));
             $this->assertSame($comp['journalId'],$s->qaReadProductionCompensation(...$readArgs)['journalId']);
+            $this->assertSame('SYN-WH-1',$combined['positions'][0]['current']['warehouseCode']);
+            $this->assertSame('SYN-LOC-1',$combined['positions'][0]['current']['locationCode']);
+            DB::table('warehouse_locations')->where('id',$location)->update(['code'=>'SYN-LOC-99']);
+            $this->denied(fn()=>$s->qaReadProductionCompensation(...$readArgs));
+            DB::table('warehouse_locations')->where('id',$location)->update(['code'=>'SYN-LOC-1']);
+            $this->assertSame($comp['journalId'],$s->qaReadProductionCompensation(...$readArgs)['journalId']);
             $after=$reports->preview(...$reportArgs);
             $this->assertSame(60400,$after['totals']['periodDebitCents']);
             $this->assertSame(60400,$after['totals']['periodCreditCents']);
