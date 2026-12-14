@@ -6,6 +6,8 @@ use App\Application\Integrations\CompanyWorkflowAccess;
 use App\Application\Sp01\CommerceEngine;
 use App\Application\Sp01\MaterialPlan;
 use App\Application\Sp01\ProductionOrder;
+use App\Application\Sp01\Procurement;
+use App\Application\Sp01\LedgerArchive;
 use App\Application\Sp01\SerialTrace;
 use App\Application\Sp01\WorkDocument;
 use App\Application\Sp01\StockLedger;
@@ -24,7 +26,7 @@ final class Sp01Controller extends Controller
         $action = $request->route()->getName();
         try {
             CompanyWorkflowAccess::requirePermission($companyId, $actor,
-                in_array($action, ['sp01.report','sp01.reconcile','sp01.plan','sp01.reviewPlan','sp01.workDocument','sp01.order','sp01.traceSerial'], true) ? 'orders.read' : 'orders.write');
+                in_array($action, ['sp01.report','sp01.reconcile','sp01.plan','sp01.reviewPlan','sp01.workDocument','sp01.order','sp01.traceSerial','sp01.procurement','sp01.ledger','sp01.restoreCheck'], true) ? 'orders.read' : 'orders.write');
         } catch (\DomainException) {
             abort(403);
         }
@@ -32,6 +34,12 @@ final class Sp01Controller extends Controller
         $bom = ['units'=>'required|integer|between:1,10000',
             'lines'=>'required|array|min:1|max:30'];
         $rules = match ($action) {
+            'sp01.partner' => ['partner'=>$key,'kind'=>'required|string|in:supplier,subcontractor'],
+            'sp01.purchaseOrder' => ['document'=>$key,'partner'=>$key],
+            'sp01.goodsReceipt' => ['document'=>$key,'receipt'=>$key,'sku'=>$key,'lot'=>$key,
+                'quantity'=>'required|integer|between:1,10000','unit_cents'=>'required|integer|between:1,100000000'],
+            'sp01.procurement','sp01.archive','sp01.restoreCheck' => ['document'=>$key],
+            'sp01.ledger' => [],
             'sp01.startOrder' => ['document'=>$key,'sku'=>$key,'partner'=>['sometimes', ...$key],
                 'external_cents'=>'sometimes|integer|between:0,1000000000'],
             'sp01.inspectOrder' => ['document'=>$key,'decision'=>'required|string|in:pass,hold','reference'=>$key],
@@ -54,7 +62,7 @@ final class Sp01Controller extends Controller
             'sp01.receive' => ['source' => $key, 'sku' => $key, 'lot' => $key,
                 'quantity' => 'required|integer|between:1,10000',
                 'unit_cents' => 'required|integer|between:1,100000000'],
-            'sp01.events' => ['event_key' => $key, 'sku' => $key,
+            'sp01.events' => ['serial'=>['sometimes', ...$key],'event_key' => $key, 'sku' => $key,
                 'channel' => 'required|in:commerce,pos,rma',
                 'quantity' => 'required|integer|between:1,10000',
                 'unit_cents' => 'required|integer|between:1,100000000',
@@ -70,6 +78,10 @@ final class Sp01Controller extends Controller
         }
         try {
             $data = match ($action) {
+                'sp01.ledger','sp01.archive','sp01.restoreCheck' =>
+                    app(LedgerArchive::class)->run($companyId,$actor,$action,$input),
+                'sp01.partner','sp01.purchaseOrder','sp01.goodsReceipt','sp01.procurement' =>
+                    app(Procurement::class)->run($companyId,$actor,$input,$action),
                 'sp01.startOrder','sp01.inspectOrder','sp01.finishOrder','sp01.order' =>
                     app(ProductionOrder::class)->run($companyId,$actor,$input,$action),
                 'sp01.traceSerial' => app(SerialTrace::class)->find($companyId,$actor,$input['serial']),

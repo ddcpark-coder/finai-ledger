@@ -28,10 +28,20 @@ test('SP01 session, typed POS, retry, MRP, production and serials, source, tenan
       if (url === '/api/me/active-company') return send({id,name:'QA'});
       if (url === '/sanctum/csrf-cookie') return send(null);
       const base = '/api/companies/4/demo/sp01';
+      if (url === base + '/ledger') return send({debit_cents:50,credit_cents:50,
+        accounts:[{account:'310',debit_cents:50,credit_cents:0}],
+        sources:[{source:'GR:R',entries:[{debit:'310',credit:'220',amount_cents:50}]}]});
       if (url === base) return send({items,net_cents:items[0]?.signed_cents || 0,errors:[]});
       assert.equal(options.headers['X-XSRF-TOKEN'],'demo=');
       const data = JSON.parse(options.body);
       const preview = {...bom,items:[],complete,cost_cents:0,digest:'a'.repeat(64)};
+      if (url === base + '/procurement') return send({document:'D1',partner:'SUP',status:'partial',total_cents:50,
+        lines:[{sku:'A',quantity:2,received:1,remaining:1}],
+        receipts:[{receipt:'R',source:'GR:R',sku:'A',lot:'L1',quantity:1,unit_cents:50}]});
+      if (url === base + '/traceSerial') return send({serial:'SN2',document:'D1',sku:'FG',lot:'FG1',
+        sales:[{event_key:'P1',signed_cents:200,channel:'pos',cost_cents:60,margin_cents:140}],
+        availability:'sold',active_sale:'P1',net_cents:200,cost_cents:60,margin_cents:140,
+        materials:[],history:[],unit_cents:60});
       if (url === base + '/plan') return send(preview);
       if (url === base + '/savePlan') {
         assert.deepEqual(data,{...bom,digest:preview.digest,document:'D1'});
@@ -98,10 +108,20 @@ test('SP01 session, typed POS, retry, MRP, production and serials, source, tenan
   await submit(['SN1\nSN2']);
   assert.equal(slots.production.children[0].textContent,'D1 · Zaključeno');
   assert.equal(slots.production.children.at(-1).children[1].children[0].textContent,'SN2');
+  await ctx.run('/traceSerial',{serial:'SN2'});
+  assert.match(slots.production.children[3].textContent,/marža 1,40/);
+  assert.equal(slots.production.children[5].textContent,'Pripravi vračilo izdelka');
+  await ctx.run('/procurement',{document:'D1'});
+  assert.equal(slots.procurementResult.children[0].textContent,'D1 · Delno prevzeto');
+  assert.match(slots.procurementResult.children.at(-1).textContent,/GR:R/);
+  await slots.ledger.onclick();
+  assert.match(slots.journal.children.at(-1).children[1].textContent,/V breme 310.*v dobro 220/);
   id++;
   await slots.refresh.onclick();
   assert.equal(slots.workspace.hidden,true);
   assert.equal(slots.production.children.length,0);
+  assert.equal(slots.journal.children.length,0);
+  assert.equal(slots.purchaseKey.value,'');
   assert.equal(slots.documentKey.value,'');
   assert.equal(slots.planResult.children.length,0);
   assert.equal(slots.items.children.length,0);

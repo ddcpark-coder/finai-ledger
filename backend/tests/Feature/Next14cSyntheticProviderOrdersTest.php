@@ -663,6 +663,8 @@ final class Next14cSyntheticProviderOrdersTest extends TestCase
         $this->postJson($url.'/savePlan',$work+$bom+compact('digest'))->assertOk();
         $this->postJson($url.'/issue',$work+['labor_cents'=>51,'overhead_cents'=>9])->assertOk();
         $start = $work+['sku'=>'BOX','partner'=>'PARTNER1','external_cents'=>100];
+        $this->postJson($url.'/startOrder',$start)->assertStatus(409);
+        $this->postJson($url.'/partner',['partner'=>'PARTNER1','kind'=>'subcontractor'])->assertOk();
         $this->postJson($url.'/startOrder',['external_cents'=>-1]+$start)->assertStatus(422);
         $this->postJson($url.'/startOrder',$start)->assertOk()
             ->assertJsonPath('data.total_cents',760)->assertJsonPath('data.status','started');
@@ -695,6 +697,36 @@ final class Next14cSyntheticProviderOrdersTest extends TestCase
         $this->assertSame([253,253,254],$costs);
         $this->postJson($url.'/plan',['units'=>3,'lines'=>[['sku'=>'BOX','per_unit'=>1]]])
             ->assertOk()->assertJsonPath('data.complete',true)->assertJsonPath('data.cost_cents',760);
+        $this->postJson($url.'/archive',$work)->assertForbidden();
+        $this->actingAs($writer);
+        $this->postJson($url.'/archive',$work)->assertOk();
+        $this->postJson($url.'/archive',$work)->assertOk();
+        $this->assertDatabaseCount('sp01_archives',1);
+        $this->postJson($url.'/restoreCheck',$work)->assertOk()->assertJsonPath('data.verified',true)
+            ->assertJsonPath('data.documents',3)->assertJsonPath('data.debit_cents',2120);
+        $lot = $this->postJson($url.'/traceSerial',['serial'=>'s1'])->assertOk()->json('data.lot');
+        $sale = ['channel'=>'pos','event_key'=>'POS5','sku'=>'BOX','lot'=>$lot,
+            'serial'=>'s1','quantity'=>1,'unit_cents'=>400];
+        $this->postJson($url.'/events',['event_key'=>'NOID']+array_diff_key($sale,['serial'=>true]))
+            ->assertOk()->assertJsonPath('data.error_code','SERIAL_REQUIRED');
+        $this->postJson($url.'/events',$sale)->assertOk()->assertJsonPath('data.margin_cents',147);
+        $this->postJson($url.'/events',$sale)->assertOk()->assertJsonPath('data.cost_cents',253);
+        $this->postJson($url.'/events',['event_key'=>'TWICE']+$sale)->assertOk()
+            ->assertJsonPath('data.error_code','SERIAL_SOLD');
+        $this->postJson($url.'/traceSerial',['serial'=>'S1'])->assertOk()
+            ->assertJsonPath('data.availability','sold')->assertJsonPath('data.margin_cents',147);
+        $rma = ['channel'=>'rma','event_key'=>'RET5','source_key'=>'POS5']+
+            array_diff_key($sale,['lot'=>true]);
+        $this->postJson($url.'/events',['serial'=>'S2','event_key'=>'BADRET']+$rma)
+            ->assertOk()->assertJsonPath('data.error_code','SERIAL_MISMATCH');
+        $this->postJson($url.'/events',$rma)->assertOk()->assertJsonPath('data.margin_cents',-147);
+        $this->postJson($url.'/traceSerial',['serial'=>'s1'])->assertOk()
+            ->assertJsonPath('data.availability','available')->assertJsonPath('data.margin_cents',0);
+        $this->getJson($url.'/ledger')->assertOk()->assertJsonPath('data.debit_cents',3426)
+            ->assertJsonPath('data.credit_cents',3426);
+        $this->postJson($url.'/restoreCheck',$work)->assertOk()->assertJsonPath('data.credit_cents',2120);
+        DB::table('sp01_archives')->where('company_id',$company->id)->update(['snapshot'=>'{}']);
+        $this->postJson($url.'/restoreCheck',$work)->assertStatus(409);
         $this->actingAs($this->actor($this->company('Foreign factory'),'outsidefactory',true));
         $this->postJson($url.'/traceSerial',['serial'=>'S1'])->assertForbidden();
     }

@@ -13,6 +13,8 @@ const path = require('node:path');
     let preview;
     let actor = 1;
     let order;
+    const receipts = [];
+    const sales = [];
     await page.route('**/*', async route => {
       const req = route.request();
       const url = new URL(req.url()).pathname;
@@ -22,6 +24,33 @@ const path = require('node:path');
       if (url === '/api/me/active-company') return send({id:company,name:'Demo'});
       if (url === '/sanctum/csrf-cookie') return route.fulfill({status:204,headers:{'set-cookie':'XSRF-TOKEN=demo%3D; Path=/'}});
       const api = '/api/companies/7/demo/sp01';
+      if (url === api+'/archive' || url === api+'/restoreCheck') {
+        assert.deepEqual(req.postDataJSON(),{document:'D2'});
+        return send({document:'D2',digest:'synthetic',verified:true,documents:3,postings:7});
+      }
+      if (url === api+'/ledger') {
+        assert.equal(req.method(),'GET');
+        return send({debit_cents:20,credit_cents:20,accounts:[
+          {account:'310',debit_cents:20,credit_cents:0},{account:'220',debit_cents:0,credit_cents:20}],
+          sources:[{source:'PO-R1',entries:[{debit:'310',credit:'220',amount_cents:20}]}]});
+      }
+      if (url === api+'/partner') {
+        const input = req.postDataJSON();
+        assert.equal(input.kind,input.partner === 'SUP' ? 'supplier' : 'subcontractor');
+        return send(input);
+      }
+      if (url === api+'/purchaseOrder' || url === api+'/goodsReceipt') {
+        const data = req.postDataJSON();
+        if (url.endsWith('purchaseOrder')) assert.deepEqual(data,{partner:'SUP',document:'D1'});
+        else {
+          const n = receipts.length + 1;
+          assert.deepEqual(data,{document:'D1',sku:'B',receipt:'R'+n,lot:'B'+n,quantity:1,unit_cents:10});
+          receipts.push({...data,source:'PO-R'+n});
+        }
+        const received = receipts.length;
+        return send({document:'D1',partner:'SUP',status:['open','partial','received'][received],
+          lines:[{sku:'B',quantity:2,received,remaining:2-received}],receipts,total_cents:received*10});
+      }
       if (url === api+'/plan') {
         assert.equal(req.headers()['x-xsrf-token'],'demo=');
         assert.deepEqual(req.postDataJSON(),{units:2,lines:[{sku:'A',per_unit:3},{sku:'B',per_unit:1}]});
@@ -53,6 +82,9 @@ const path = require('node:path');
       if (url === api+'/traceSerial') {
         assert.deepEqual(req.postDataJSON(),{serial:'SN2'});
         return send({serial:'SN2',document:'D2',sku:'FG',lot:'FG_D2_1',unit_cents:100,
+          active_sale:sales.length === 1 ? 'SL' : null,availability:sales.length === 1 ? 'sold' : 'available',sales,
+          net_cents:sales.length === 1 ? 250 : 0,cost_cents:sales.length === 1 ? 100 : 0,
+          margin_cents:sales.length === 1 ? 150 : 0,
           materials:[{sku:'A',lot:'L1',source:'R1',quantity:6}],history:[{reference:'QA2',status:'pass'}]});
       }
       if (url === api+'/order') {
@@ -80,6 +112,16 @@ const path = require('node:path');
       assert.equal(req.headers()['x-xsrf-token'],'demo=');
       if (url.endsWith('events')) {
         const data = req.postDataJSON();
+        if (data.serial) {
+          const rma = sales.length === 1;
+          const sign = rma ? -1 : 1;
+          assert.deepEqual(data,{serial:'SN2',sku:'FG',quantity:1,unit_cents:250,...(rma ?
+            {event_key:'RT',channel:'rma',source_key:'SL'} : {event_key:'SL',channel:'pos',lot:'FG_D2_1'})});
+          const row = {...data,signed_cents:sign*250,cost_cents:sign*100,margin_cents:sign*150,status:'processed',attempts:1};
+          sales.push(row);
+          items.push(row);
+          return send(row);
+        }
         assert.deepEqual(data,{event_key:'P-1',channel:'pos',sku:'SKU',quantity:2,unit_cents:130});
         items.push({...data,status:'failed',error_code:'LEDGER_REJECTED',attempts:1});
       } else {
@@ -100,6 +142,12 @@ const path = require('node:path');
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.getByText('Preveri zalogo in knjižbe').click();
     await page.getByText(/Usklajeno.*knjižbe 6/).waitFor();
+    for (const [partner,kind] of [['SUP','supplier'],['EXT','subcontractor']]) {
+      await page.getByLabel('Šifra partnerja').fill(partner);
+      await page.getByLabel('Vloga partnerja').selectOption(kind);
+      await page.getByText('Dodaj partnerja').click();
+      await page.getByText('Partner dodan · ' + partner).waitFor();
+    }
     await page.getByLabel('Število izdelkov').fill('2');
     await page.getByText('Dodaj material').click();
     for (const [i,sku,quantity] of [[0,'A','3'],[1,'B','1']]) {
@@ -122,6 +170,18 @@ const path = require('node:path');
       await page.getByText('Shrani načrt').click();
       await page.getByText(complete ? 'Izdaj material' : 'Pripravi osnutek nabave').click();
       await page.getByText(complete ? 'Izdaja materiala · D2' : 'Osnutek nabave · D1').waitFor();
+      if (!complete) {
+        await page.getByLabel('Šifra dobavitelja').fill('SUP');
+        await page.getByText('Ustvari naročilo').click();
+        for (const n of [1,2]) {
+          await page.getByLabel('Oznaka prevzema').fill('R'+n);
+          await page.getByLabel('Prevzeti LOT').fill('B'+n);
+          await page.getByLabel('Število kosov').fill('1');
+          await page.getByLabel('Nabavna vrednost enote').fill('10');
+          await page.getByText('Potrdi prevzem B').click();
+          await page.getByText(n===1 ? 'D1 · Delno prevzeto' : 'D1 · Prevzeto').waitFor();
+        }
+      }
     }
     assert.equal(await page.getByLabel('Oznaka izdaje').inputValue(),'D2');
     await page.getByLabel('SKU končnega izdelka').fill('FG');
@@ -154,6 +214,25 @@ const path = require('node:path');
     await page.getByText('Sled izdelka · SN2').waitFor();
     await page.getByText('A · L1 · R1 · 6').waitFor();
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.getByText('Pripravi prodajo izdelka').click();
+    await page.getByLabel('Ključ dogodka').fill('SL');
+    await page.getByLabel('Cena enote').fill('250');
+    await page.getByText('Pošlji dogodek').click();
+    await page.locator('#event-SL').getByText(/marža 1,50/).waitFor();
+    await page.locator('#event-SL').getByText('Sled izdelka SN2').click();
+    await page.getByText('Pripravi vračilo izdelka').click();
+    await page.getByLabel('Ključ dogodka').fill('RT');
+    await page.getByText('Pošlji dogodek').click();
+    await page.locator('#event-RT').getByText('Sled izdelka SN2').click();
+    await page.getByText(/Neto prodaja.*marža 0,00/).waitFor();
+    await page.getByText('Prikaži glavno knjigo').click();
+    await page.locator('#journal summary').click();
+    await page.getByText(/V breme 310.*v dobro 220/).waitFor();
+    await page.getByLabel('Oznaka izdaje').fill('D2');
+    await page.getByText('Arhiviraj dokumente').click();
+    await page.getByText('Arhivirano · D2').waitFor();
+    await page.getByText('Preveri obnovitev').click();
+    await page.getByText('Obnovitev preverjena · D2').waitFor();
     await page.setViewportSize({width:1366,height:768});
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     company++;
@@ -161,6 +240,7 @@ const path = require('node:path');
     await page.getByText(/Podjetje se je spremenilo/).waitFor();
     assert.equal(await page.locator('#planResult').textContent(),'');
     assert.equal(await page.locator('#production').textContent(),'');
+    assert.equal(await page.locator('#journal').textContent(),'');
     assert.equal(await page.locator('details').count(),0);
     console.log('SP01 UI synthetic HTTP fixture PASS');
   } finally { await browser.close(); }

@@ -1,5 +1,5 @@
 {
-  "version": "1.4-draft",
+  "version": "1.5-draft",
   "clients": [
     "web",
     "windows",
@@ -177,5 +177,37 @@
   ],
   "POST /traceSerial": [
     "serial"
-  ]
+  ],
+  "POST /partner": [
+    "partner",
+    "kind (supplier or subcontractor)"
+  ],
+  "POST /purchaseOrder": [
+    "document",
+    "partner"
+  ],
+  "POST /goodsReceipt": [
+    "document",
+    "receipt",
+    "sku",
+    "lot",
+    "quantity",
+    "unit_cents"
+  ],
+  "POST /procurement": [
+    "document"
+  ],
+  "GET /ledger": [
+    "accounts",
+    "sources",
+    "debit_cents",
+    "credit_cents"
+  ],
+  "POST /archive": [
+    "document"
+  ],
+  "POST /restoreCheck": [
+    "document"
+  ],
+  "serialSale": "events with serial, lot, quantity=1; RMA requires same serial and source_key, omit lot"
 }

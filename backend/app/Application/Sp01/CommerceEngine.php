@@ -5,6 +5,7 @@ namespace App\Application\Sp01;
 use App\Application\Integrations\CompanyWorkflowAccess;
 use DomainException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /** Local synthetic event inbox. No external traffic or payment operations. */
 final class CommerceEngine
@@ -56,12 +57,13 @@ final class CommerceEngine
         $channel = $input['channel'] ?? null;
         $qty = $input['quantity'] ?? null;
         $unit = $input['unit_cents'] ?? null;
-        if (array_diff(array_keys($input), ['event_key','channel','quantity','unit_cents','sku','lot','source_key'])
+        if (array_diff(array_keys($input), ['event_key','channel','quantity','unit_cents','sku','lot','source_key','serial'])
             || !in_array($channel, ['commerce','pos','rma'], true)
             || !is_int($qty) || $qty < 1 || $qty > 10000
             || !is_int($unit) || $unit < 1 || $unit > 100000000
             || ($channel !== 'rma' && isset($input['source_key']))
             || ($channel === 'rma' && isset($input['lot']))
+            || (isset($input['serial']) && ($qty !== 1 || ($channel !== 'rma' && !isset($input['lot']))))
             || ($input['source_key'] ?? null) === $key
             || (isset($input['lot']) && $qty * $unit > 1000000000)) {
             throw new DomainException('Invalid synthetic event.');
@@ -73,6 +75,12 @@ final class CommerceEngine
             'lot' => isset($input['lot']) ? $this->token($input['lot']) : null,
             'source_key' => $channel === 'rma' ? $this->token($input['source_key'] ?? null) : null,
         ];
+        if (isset($input['serial'])) {
+            if (!Schema::hasColumn('sp01_events','movement_id')) {
+                throw new DomainException('Serial sales unavailable.');
+            }
+            $payload['serial'] = strtoupper($this->token($input['serial']));
+        }
         return $this->process($companyId, $actorId, $key, $payload);
     }
 
@@ -96,6 +104,9 @@ final class CommerceEngine
                     throw new DomainException('Retry denied.');
                 }
             } elseif ($event) {
+                if (($payload['serial'] ?? null) !== ($event->serial ?? null)) {
+                    throw new DomainException('Serial conflict.');
+                }
                 foreach ($payload as $field => $value) {
                     $stored = is_int($value) ? (int)$event->$field : $event->$field;
                     if ($stored !== $value) {
@@ -121,7 +132,9 @@ final class CommerceEngine
             $event->attempts++;
             $event->status = $error === null ? 'processed' : 'failed';
             $event->error_code = $error;
-            $events->update([
+            $evidence = $error === null && isset($event->serial)
+                ? ['serial_cost'=>$event->serial_cost, 'movement_id'=>$event->movement_id] : [];
+            $events->update($evidence + [
                 'attempts' => $event->attempts, 'status' => $event->status,
                 'error_code' => $error, 'updated_at' => now(),
             ]);
@@ -137,8 +150,25 @@ final class CommerceEngine
     {
         if ($event->channel !== 'rma') {
             if ($event->lot !== null) {
-                app(StockLedger::class)->sell($company, $actor, 'SP01:'.$event->event_key,
+                $finished = DB::table('sp01_movements')->where('company_id',$company)
+                    ->where('kind','finish')->where('sku',$event->sku)->where('lot',$event->lot)->exists();
+                if ($finished && !isset($event->serial)) {
+                    return 'SERIAL_REQUIRED';
+                }
+                if (isset($event->serial)) {
+                    $trace = $this->trace($company,$actor,$event,$event->lot);
+                    if (!$finished || !$trace) {
+                        return 'SERIAL_MISMATCH';
+                    }
+                    if ($trace['availability'] !== 'available') {
+                        return 'SERIAL_SOLD';
+                    }
+                }
+                $movement = app(StockLedger::class)->sell($company, $actor, 'SP01:'.$event->event_key,
                     $event->sku, $event->lot, $event->quantity, $event->quantity * $event->unit_cents);
+                if (isset($event->serial)) {
+                    $this->bindMovement($event,$movement,$trace['unit_cents']);
+                }
             }
             return null;
         }
@@ -157,18 +187,53 @@ final class CommerceEngine
         if ($returned + $event->quantity > $sale->quantity) {
             return 'RETURN_LIMIT';
         }
+        if (($sale->serial ?? null) !== ($event->serial ?? null)) {
+            return 'SERIAL_MISMATCH';
+        }
         if ($sale->lot !== null) {
             if ((int)$sale->quantity !== (int)$event->quantity) {
                 return 'FULL_REVERSAL_REQUIRED';
             }
-            app(StockLedger::class)->reverse($company, $actor, 'SP01:'.$sale->event_key, 'SP01:'.$event->event_key);
+            if (isset($event->serial)) {
+                $trace = $this->trace($company,$actor,$event,$sale->lot);
+                if (!$trace || $trace['active_sale'] !== $sale->event_key) {
+                    return 'SERIAL_MISMATCH';
+                }
+            }
+            $movement = app(StockLedger::class)->reverse($company, $actor, 'SP01:'.$sale->event_key, 'SP01:'.$event->event_key);
+            if (isset($event->serial)) {
+                $this->bindMovement($event,$movement,$trace['unit_cents']);
+            }
         }
         return null;
     }
 
+    private function trace(int $company, int $actor, object $event, string $lot): ?array
+    {
+        $serial = DB::table('sp01_serials')->where('company_id',$company)
+            ->where('serial_key',$event->serial)->lockForUpdate()->first();
+        if (!$serial || $serial->lot !== $lot) {
+            return null;
+        }
+        $trace = app(SerialTrace::class)->find($company,$actor,$event->serial);
+        return $trace['sku'] === $event->sku ? $trace : null;
+    }
+
+    private function bindMovement(object $event, array $movement, int $cost): void
+    {
+        if ((int)$movement['cost_cents'] !== $cost || (int)$movement['quantity'] !== 1) {
+            throw new DomainException('Serial valuation mismatch.');
+        }
+        $event->serial_cost = $event->channel === 'rma' ? -$cost : $cost;
+        $event->movement_id = (int)$movement['id'];
+    }
+
     private function receipt(object $event): array
     {
+        $cost = isset($event->serial_cost) && $event->status === 'processed' ? (int)$event->serial_cost : null;
         return [
+            'serial'=>$event->serial ?? null,'cost_cents'=>$cost,
+            'margin_cents'=>$cost === null ? null : ($event->channel === 'rma' ? -1 : 1) * $event->unit_cents - $cost,
             'event_key' => $event->event_key, 'status' => $event->status,
             'attempts' => (int)$event->attempts, 'error_code' => $event->error_code,
         ];
