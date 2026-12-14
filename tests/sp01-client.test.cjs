@@ -36,9 +36,15 @@ test('SP01 session, typed POS, retry, MRP, production and serials, source, tenan
       assert.equal(options.headers['X-XSRF-TOKEN'],'demo=');
       const data = JSON.parse(options.body);
       const preview = {...bom,items:[],complete,cost_cents:0,digest:'a'.repeat(64)};
+      if (url === base + '/statement') {
+        assert.deepEqual(data,{period:'2026-12',statement:'S1',lines:[{reference:'IS',direction:'in',amount_cents:488}]});
+        return send({period:data.period,receivable_cents:0,payable_cents:0,items:[],entries:[]});
+      }
+      if (url === base + '/statements') return send({...data,assets_cents:488,liabilities_cents:188,equity_cents:300,
+        revenue_cents:500,expense_cents:200,result_cents:300,accounts:[]});
       if (url === base + '/invoice') {
-        assert.deepEqual(data,{period:'2026-12',document:'IS',kind:'issued',advance:'AD',net_cents:500,tax_cents:110});
-        return send({...data,gross_cents:610,due_cents:488,entries:[]});
+        assert.deepEqual(data,{period:'2026-12',document:'IS',kind:'issued',advance:'AD',net_cents:500,vat_bps:2200});
+        return send({...data,tax_cents:110,gross_cents:610,due_cents:488,entries:[]});
       }
       if (url === base + '/closePeriod') return send({...data,closed:true,items:[],accounts:[],
         revenue_cents:500,expense_cents:200,result_cents:300,debit_cents:610,credit_cents:610});
@@ -141,11 +147,20 @@ test('SP01 session, typed POS, retry, MRP, production and serials, source, tenan
   slots.invoiceKind.value = 'issued';
   getElementById('invoiceId').value = 'IS';
   getElementById('invoiceNet').value = '500';
-  getElementById('invoiceTax').value = '110';
+  slots.taxMode.value = 'auto';
+  slots.vatRate.value = '22';
   slots.advanceKey.value = 'AD';
   slots.invoiceForm.onsubmit({preventDefault(){}});
   await flush();
   assert.match(slots.financeView.children[0].children[1].textContent,/za plačilo 4,88/);
+  slots.bankLines.value = 'IS;in;488';
+  getElementById('bankKey').value = 'S1';
+  slots.bankForm.onsubmit({preventDefault(){}});
+  await flush();
+  assert.match(slots.financeView.children[1].textContent,/Terjatve 0,00/);
+  slots.statements.onclick();
+  await flush();
+  assert.match(slots.financeView.children[1].textContent,/Sredstva 4,88/);
   await ctx.run('/closePeriod',{period:'2026-12'});
   assert.equal(slots.financeView.children[0].textContent,'2026-12 · zaključeno');
   id++;

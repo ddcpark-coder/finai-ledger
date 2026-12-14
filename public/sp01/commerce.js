@@ -343,8 +343,9 @@ function showLedger(data, trial) {
   add(journal,'strong','V breme ' + money(data.debit_cents) + ' · v dobro ' + money(data.credit_cents));
   if (data.debit_cents !== data.credit_cents) add(journal,'p','Opozorilo · promet se ne ujema.');
   const accounts = add(journal,'ul','');
-  for (const row of data.accounts) {
-    add(accounts,'li',(row.code ? row.code + ' ' + row.label : row.account) + ' · breme ' + money(row.debit_cents) + ' · dobro ' + money(row.credit_cents));
+  for (const row of data.chart || data.accounts) {
+    add(accounts,'li',(row.code ? row.code + ' ' + row.label : [row.account,row.label].filter(Boolean).join(' ')) + ' · breme ' + money(row.debit_cents) + ' · dobro ' + money(row.credit_cents) +
+      (Number.isSafeInteger(row.balance_cents) ? ' · saldo ' + money(row.balance_cents) : ''));
   }
   if (trial) return journal.focus();
   add(journal,'h4','Knjižbe po izvoru');
@@ -427,12 +428,17 @@ function showArchived(data) {
   add(docView,'button','Nazaj na zadetke').onclick = () => searchDocuments();
 }
 const financeView = byId('financeView');
-const financePaths = ['/finance','/invoice','/closePeriod'];
+const financePaths = ['/finance','/invoice','/closePeriod','/statements','/statement','/openItems'];
 const period = byId('financePeriod');
 const kinds = {issued:'Izdani račun',received:'Prejeti račun',advance:'Predplačilo',credit:'Dobropis'};
 const invoice = byId('invoiceForm');
 const kind = byId('invoiceKind');
+const taxMode = byId('taxMode');
+taxMode.onchange = invoiceMode;
 function invoiceMode() {
+  const auto = taxMode.value === 'auto';
+  byId('rateLabel').hidden = byId('vatRate').disabled = !auto;
+  byId('taxLabel').hidden = byId('invoiceTax').disabled = auto;
   byId('creditLabel').hidden = byId('creditSource').disabled = kind.value !== 'credit';
   byId('advanceLabel').hidden = byId('advanceKey').disabled = kind.value !== 'issued';
 }
@@ -447,11 +453,58 @@ invoice.onsubmit = event => {
   event.preventDefault();
   if (!period.reportValidity()) return;
   const data = {period:period.value,kind:kind.value,document:byId('invoiceId').value,
-    net_cents:Number(byId('invoiceNet').value),tax_cents:Number(byId('invoiceTax').value)};
+    net_cents:Number(byId('invoiceNet').value)};
+  if (taxMode.value === 'auto') data.vat_bps = Math.round(Number(byId('vatRate').value) * 100);
+  else data.tax_cents = Number(byId('invoiceTax').value);
   if (kind.value === 'credit') data.source = byId('creditSource').value;
   if (kind.value === 'issued' && byId('advanceKey').value) data.advance = byId('advanceKey').value;
   run('/invoice',data);
 };
+for (const name of ['statements','openItems']) {
+  byId(name).onclick = () => {
+    if (period.reportValidity()) run('/' + name,{period:period.value});
+  };
+}
+const bankForm = byId('bankForm');
+const bankLines = byId('bankLines');
+bankLines.oninput = () => bankLines.setCustomValidity('');
+bankForm.oninput = () => financeView.replaceChildren();
+bankForm.onsubmit = event => {
+  event.preventDefault();
+  if (!period.reportValidity()) return;
+  const lines = [];
+  for (const raw of bankLines.value.trim().split(/\r?\n/)) {
+    const parts = raw.split(';').map(value => value.trim());
+    const [reference,direction,cents] = parts;
+    if (lines.length >= 100 || Number(cents) > 2000000000 || parts.length !== 3 || !/^[A-Za-z0-9_-]{1,64}$/.test(reference) ||
+        !['in','out'].includes(direction) || !/^\d+$/.test(cents) ||
+        !Number.isSafeInteger(Number(cents)) || Number(cents) <= 0) {
+      bankLines.setCustomValidity('Preverite vrstico ' + (lines.length + 1) + '.');
+      bankLines.reportValidity();
+      return;
+    }
+    lines.push({reference,direction,amount_cents:Number(cents)});
+  }
+  run('/statement',{period:period.value,statement:byId('bankKey').value,lines});
+};
+function showStatements(data) {
+  add(financeView,'h3','Bilanca stanja · ' + data.period);
+  add(financeView,'p','Sredstva ' + money(data.assets_cents) + ' · obveznosti ' + money(data.liabilities_cents) + ' · kapital ' + money(data.equity_cents));
+  add(financeView,'h3','Izkaz poslovnega izida');
+  add(financeView,'p','Prihodki ' + money(data.revenue_cents) + ' · odhodki ' + money(data.expense_cents) + ' · izid ' + money(data.result_cents));
+  const list = add(financeView,'ul','');
+  for (const row of data.accounts) add(list,'li',row.account + ' · saldo ' + money(row.balance_cents));
+}
+function showOpenItems(data) {
+  add(financeView,'h3','Odprte postavke · ' + data.period);
+  add(financeView,'strong','Terjatve ' + money(data.receivable_cents) + ' · obveznosti ' + money(data.payable_cents));
+  for (const item of data.items) {
+    add(financeView,'p',item.document + ' · ' + kinds[item.kind] + ' · dolgovano ' + money(item.due_cents) +
+      ' · plačano ' + money(item.paid_cents) + ' · odprto ' + money(item.open_cents));
+  }
+  const list = add(financeView,'ul','');
+  for (const row of data.entries) add(list,'li',[row.statement,row.reference,'breme ' + row.debit,'dobro ' + row.credit,money(row.amount_cents)].join(' · '));
+}
 function showInvoice(data, expanded) {
   const panel = add(financeView,'details','');
   panel.open = expanded;
@@ -469,8 +522,19 @@ function showFinance(data) {
   add(financeView,'p','Prihodki ' + money(data.revenue_cents) + ' · odhodki ' + money(data.expense_cents));
   add(financeView,'p','Breme ' + money(data.debit_cents) + ' · dobro ' + money(data.credit_cents));
   const accounts = add(financeView,'ul','');
-  for (const row of data.accounts) {
-    add(accounts,'li',(row.code ? row.code + ' ' + row.label : row.account) + ' · breme ' + money(row.debit_cents) + ' · dobro ' + money(row.credit_cents));
+  for (const row of data.chart || data.accounts) {
+    add(accounts,'li',(row.code ? row.code + ' ' + row.label : [row.account,row.label].filter(Boolean).join(' ')) + ' · breme ' + money(row.debit_cents) + ' · dobro ' + money(row.credit_cents) +
+      (Number.isSafeInteger(row.balance_cents) ? ' · saldo ' + money(row.balance_cents) : ''));
+  }
+  if (data.tax_register) {
+    add(financeView,'h4','Evidenca DDV');
+    add(financeView,'p','Izhodni DDV ' + money(data.output_tax_cents) + ' · vstopni DDV ' + money(data.input_tax_cents) + ' · razlika ' + money(data.tax_due_cents));
+    const register = add(financeView,'ul','');
+    for (const row of data.tax_register) {
+      const rate = row.vat_bps == null ? 'ročni vnos' : (row.vat_bps / 100).toLocaleString('sl-SI') + ' %';
+      add(register,'li',[row.document,kinds[row.kind],rate,'osnova ' + money(row.net_cents),
+        'izhodni ' + money(row.output_tax_cents),'vstopni ' + money(row.input_tax_cents)].join(' · '));
+    }
   }
   for (const item of data.items) showInvoice(item,false);
   if (!data.closed && data.items.length && data.debit_cents === data.credit_cents) {
@@ -537,6 +601,10 @@ async function run(path, body, after = cursor) {
           showInvoice(result,true);
           invoice.reset();
           invoiceMode();
+        } else if (path === '/statements') showStatements(result);
+        else if (path === '/statement' || path === '/openItems') {
+          showOpenItems(result);
+          if (path === '/statement') bankForm.reset();
         } else showFinance(result);
         financeView.focus();
         byId('status').textContent = 'Finančni pregled osvežen.';
@@ -634,6 +702,8 @@ async function run(path, body, after = cursor) {
     docQuery.value = '';
     financeView.replaceChildren();
     period.value = '';
+    bankForm.reset();
+    bankLines.setCustomValidity?.('');
     invoice.reset();
     invoiceMode();
     purchaseKey.value = '';

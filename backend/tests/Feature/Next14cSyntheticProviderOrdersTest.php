@@ -766,7 +766,7 @@ final class Next14cSyntheticProviderOrdersTest extends TestCase
         $this->postJson($url.'/annotate',$note)->assertOk()->assertJsonPath('data.version',1);
         $this->postJson($url.'/annotate',['key'=>'QA2']+$note)->assertStatus(409);
         $this->postJson($url.'/document',$work)->assertOk()->assertJsonPath('data.notes.0.note','Preverjen prevzem');
-        $hash = $this->postJson($url.'/recovery')->assertOk()->assertJsonPath('data.tables',16)
+        $hash = $this->postJson($url.'/recovery')->assertOk()->assertJsonPath('data.tables',18)
             ->assertJsonPath('data.verified',true)->json('data.digest');
         $this->postJson($url.'/recovery')->assertOk()->assertJsonPath('data.digest',$hash);
         DB::table('sp01_gl_lines')->where('side','credit')->update(['amount_cents'=>821]);
@@ -827,8 +827,62 @@ final class Next14cSyntheticProviderOrdersTest extends TestCase
         $this->rejects(fn () => $backup->restore($company->id,$writer->id,$backup::newKey(),$blob));
         $copy = (new \App\Application\Sp01\FullRecovery())->restore($company->id,$writer->id,$key,$blob);
         $this->assertTrue($copy['verified']);
-        $this->assertSame(16,$copy['tables']);
+        $this->assertSame(18,$copy['tables']);
         $this->postJson($url.'/recovery')->assertOk()->assertJsonPath('data.digest',$copy['digest']);
         sodium_memzero($key);
+    }
+
+    public function test_vat_statement_partial_payments_month_rollover_and_balance(): void
+    {
+        $this->artisan('migrate',['--path'=>'database/sp01','--force'=>true])->run();
+        $company = $this->company('Synthetic settlement');
+        $url = '/api/companies/'.$company->id.'/demo/sp01';
+        $writer = $this->actor($company,'settlement',true);
+        $this->actingAs($writer);
+        $role = DB::table('company_user')->where('user_id',$writer->id)->value('role_id');
+        foreach (['ledger.read','ledger.post','ledger.close_period'] as $name) {
+            $id = DB::table('permissions')->where('key',$name)->value('id') ?:
+                DB::table('permissions')->insertGetId(['key'=>$name,'name'=>$name]);
+            DB::table('permission_role')->insert(['role_id'=>$role,'permission_id'=>$id]);
+        }
+        $m = ['period'=>'2026-03'];
+        $next = ['period'=>'2026-04'];
+        $sale = $m+['kind'=>'issued','document'=>'S','net_cents'=>1000,'vat_bps'=>2200];
+        $this->postJson($url.'/invoice',['tax_cents'=>219]+$sale)->assertStatus(409);
+        $this->postJson($url.'/invoice',$sale)->assertOk()->assertJsonPath('data.tax_cents',220);
+        $this->postJson($url.'/invoice',['kind'=>'received','document'=>'B','net_cents'=>400]+$sale)
+            ->assertOk()->assertJsonPath('data.tax_cents',88);
+        $credit = ['kind'=>'credit','document'=>'C','source'=>'S','net_cents'=>100]+$sale;
+        $this->postJson($url.'/invoice',$credit)->assertOk();
+        $this->postJson($url.'/finance',$m)->assertOk()->assertJsonPath('data.tax_due_cents',110)
+            ->assertJsonCount(3,'data.tax_register');
+        $line = ['reference'=>'S','direction'=>'in','amount_cents'=>500];
+        $bank = $m+['statement'=>'M1','lines'=>[$line,
+            ['reference'=>'B','direction'=>'out','amount_cents'=>200]]];
+        $this->postJson($url.'/statement',['lines'=>[$line,['reference'=>'UNKNOWN']+$line]]+$bank)
+            ->assertStatus(409);
+        $this->assertDatabaseCount('sp01_bank_entries',0);
+        $this->postJson($url.'/statement',$bank)->assertOk()->assertJsonPath('data.receivable_cents',598)
+            ->assertJsonPath('data.payable_cents',288);
+        $this->postJson($url.'/statement',$bank)->assertOk();
+        $this->assertDatabaseCount('sp01_bank_entries',2);
+        $this->postJson($url.'/statement',['statement'=>'OVER','lines'=>[['amount_cents'=>599]+$line]]+$bank)
+            ->assertStatus(409);
+        $this->postJson($url.'/invoice',['document'=>'OVER','net_cents'=>500]+$credit)->assertStatus(409);
+        $this->postJson($url.'/statements',$m)->assertOk()->assertJsonPath('data.assets_cents',986)
+            ->assertJsonPath('data.liabilities_cents',486)->assertJsonPath('data.equity_cents',500)
+            ->assertJsonPath('data.result_cents',500);
+        $this->postJson($url.'/closePeriod',$m)->assertOk();
+        $this->postJson($url.'/statement',['statement'=>'LOCK']+$bank)->assertStatus(409);
+        $this->postJson($url.'/statement',$next+['statement'=>'APR','lines'=>[['amount_cents'=>598]+$line]])
+            ->assertOk()->assertJsonPath('data.receivable_cents',0);
+        $this->postJson($url.'/openItems',$m)->assertOk()->assertJsonPath('data.receivable_cents',598);
+        $this->postJson($url.'/statements',$next)->assertOk()->assertJsonPath('data.prior_result_cents',500)
+            ->assertJsonPath('data.result_cents',0);
+        $this->postJson($url.'/invoice',$next+['document'=>'HALF','net_cents'=>25]+$sale)
+            ->assertOk()->assertJsonPath('data.tax_cents',6);
+        $this->postJson($url.'/recovery')->assertOk()->assertJsonPath('data.tables',18);
+        $this->actingAs($this->actor($this->company('Another company'),'outsidebank',true));
+        $this->postJson($url.'/openItems',$m)->assertForbidden();
     }
 }

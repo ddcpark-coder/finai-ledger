@@ -13,7 +13,7 @@ final class FullRecovery
 {
     private const TABLES = [
         'lots','movements','journal','events','attempts','plans','work_documents',
-        'invoices','finance_entries','closed_periods',
+        'invoices','finance_entries','closed_periods','statements','bank_entries',
         'procurement','production_orders','serials','archives','document_notes','gl_lines',
     ];
 
@@ -174,6 +174,22 @@ final class FullRecovery
         $this->check($db->query('PRAGMA integrity_check')->fetchColumn() === 'ok');
         $entries = $db->prepare('SELECT debit,credit,amount_cents FROM sp01_finance_entries
             WHERE document=? AND period=? ORDER BY id');
+        $bank = $db->prepare('SELECT statement,reference,debit,credit,amount_cents
+            FROM sp01_bank_entries WHERE statement=? AND period=? ORDER BY id');
+        $count = 0;
+        foreach ($db->query('SELECT * FROM sp01_statements ORDER BY id',PDO::FETCH_OBJ) as $row) {
+            $payload = json_decode($row->snapshot,true,32,JSON_THROW_ON_ERROR);
+            $this->check($payload['statement'] === $row->statement && $payload['period'] === $row->period
+                && $payload['actor'] === $row->actor_id);
+            $bank->execute([$row->statement,$row->period]);
+            $lines = $bank->fetchAll(PDO::FETCH_ASSOC);
+            $this->check(count($lines) === count($payload['entries']));
+            foreach ($lines as $index=>$line) {
+                $this->check($line == $payload['entries'][$index]);
+                $count++;
+            }
+        }
+        $this->check($count === (int)$db->query('SELECT COUNT(*) FROM sp01_bank_entries')->fetchColumn());
         $periods = [];
         foreach ($db->query('SELECT * FROM sp01_invoices ORDER BY id',PDO::FETCH_OBJ) as $invoice) {
             $data = json_decode($invoice->snapshot,true,32,JSON_THROW_ON_ERROR);

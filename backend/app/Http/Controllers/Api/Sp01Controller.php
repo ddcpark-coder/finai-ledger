@@ -8,6 +8,8 @@ use App\Application\Sp01\MaterialPlan;
 use App\Application\Sp01\ProductionOrder;
 use App\Application\Sp01\GeneralLedger;
 use App\Application\Sp01\FinanceBook;
+use App\Application\Sp01\BankBook;
+use App\Application\Sp01\FinancialStatements;
 use Illuminate\Support\Facades\DB;
 use App\Application\Sp01\DocumentRegister;
 use App\Application\Sp01\FullRecovery;
@@ -31,14 +33,14 @@ final class Sp01Controller extends Controller
         $action = $request->route()->getName();
         try {
             CompanyWorkflowAccess::requirePermission($companyId, $actor,
-                in_array($action, ['sp01.report','sp01.reconcile','sp01.plan','sp01.reviewPlan','sp01.workDocument','sp01.order','sp01.traceSerial','sp01.procurement','sp01.ledger','sp01.restoreCheck','sp01.documents','sp01.document','sp01.trialBalance','sp01.postLedger','sp01.recovery','sp01.finance','sp01.closePeriod'], true) ? 'orders.read' : 'orders.write');
-            if (in_array($action,['sp01.postLedger','sp01.trialBalance','sp01.recovery','sp01.finance','sp01.closePeriod','sp01.invoice'],true)) {
+                in_array($action, ['sp01.report','sp01.reconcile','sp01.plan','sp01.reviewPlan','sp01.workDocument','sp01.order','sp01.traceSerial','sp01.procurement','sp01.ledger','sp01.restoreCheck','sp01.documents','sp01.document','sp01.trialBalance','sp01.postLedger','sp01.recovery','sp01.finance','sp01.closePeriod','sp01.openItems','sp01.statements'], true) ? 'orders.read' : 'orders.write');
+            if (in_array($action,['sp01.postLedger','sp01.trialBalance','sp01.recovery','sp01.finance','sp01.closePeriod','sp01.openItems','sp01.statements','sp01.invoice','sp01.statement'],true)) {
                 CompanyWorkflowAccess::requirePermission($companyId,$actor,'ledger.read');
             }
             if ($action === 'sp01.closePeriod') {
                 CompanyWorkflowAccess::requirePermission($companyId,$actor,'ledger.close_period');
             }
-            if (in_array($action,['sp01.postLedger','sp01.invoice'],true)) {
+            if (in_array($action,['sp01.postLedger','sp01.invoice','sp01.statement'],true)) {
                 CompanyWorkflowAccess::requirePermission($companyId,$actor,'ledger.post');
             }
         } catch (\DomainException) {
@@ -49,11 +51,16 @@ final class Sp01Controller extends Controller
             'lines'=>'required|array|min:1|max:30'];
         $period = ['required','string','regex:/\A[0-9]{4}-(0[1-9]|1[0-2])\z/'];
         $rules = match ($action) {
-            'sp01.finance','sp01.closePeriod' => ['period'=>$period],
+            'sp01.statement' => ['period'=>$period,'statement'=>$key,'lines'=>'required|array|min:1|max:100',
+                'lines.*'=>'required|array:reference,direction,amount_cents','lines.*.reference'=>$key,
+                'lines.*.direction'=>'required|string|in:in,out',
+                'lines.*.amount_cents'=>'required|integer|between:1,2000000000'],
+            'sp01.openItems','sp01.statements','sp01.finance','sp01.closePeriod' => ['period'=>$period],
             'sp01.invoice' => ['period'=>$period,'document'=>$key,
                 'kind'=>'required|string|in:issued,received,advance,credit',
                 'net_cents'=>'required|integer|between:1,1000000000',
-                'tax_cents'=>'required|integer|between:0,1000000000',
+                'tax_cents'=>'required_without:vat_bps|integer|between:0,1000000000',
+                'vat_bps'=>'required_without:tax_cents|integer|between:0,10000',
                 'source'=>['sometimes', ...$key],'advance'=>['sometimes', ...$key]],
             'sp01.documents' => ['q'=>['sometimes', ...$key],'after_id'=>'sometimes|integer|min:0'],
             'sp01.document' => ['document'=>$key],
@@ -98,12 +105,14 @@ final class Sp01Controller extends Controller
         if ($action !== 'sp01.webhook') {
             abort_if((bool) array_diff(array_keys($request->all()), array_keys($rules)), 422);
             $input = $request->validate($rules);
-            foreach (['net_cents','tax_cents','quantity', 'unit_cents','labor_cents','overhead_cents','external_cents'] as $field) {
+            foreach (['vat_bps','net_cents','tax_cents','quantity', 'unit_cents','labor_cents','overhead_cents','external_cents'] as $field) {
                 abort_if(isset($input[$field]) && !is_int($input[$field]), 422);
             }
         }
         try {
             $data = match ($action) {
+                'sp01.statement','sp01.openItems' => app(BankBook::class)->run($companyId,$actor,$input,$action),
+                'sp01.statements' => app(FinancialStatements::class)->report($companyId,$actor,$input['period']),
                 'sp01.invoice','sp01.finance' => app(FinanceBook::class)->run($companyId,$actor,$input,$action),
                 'sp01.closePeriod' => DB::transaction(function () use ($companyId,$actor,$input,$action) {
                     app(GeneralLedger::class)->run($companyId,$actor,false);
@@ -116,6 +125,7 @@ final class Sp01Controller extends Controller
                     if ($pending) {
                         throw new \DomainException('Pending journal.');
                     }
+                    app(FinancialStatements::class)->report($companyId,$actor,$input['period']);
                     return app(FinanceBook::class)->run($companyId,$actor,$input,$action);
                 }),
                 'sp01.documents','sp01.document','sp01.annotate' =>

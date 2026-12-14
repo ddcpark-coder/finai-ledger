@@ -53,3 +53,6 @@ Pomožna knjiga → preverjanje premikov → par knjižb po viru → bruto bilan
 
 ### SP01.8 • testni mesečni obračun
 Avans → izdani račun → dobropis. Prejeti računi → stroški. Pregled po osmih testnih kontih → uskladitev → zaprtje obdobja. Šifriran prenos 16 tabel SP01 in obnova v ločen SQLite. Ostajajo potrjen poslovni kontni načrt, davčni izračun, poenotenje poročanja z zalogami, hramba ključev in trajna obnova na napravi. Formalno 8/20.
+
+### SP01.9 • finančna evidenca in poravnave
+Stopnja → izračun DDV in register → račun → ujemanje po oznaki in smeri → delna ali celotna poravnava → odprte postavke in finančni izkazi. Šifrirani preizkus vključuje 18 tabel SP01. Odprti so plačilne datoteke dejanskih bank, zakonska davčna pravila, povezava poslovnih knjig in preizkus na napravah. Formalno 8/20.

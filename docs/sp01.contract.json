@@ -1,5 +1,5 @@
 {
-  "version": "1.7-draft",
+  "version": "1.8-draft",
   "clients": [
     "web",
     "windows",
@@ -248,7 +248,7 @@
     "document",
     "kind: issued|received|advance|credit",
     "net_cents",
-    "tax_cents",
+    "tax_cents or vat_bps (0..10000)",
     "source?",
     "advance?"
   ],
@@ -259,8 +259,19 @@
     "period"
   ],
   "portableRecovery": {
-    "tables": 16,
+    "tables": 18,
     "cipher": "XChaCha20-Poly1305",
     "target": "isolated SQLite"
-  }
+  },
+  "POST /statement": {
+    "period": "YYYY-MM",
+    "statement": "unique id",
+    "lines": "1..100 x {reference,direction:in|out,amount_cents}"
+  },
+  "POST /openItems": [
+    "period"
+  ],
+  "POST /statements": [
+    "period"
+  ]
 }
