@@ -165,6 +165,11 @@ final class StockLedger
                 throw new DomainException('Duplicate source or invalid quantity/amount.');
             }
 
+            if (($reserve || $issue) && (clone $docs)->where('kind','finish')
+                ->where('sku',$sku)->where('lot',$lot)->exists() &&
+                DB::table('sp01_serials')->where('company_id',$company)->where('lot',$lot)->exists()) {
+                throw new DomainException('Serialized stock requires individual tracking.');
+            }
             $lots = DB::table('sp01_lots')->where('company_id', $company)
                 ->where('sku', $sku)->where('lot', $lot);
             $stock = $lots->lockForUpdate()->first();

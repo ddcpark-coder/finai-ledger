@@ -44,3 +44,6 @@ Testna pot povezuje večnivojsko kosovnico, predlog nabave, sledljive izdaje LOT
 
 ### SP01.5 • proizvodni nalogi in prevzem
 Izdaja materiala → nalog z oznako kooperanta → neodvisna kontrola → prevzem po vrednostnih serijah → sledenje po serijski številki. Stroški se uskladijo v sintetičnem dnevniku. Izhodni LOT je na voljo za naslednjo kosovnico. Integracijska veja brez namestitve. Odprti so register in dokumenti kooperantov, izhodna sled serij pri prodaji, poslovna GL, uradni dokumenti, prenosna obnova in prevzem na napravah. Formalno 8/20.
+
+### SP01.6 • povezave med nabavo, prodajo in evidencami
+Dobavitelj → naročilo → delni prevzemi → zaloga. Kooperant → izdelava → serijska številka → prodaja → vračilo. Pomožna knjiga in posnetki zaključenih dokumentov imajo preverjanje obnove v pomnilniku. Za izdelke s serijskimi številkami je nadaljnja izdaja prek splošne rezervacije ali proizvodnje omejena do uvedbe izbire serije pri porabi. Odprti so poslovna GL, uradni DMS, zunanje naročanje, prenosna obnova in celoviti preizkusi platform. Formalno 8/20.

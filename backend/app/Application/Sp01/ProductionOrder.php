@@ -79,6 +79,9 @@ final class ProductionOrder
                     }
                     return $state;
                 }
+                if ($partner !== null && app(Procurement::class)->partner($company,$actor,$partner)['kind'] !== 'subcontractor') {
+                    throw new DomainException('Registered subcontractor required.');
+                }
                 $state = compact('company','document','sku','partner') + [
                     'issue_digest'=>$issueDigest,'units'=>$issue['units'],'material_cents'=>$issue['material_cents'],
                     'labor_cents'=>$issue['labor'],'overhead_cents'=>$issue['overhead'],

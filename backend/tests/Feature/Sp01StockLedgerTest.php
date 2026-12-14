@@ -166,7 +166,7 @@ final class Sp01StockLedgerTest extends TestCase
     public function test_completion_conserves_cost_and_supports_sales_and_reissue(): void
     {
         $this->artisan('migrate', [
-            '--path' => 'database/sp01/2026_12_13_000001_create_sp01_stock_ledger.php',
+            '--path' => 'database/sp01',
             '--force' => true,
         ])->run();
         config()->set('finai.synthetic_commerce_staging_enabled', true);

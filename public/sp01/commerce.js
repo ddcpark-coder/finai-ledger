@@ -10,11 +10,19 @@ let cursor = 0;
 let busy = false;
 
 function toggleSource() {
-  fields.lot.required = fields.channel.value === 'receive';
+  const receive = fields.channel.value === 'receive';
+  byId('serial').disabled = receive;
+  const serialized = !receive && !!byId('serial').value;
+  fields.lot.required = receive || (serialized && fields.channel.value !== 'rma');
+  if (fields.quantity) {
+    fields.quantity.max = serialized ? 1 : 10000;
+    if (serialized) fields.quantity.value = '1';
+  }
   fields.lot.parentElement.hidden = fields.lot.disabled = fields.channel.value === 'rma';
   fields.source_key.parentElement.hidden = fields.source_key.disabled = fields.channel.value !== 'rma';
 }
 fields.channel.onchange = toggleSource;
+byId('serial').oninput = toggleSource;
 toggleSource();
 
 async function call(path, body) {
@@ -58,6 +66,13 @@ function show(report, focusKey) {
     const summary = add(card, 'summary', [row.event_key, channels[row.channel],
       failed ? 'Neuspešno' : money(row.signed_cents)].join(' · '));
     add(card,'p',row.sku + ' · ' + row.quantity + ' × ' + money(row.unit_cents) + ' · Število poskusov ' + row.attempts);
+    if (row.serial) {
+      const trace = add(card,'button','Sled izdelka ' + row.serial);
+      trace.onclick = () => run('/traceSerial',{serial:row.serial});
+      if (Number.isSafeInteger(row.margin_cents)) {
+        add(card,'p','Strošek ' + money(row.cost_cents) + ' · marža ' + money(row.margin_cents));
+      }
+    }
     if (row.lot) add(card,'p','LOT · ' + row.lot);
     if (row.source_key) {
       const link = add(card,'a','Izvorna prodaja ' + row.source_key);
@@ -188,8 +203,8 @@ lookup.onsubmit = event => {
   run(event.submitter?.value || '/order',{document:documentKey.value});
 };
 documentKey.oninput = () => production.replaceChildren();
-function orderForm(title) {
-  const box = add(production,'form','');
+function orderForm(title, parent = production) {
+  const box = add(parent,'form','');
   box.autocomplete = 'off';
   const group = add(box,'fieldset','');
   add(group,'legend',title);
@@ -269,11 +284,105 @@ function showOrder(order) {
   }
   production.focus();
 }
+const procurement = byId('procurementResult');
+const journal = byId('journal');
+const purchaseKey = byId('purchaseKey');
+const procurementPaths = ['/partner','/purchaseOrder','/goodsReceipt','/procurement'];
+byId('partnerForm').onsubmit = event => {
+  event.preventDefault();
+  run('/partner',{partner:byId('partnerKey').value,kind:byId('partnerKind').value});
+};
+byId('purchaseLookup').onsubmit = event => {
+  event.preventDefault();
+  run(event.submitter?.value || '/procurement',{document:purchaseKey.value});
+};
+purchaseKey.oninput = () => procurement.replaceChildren();
+function purchaseForm(doc) {
+  purchaseKey.value = doc;
+  const {box,group} = orderForm('Novo naročilo · ' + doc,procurement);
+  const partner = codeField(group,'Šifra dobavitelja');
+  add(group,'button','Ustvari naročilo');
+  box.onsubmit = event => {
+    event.preventDefault();
+    run('/purchaseOrder',{document:doc,partner:partner.value});
+  };
+}
+function showPurchase(data) {
+  purchaseKey.value = data.document;
+  const status = {open:'Odprto',partial:'Delno prevzeto',received:'Prevzeto'};
+  add(procurement,'h3',data.document + ' · ' + status[data.status]);
+  add(procurement,'p',data.partner + ' · vrednost prevzemov ' + money(data.total_cents));
+  for (const row of data.lines) {
+    add(procurement,'p',row.sku + ' · naročeno ' + row.quantity + ' · prevzeto ' + row.received + ' · ostane ' + row.remaining);
+    if (!row.remaining) continue;
+    const {box,group} = orderForm('Prevzem · ' + row.sku,procurement);
+    const receipt = codeField(group,'Oznaka prevzema');
+    const lot = codeField(group,'Prevzeti LOT');
+    const qty = add(add(group,'label','Število kosov'),'input','');
+    Object.assign(qty,{type:'number',min:1,max:Math.min(row.remaining,10000),required:true});
+    const price = add(add(group,'label','Nabavna vrednost enote (centi EUR)'),'input','');
+    Object.assign(price,{type:'number',min:1,max:100000000,required:true});
+    add(group,'button','Potrdi prevzem ' + row.sku);
+    box.onsubmit = event => {
+      event.preventDefault();
+      run('/goodsReceipt',{document:data.document,receipt:receipt.value,sku:row.sku,
+        lot:lot.value,quantity:Number(qty.value),unit_cents:Number(price.value)});
+    };
+  }
+  for (const entry of data.receipts) {
+    add(procurement,'p',[entry.receipt,entry.sku,entry.lot,entry.quantity + ' × ' + money(entry.unit_cents),entry.source].join(' · '));
+  }
+}
+byId('ledger').onclick = () => run('/ledger');
+function showLedger(data) {
+  add(journal,'h3','Glavna knjiga');
+  add(journal,'strong','V breme ' + money(data.debit_cents) + ' · v dobro ' + money(data.credit_cents));
+  if (data.debit_cents !== data.credit_cents) add(journal,'p','Opozorilo · promet se ne ujema.');
+  const accounts = add(journal,'ul','');
+  for (const row of data.accounts) {
+    add(accounts,'li',row.account + ' · breme ' + money(row.debit_cents) + ' · dobro ' + money(row.credit_cents));
+  }
+  add(journal,'h4','Knjižbe po izvoru');
+  for (const row of data.sources) {
+    const card = add(journal,'details','');
+    add(card,'summary',row.source);
+    for (const entry of row.entries) {
+      add(card,'p','V breme ' + entry.debit + ' · v dobro ' + entry.credit + ' · ' + money(entry.amount_cents));
+    }
+  }
+  journal.focus();
+}
+function showSerialSales(data) {
+  if (!data.availability) return;
+  const sold = data.availability === 'sold';
+  add(production,'h4',sold ? 'Prodano' : 'Na zalogi');
+  add(production,'p','Neto prodaja ' + money(data.net_cents) + ' · strošek ' + money(data.cost_cents) + ' · marža ' + money(data.margin_cents));
+  for (const row of data.sales) {
+    add(production,'p',[row.event_key,channels[row.channel],row.source_key,money(row.signed_cents),
+      'strošek ' + money(row.cost_cents),'marža ' + money(row.margin_cents)].filter(Boolean).join(' · '));
+  }
+  const sale = data.sales.find(row => row.event_key === data.active_sale);
+  if (sold && !sale) return;
+  const button = add(production,'button',sold ? 'Pripravi vračilo izdelka' : 'Pripravi prodajo izdelka');
+  button.onclick = () => {
+    form.reset();
+    fields.channel.value = sold ? 'rma' : 'pos';
+    fields.sku.value = data.sku;
+    fields.lot.value = sold ? '' : data.lot;
+    fields.source_key.value = sold ? sale.event_key : '';
+    fields.unit_cents.value = sold ? sale.signed_cents : '';
+    byId('serial').value = data.serial;
+    toggleSource();
+    fields.event_key.focus();
+  };
+}
 async function run(path, body, after = cursor) {
   if (busy) return;
   clearPlan();
   production.replaceChildren();
-  byId('lookupFields').disabled = byId('planFields').disabled = busy = true;
+  procurement.replaceChildren();
+  journal.replaceChildren();
+  byId('procurementFields').disabled = byId('lookupFields').disabled = byId('planFields').disabled = busy = true;
   byId('refresh').disabled = form.querySelector('fieldset').disabled = true;
   byId('status').textContent = 'Povezovanje …';
   let receipt = '';
@@ -291,7 +400,7 @@ async function run(path, body, after = cursor) {
     companyId = company.id;
     byId('company').textContent = company.name + ' · ID ' + company.id;
     const api = '/api/companies/' + company.id + '/demo/sp01';
-    if (['/traceSerial','/plan','/savePlan','/purchase','/issue','/workDocument',...orderPaths].includes(path)) {
+    if (['/archive','/restoreCheck','/traceSerial','/plan','/savePlan','/purchase','/issue','/workDocument','/ledger',...procurementPaths,...orderPaths].includes(path)) {
       const result = await call(api + path, body);
       const current = await call('/api/me/active-company');
       if (current?.id !== company.id) {
@@ -302,10 +411,36 @@ async function run(path, body, after = cursor) {
         toggleSource();
         throw new Error('changed');
       }
+      if (path === '/archive' || path === '/restoreCheck') {
+        if (result.document !== body.document || (path === '/restoreCheck' && result.verified !== true)) throw new Error('document');
+        add(production,'h3',path === '/archive' ? 'Arhivirano · ' + result.document : 'Obnovitev preverjena · ' + result.document);
+        add(production,'p',path === '/archive' ? result.digest : 'Dokumenti · ' + result.documents + ' · knjižbe · ' + result.postings);
+        byId('status').textContent = 'Preverjanje zaključeno.';
+        production.focus();
+        return;
+      }
+      if (path === '/ledger') {
+        showLedger(result);
+        byId('status').textContent = 'Glavna knjiga osvežena.';
+        return;
+      }
+      if (procurementPaths.includes(path)) {
+        if (path === '/partner') {
+          add(procurement,'h3','Partner dodan · ' + result.partner);
+          byId('partnerForm').reset();
+        } else {
+          if (result.document !== body.document) throw new Error('document');
+          showPurchase(result);
+        }
+        procurement.focus();
+        byId('status').textContent = 'Podatki nabave osveženi.';
+        return;
+      }
       if (path === '/traceSerial') {
         if (result.serial !== body.serial.toUpperCase()) throw new Error('document');
         add(production,'h3','Sled izdelka · ' + result.serial);
         add(production,'p',result.document + ' · ' + result.sku + ' · ' + result.lot + ' · ' + money(result.unit_cents));
+        showSerialSales(result);
         add(production,'h4','Izvor materiala za nalog');
         for (const row of result.materials) add(production,'p',[row.sku,row.lot,row.source,row.quantity].join(' · '));
         for (const entry of result.history) if (entry.reference) add(production,'p',entry.reference + ' · ' + entry.status);
@@ -328,6 +463,7 @@ async function run(path, body, after = cursor) {
         const issued = path === '/issue' || result.kind === 'issue';
         showDocument(issued ? '/issue' : '/purchase',result);
         if (issued) startForm(result.document);
+        else purchaseForm(result.document);
       }
       byId('status').textContent = {
         '/plan':'Načrt pripravljen.', '/savePlan':'Načrt shranjen.',
@@ -352,6 +488,10 @@ async function run(path, body, after = cursor) {
     clearPlan();
     production.replaceChildren();
     documentKey.value = '';
+    purchaseKey.value = '';
+    byId('partnerForm').reset();
+    procurement.replaceChildren();
+    journal.replaceChildren();
     byId('workspace').hidden = true;
     byId('company').textContent = '';
     byId('items').replaceChildren();
@@ -359,11 +499,11 @@ async function run(path, body, after = cursor) {
     byId('net').textContent = '';
     const notices = {company:'Najprej izberite podjetje.',changed:'Podjetje se je spremenilo. Osvežite podatke.',
       401:'Prijavite se.',403:'Dostop zavrnjen.',404:'Preverite dostopnost testnega modula.',
-      409:orderPaths.includes(path) ? 'Preverite izdajo, stanje naloga in uporabnika kontrole.' : ['/savePlan','/purchase','/issue'].includes(path) ? 'Preverite oznako načrta in ponovno izračunajte potrebe.' : path === '/plan' ? 'Preverite oznake materialov in količine.' : path === '/reconcile' ? 'Zaloga in knjižbe se ne ujemajo. Preverite izvorne premike.' : 'Konflikt dogodka. Preverite ključ in podatke.',422:'Preverite vnesene podatke.',429:'Počakajte pred ponovnim poskusom.'};
+      409:procurementPaths.includes(path) ? 'Preverite dokument, partnerja in preostanek naročila.' : orderPaths.includes(path) ? 'Preverite izdajo, stanje naloga in uporabnika kontrole.' : ['/savePlan','/purchase','/issue'].includes(path) ? 'Preverite oznako načrta in ponovno izračunajte potrebe.' : path === '/plan' ? 'Preverite oznake materialov in količine.' : path === '/reconcile' ? 'Zaloga in knjižbe se ne ujemajo. Preverite izvorne premike.' : 'Konflikt dogodka. Preverite ključ in podatke.',422:'Preverite vnesene podatke.',429:'Počakajte pred ponovnim poskusom.'};
     byId('status').textContent = receipt + ' ' + (notices[error.message] || 'Preverite sejo in povezavo. Pred ponovitvijo osvežite stanje.');
     if (error.message === 'changed') { companyId = undefined; cursor = 0; }
   } finally {
-    byId('refresh').disabled = form.querySelector('fieldset').disabled = byId('lookupFields').disabled = byId('planFields').disabled = busy = false;
+    byId('refresh').disabled = form.querySelector('fieldset').disabled = byId('procurementFields').disabled = byId('lookupFields').disabled = byId('planFields').disabled = busy = false;
   }
 }
 form.onsubmit = event => {
@@ -372,6 +512,7 @@ form.onsubmit = event => {
   data.quantity = Number(data.quantity);
   data.unit_cents = Number(data.unit_cents);
   if (!data.lot) delete data.lot;
+  if (!data.serial) delete data.serial;
   if (data.channel === 'receive') {
     const {channel,event_key,...rest} = data;
     run('/receive',{source:event_key,...rest});

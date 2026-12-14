@@ -21,6 +21,7 @@
 <label>Ključ dogodka<input name="event_key" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64" required></label>
 <label>LOT (obvezen pri prevzemu)<input name="lot" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64"></label>
 <label>Artikel (SKU)<input name="sku" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64" required></label>
+<label>Serijska oznaka (za serijsko prodajo in vračilo)<input id="serial" name="serial" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64"></label>
 <label>Količina<input name="quantity" type="number" min="1" max="10000" required></label>
 <label>Cena enote (centi EUR)<input name="unit_cents" type="number" min="1" max="100000000" required></label>
 <label hidden>Ključ izvorne prodaje<input name="source_key" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64" required disabled></label>
@@ -29,6 +30,8 @@
 </fieldset>
 </form>
 <button type="button" id="reconcile">Preveri zalogo in knjižbe</button>
+<button type="button" id="ledger">Prikaži glavno knjigo</button>
+<div id="journal" tabindex="-1" aria-live="polite"></div>
 <h2>Načrtovanje materiala</h2>
 <form id="plan" autocomplete="off">
 <fieldset id="planFields">
@@ -43,6 +46,22 @@
 </fieldset>
 </form>
 <div id="planResult" tabindex="-1" aria-live="polite"></div>
+<h2>Nabava in prevzemi</h2>
+<fieldset id="procurementFields">
+<legend>Poslovni partnerji in naročila</legend>
+<form class="grid" autocomplete="off" id="partnerForm">
+<label>Šifra partnerja<input id="partnerKey" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64" required></label>
+<label>Vloga partnerja<select id="partnerKind"><option value="supplier">Dobavitelj</option><option value="subcontractor">Kooperant</option></select></label>
+<button>Dodaj partnerja</button>
+</form>
+<p>Za novo naročilo odprite osnutek nabave in izberite registriranega dobavitelja.</p>
+<form class="grid" autocomplete="off" id="purchaseLookup">
+<label>Nabavni dokument<input id="purchaseKey" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64" required></label>
+<button value="/workDocument">Prikaži osnutek</button>
+<button value="/procurement">Odpri nabavno naročilo</button>
+</form>
+</fieldset>
+<div id="procurementResult" tabindex="-1" aria-live="polite"></div>
 <h2>Proizvodni nalog</h2>
 <form id="lookup" autocomplete="off">
 <fieldset id="lookupFields">
@@ -52,6 +71,8 @@
 <label>Oznaka izdaje<input id="documentKey" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64" required></label>
 <button value="/workDocument">Prikaži izdajo</button>
 <button value="/order">Odpri nalog</button>
+<button value="/archive">Arhiviraj dokumente</button>
+<button value="/restoreCheck">Preveri obnovitev</button>
 </div>
 </fieldset>
 </form>
