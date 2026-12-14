@@ -1,5 +1,5 @@
 {
-  "version": "1.6-draft",
+  "version": "1.7-draft",
   "clients": [
     "web",
     "windows",
@@ -242,5 +242,25 @@
       "digest",
       "verified"
     ]
+  },
+  "POST /invoice": [
+    "period YYYY-MM",
+    "document",
+    "kind: issued|received|advance|credit",
+    "net_cents",
+    "tax_cents",
+    "source?",
+    "advance?"
+  ],
+  "POST /finance": [
+    "period"
+  ],
+  "POST /closePeriod": [
+    "period"
+  ],
+  "portableRecovery": {
+    "tables": 16,
+    "cipher": "XChaCha20-Poly1305",
+    "target": "isolated SQLite"
   }
 }
