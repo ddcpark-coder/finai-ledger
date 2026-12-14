@@ -35,7 +35,9 @@
 <fieldset id="financeFields">
 <legend>Testni dokumenti</legend>
 <label>Obračunsko obdobje (LLLL-MM)<input type="month" id="financePeriod" pattern="[0-9]{4}-(0[1-9]|1[0-2])" required></label>
-<p><button id="finance" type="button">Preglej obdobje</button></p>
+<p><button id="finance" type="button">Preglej obdobje</button>
+<button type="button" id="statements">Finančni izkazi</button>
+<button type="button" id="openItems">Odprte postavke</button></p>
 <form id="invoiceForm" autocomplete="off">
 <div class="grid">
 <label>Vrsta listine<select id="invoiceKind">
@@ -46,11 +48,20 @@
 </select></label>
 <label>Oznaka listine<input id="invoiceId" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64" required></label>
 <label>Osnova (centi EUR)<input id="invoiceNet" type="number" min="1" max="1000000000" required></label>
-<label>DDV (centi EUR)<input id="invoiceTax" type="number" min="0" max="1000000000" required></label>
+<label>Obračun DDV<select id="taxMode"><option value="manual">Ročni znesek</option><option value="auto">Izračun po stopnji</option></select></label>
+<label id="rateLabel" hidden>Stopnja DDV (%)<input type="number" id="vatRate" min="0" max="100" step="0.01" disabled required></label>
+<label id="taxLabel">DDV (centi EUR)<input id="invoiceTax" type="number" min="0" max="1000000000" required></label>
 <label id="creditLabel" hidden>Oznaka prvotnega računa<input id="creditSource" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64" disabled required></label>
 <label id="advanceLabel">Oznaka predplačila (neobvezno, uporabi celotno)<input id="advanceKey" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64"></label>
 <button>Knjiži testno listino</button>
 </div>
+</form>
+<h3>Uvoz testnega bančnega izpiska</h3>
+<form id="bankForm" autocomplete="off">
+<label>Oznaka izpiska<input id="bankKey" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64" required></label>
+<p id="bankHelp">Prilepite do 100 plačil, vsako v svoji vrstici brez glave. Ločite oznako računa, smer (in za priliv ali out za odliv) in znesek v centih s podpičjem. Primer <code>IS;in;427</code>.</p>
+<label>Vrstice izpiska<textarea id="bankLines" rows="3" aria-describedby="bankHelp" required></textarea></label>
+<button>Uvozi izpisek</button>
 </form>
 </fieldset>
 <div id="financeView" tabindex="-1" aria-live="polite"></div>

@@ -6,7 +6,7 @@ use App\Application\Integrations\CompanyWorkflowAccess;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 
-/** Synthetic EUR sales/purchase journal. Tax amounts are supplied, not inferred. */
+/** Synthetic EUR journal. Rates are explicit inputs, never statutory defaults. */
 final class FinanceBook
 {
     // Internal QA codes only. No statutory account mapping is implied.
@@ -39,13 +39,28 @@ final class FinanceBook
         $advance = isset($input['advance']) ? $this->code($input['advance']) : null;
         $net_cents = $input['net_cents'] ?? null;
         $tax_cents = $input['tax_cents'] ?? null;
+        $rate = $input['vat_bps'] ?? null;
+        if ($rate !== null) {
+            if (!is_int($rate) || $rate < 0 || $rate > 10000 ||
+                !is_int($net_cents) || $net_cents < 1 || $net_cents > 1000000000) {
+                throw new DomainException('Invalid VAT basis.');
+            }
+            // Positive magnitudes, rounded once per document before reversing credits.
+            $computed = intdiv($net_cents * $rate + 5000,10000);
+            if (array_key_exists('tax_cents',$input) && $computed !== $tax_cents) {
+                throw new DomainException('VAT amount differs from rate.');
+            }
+            $tax_cents = $computed;
+        }
         if (!in_array($kind,['issued','received','advance','credit'],true) ||
             !is_int($net_cents) || $net_cents < 1 || $net_cents > 1000000000 ||
             !is_int($tax_cents) || $tax_cents < 0 || $tax_cents > 1000000000 ||
             (($kind === 'credit') !== ($source !== null)) || ($advance !== null && $kind !== 'issued')) {
             throw new DomainException('Invalid invoice.');
         }
-        return compact('document','period','kind','net_cents','tax_cents','source','advance');
+        // Keep pre-rate snapshots byte-compatible during reconstruction.
+        return compact('document','period','kind','net_cents','tax_cents','source','advance')
+            + ($rate === null ? [] : ['vat_bps'=>$rate]);
     }
 
     private function build(array $data,array $prior,array &$remaining,array &$used): array
@@ -104,6 +119,53 @@ final class FinanceBook
             $used[$advance] = true;
         }
         return $data + ['gross_cents'=>$gross,'due_cents'=>$due,'entries'=>$entries];
+    }
+
+    private function taxRegister(array $items,array $accounts): array
+    {
+        $register = [];
+        foreach ($items as $item) {
+            $input = $output = 0;
+            foreach ($item['entries'] as $entry) {
+                $amount = $entry['amount_cents'];
+                if ($entry['debit'] === 'input_tax') {
+                    $input += $amount;
+                }
+                if ($entry['credit'] === 'input_tax') {
+                    $input -= $amount;
+                }
+                if ($entry['credit'] === 'output_tax') {
+                    $output += $amount;
+                }
+                if ($entry['debit'] === 'output_tax') {
+                    $output -= $amount;
+                }
+            }
+            $sign = $item['kind'] === 'credit' ? -1 : 1;
+            $register[] = [
+                'document'=>$item['document'],'kind'=>$item['kind'],'source'=>$item['source'],
+                'advance'=>$item['advance'],'vat_bps'=>$item['vat_bps'] ?? null,
+                'net_cents'=>$sign*$item['net_cents'],'tax_cents'=>$sign*$item['tax_cents'],
+                'output_tax_cents'=>$output,'input_tax_cents'=>$input,
+            ];
+        }
+        $inputTotal = array_sum(array_column($register,'input_tax_cents'));
+        $outputTotal = array_sum(array_column($register,'output_tax_cents'));
+        $chart = [];
+        foreach (self::CHART as $account=>[$code,$label]) {
+            $debit = $accounts[$account]['debit_cents'] ?? 0;
+            $credit = $accounts[$account]['credit_cents'] ?? 0;
+            $chart[$account] = compact('account','code','label') + [
+                'debit_cents'=>$debit,'credit_cents'=>$credit,'balance_cents'=>$debit-$credit,
+            ];
+        }
+        if ($inputTotal !== $chart['input_tax']['balance_cents'] ||
+            $outputTotal !== -$chart['output_tax']['balance_cents']) {
+            throw new DomainException('Tax register mismatch.');
+        }
+        return ['chart'=>array_values($chart),'tax_register'=>$register,
+            'output_tax_cents'=>$outputTotal,'input_tax_cents'=>$inputTotal,
+            'tax_due_cents'=>$outputTotal-$inputTotal];
     }
 
     public function run(int $company,int $actor,array $input,string $action): array
@@ -190,6 +252,17 @@ final class FinanceBook
                     throw new DomainException('Closed month or document conflict.');
                 }
                 $invoice = $this->build($request,$prior,$remaining,$used) + compact('company','actor');
+                if ($invoice['kind'] === 'credit') {
+                    $source = $invoice['source'];
+                    $original = $prior[$source];
+                    $allocated = $original['gross_cents'] - $original['due_cents'];
+                    $paid = (int)DB::table('sp01_bank_entries')->where('company_id',$company)
+                        ->where('reference',$source)->sum('amount_cents');
+                    // build already deducted the proposed credit and every prior credit.
+                    if ($paid < 0 || $paid + $allocated > array_sum($remaining[$source])) {
+                        throw new DomainException('Credit exceeds outstanding amount.');
+                    }
+                }
                 $snapshot = json_encode($invoice,JSON_THROW_ON_ERROR);
                 $identity = ['company_id'=>$company,'period'=>$period,'document'=>$document];
                 DB::table('sp01_invoices')->insert($identity + ['actor_id'=>$actor,'snapshot'=>$snapshot,
@@ -215,7 +288,8 @@ final class FinanceBook
                 [$code,$label] = self::CHART[$account];
                 $accounts[$account] += compact('code','label');
             }
-            return compact('period','closed','items') + ['accounts'=>array_values($accounts),
+            return compact('period','closed','items') + $this->taxRegister($items,$accounts)
+                + ['accounts'=>array_values($accounts),
                 'debit_cents'=>$debit,'credit_cents'=>$credit,'revenue_cents'=>$revenue,
                 'expense_cents'=>$expense,'result_cents'=>$revenue-$expense];
         });
