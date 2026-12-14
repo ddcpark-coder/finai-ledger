@@ -6,6 +6,9 @@ use App\Application\Integrations\CompanyWorkflowAccess;
 use App\Application\Sp01\CommerceEngine;
 use App\Application\Sp01\MaterialPlan;
 use App\Application\Sp01\ProductionOrder;
+use App\Application\Sp01\GeneralLedger;
+use App\Application\Sp01\DocumentRegister;
+use App\Application\Sp01\FullRecovery;
 use App\Application\Sp01\Procurement;
 use App\Application\Sp01\LedgerArchive;
 use App\Application\Sp01\SerialTrace;
@@ -26,7 +29,13 @@ final class Sp01Controller extends Controller
         $action = $request->route()->getName();
         try {
             CompanyWorkflowAccess::requirePermission($companyId, $actor,
-                in_array($action, ['sp01.report','sp01.reconcile','sp01.plan','sp01.reviewPlan','sp01.workDocument','sp01.order','sp01.traceSerial','sp01.procurement','sp01.ledger','sp01.restoreCheck'], true) ? 'orders.read' : 'orders.write');
+                in_array($action, ['sp01.report','sp01.reconcile','sp01.plan','sp01.reviewPlan','sp01.workDocument','sp01.order','sp01.traceSerial','sp01.procurement','sp01.ledger','sp01.restoreCheck','sp01.documents','sp01.document','sp01.trialBalance','sp01.postLedger','sp01.recovery'], true) ? 'orders.read' : 'orders.write');
+            if (in_array($action,['sp01.postLedger','sp01.trialBalance','sp01.recovery'],true)) {
+                CompanyWorkflowAccess::requirePermission($companyId,$actor,'ledger.read');
+            }
+            if ($action === 'sp01.postLedger') {
+                CompanyWorkflowAccess::requirePermission($companyId,$actor,'ledger.post');
+            }
         } catch (\DomainException) {
             abort(403);
         }
@@ -34,6 +43,11 @@ final class Sp01Controller extends Controller
         $bom = ['units'=>'required|integer|between:1,10000',
             'lines'=>'required|array|min:1|max:30'];
         $rules = match ($action) {
+            'sp01.documents' => ['q'=>['sometimes', ...$key],'after_id'=>'sometimes|integer|min:0'],
+            'sp01.document' => ['document'=>$key],
+            'sp01.annotate' => ['document'=>$key,'key'=>$key,'version'=>'required|integer|min:0',
+                'note'=>'required|string|max:500'],
+            'sp01.recovery','sp01.postLedger','sp01.trialBalance' => [],
             'sp01.partner' => ['partner'=>$key,'kind'=>'required|string|in:supplier,subcontractor'],
             'sp01.purchaseOrder' => ['document'=>$key,'partner'=>$key],
             'sp01.goodsReceipt' => ['document'=>$key,'receipt'=>$key,'sku'=>$key,'lot'=>$key,
@@ -78,6 +92,11 @@ final class Sp01Controller extends Controller
         }
         try {
             $data = match ($action) {
+                'sp01.documents','sp01.document','sp01.annotate' =>
+                    app(DocumentRegister::class)->run($companyId,$actor,$input,$action),
+                'sp01.recovery' => app(FullRecovery::class)->run($companyId,$actor),
+                'sp01.postLedger','sp01.trialBalance' =>
+                    app(GeneralLedger::class)->run($companyId,$actor,$action === 'sp01.postLedger'),
                 'sp01.ledger','sp01.archive','sp01.restoreCheck' =>
                     app(LedgerArchive::class)->run($companyId,$actor,$action,$input),
                 'sp01.partner','sp01.purchaseOrder','sp01.goodsReceipt','sp01.procurement' =>

@@ -1,5 +1,5 @@
 {
-  "version": "1.5-draft",
+  "version": "1.6-draft",
   "clients": [
     "web",
     "windows",
@@ -209,5 +209,38 @@
   "POST /restoreCheck": [
     "document"
   ],
-  "serialSale": "events with serial, lot, quantity=1; RMA requires same serial and source_key, omit lot"
+  "serialSale": "events with serial, lot, quantity=1; RMA requires same serial and source_key, omit lot",
+  "GET /trialBalance": [
+    "posted",
+    "pending",
+    "accounts",
+    "sources",
+    "debit_cents",
+    "credit_cents"
+  ],
+  "POST /postLedger": {
+    "input": {},
+    "permission": "ledger.post + ledger.read + orders.read"
+  },
+  "POST /documents": [
+    "q?",
+    "after_id?"
+  ],
+  "POST /document": [
+    "document"
+  ],
+  "POST /annotate": [
+    "document",
+    "version",
+    "key",
+    "note"
+  ],
+  "POST /recovery": {
+    "output": [
+      "tables",
+      "rows",
+      "digest",
+      "verified"
+    ]
+  }
 }

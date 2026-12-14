@@ -47,3 +47,6 @@ Izdaja materiala → nalog z oznako kooperanta → neodvisna kontrola → prevze
 
 ### SP01.6 • povezave med nabavo, prodajo in evidencami
 Dobavitelj → naročilo → delni prevzemi → zaloga. Kooperant → izdelava → serijska številka → prodaja → vračilo. Pomožna knjiga in posnetki zaključenih dokumentov imajo preverjanje obnove v pomnilniku. Za izdelke s serijskimi številkami je nadaljnja izdaja prek splošne rezervacije ali proizvodnje omejena do uvedbe izbire serije pri porabi. Odprti so poslovna GL, uradni DMS, zunanje naročanje, prenosna obnova in celoviti preizkusi platform. Formalno 8/20.
+
+### SP01.7 • testna glavna knjiga in dokumentni register
+Pomožna knjiga → preverjanje premikov → par knjižb po viru → bruto bilanca. Arhiv → različice opomb → kontrola verige. Obnova SP01 → neodvisna SQLite → primerjava vrstic, relacij in zneskov. Formalno 8/20. Preostajajo povezava s poslovnim kontnim načrtom in obdobji, uradni dokumenti, prenosna šifrirana obnova in integrirani E2E.
