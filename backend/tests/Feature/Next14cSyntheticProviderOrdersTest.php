@@ -730,4 +730,50 @@ final class Next14cSyntheticProviderOrdersTest extends TestCase
         $this->actingAs($this->actor($this->company('Foreign factory'),'outsidefactory',true));
         $this->postJson($url.'/traceSerial',['serial'=>'S1'])->assertForbidden();
     }
+
+    public function test_document_versions_gl_permissions_replay_and_recovery(): void
+    {
+        $this->artisan('migrate',['--path'=>'database/sp01','--force'=>true])->run();
+        $company = $this->company('Synthetic GL');
+        $url = '/api/companies/'.$company->id.'/demo/sp01';
+        $writer = $this->actor($company,'accounting',true);
+        $this->actingAs($writer);
+        $this->postJson($url.'/postLedger')->assertForbidden();
+        $role = DB::table('company_user')->where('user_id',$writer->id)->value('role_id');
+        foreach (['ledger.read','ledger.post'] as $name) {
+            $id = DB::table('permissions')->where('key',$name)->value('id') ?:
+                DB::table('permissions')->insertGetId(['key'=>$name,'name'=>$name]);
+            DB::table('permission_role')->insert(['role_id'=>$role,'permission_id'=>$id]);
+        }
+        $work = ['document'=>'BUY01'];
+        $bom = ['units'=>2,'lines'=>[['sku'=>'MAT','per_unit'=>3]]];
+        $digest = $this->postJson($url.'/plan',$bom)->assertOk()->json('data.digest');
+        $this->postJson($url.'/savePlan',$work+$bom+compact('digest'))->assertOk();
+        $this->postJson($url.'/purchase',$work)->assertOk();
+        $this->postJson($url.'/partner',['partner'=>'SUP','kind'=>'supplier'])->assertOk();
+        $this->postJson($url.'/purchaseOrder',$work+['partner'=>'SUP'])->assertOk();
+        $this->postJson($url.'/goodsReceipt',$work+['receipt'=>'A','sku'=>'MAT','lot'=>'L1',
+            'quantity'=>6,'unit_cents'=>137])->assertOk();
+        $this->getJson($url.'/trialBalance')->assertOk()->assertJsonPath('data.pending',1);
+        $this->postJson($url.'/postLedger')->assertOk()->assertJsonPath('data.new_pairs',1)
+            ->assertJsonPath('data.debit_cents',822)->assertJsonPath('data.credit_cents',822);
+        $this->postJson($url.'/postLedger')->assertOk()->assertJsonPath('data.new_pairs',0);
+        $this->assertDatabaseCount('sp01_gl_lines',2);
+        $this->postJson($url.'/archive',$work)->assertOk();
+        $this->postJson($url.'/documents',['q'=>'buy'])->assertOk()->assertJsonPath('data.items.0.document','BUY01');
+        $note = $work + ['version'=>0,'key'=>'QA1','note'=>'Preverjen prevzem'];
+        $this->postJson($url.'/annotate',$note)->assertOk()->assertJsonPath('data.version',1);
+        $this->postJson($url.'/annotate',$note)->assertOk()->assertJsonPath('data.version',1);
+        $this->postJson($url.'/annotate',['key'=>'QA2']+$note)->assertStatus(409);
+        $this->postJson($url.'/document',$work)->assertOk()->assertJsonPath('data.notes.0.note','Preverjen prevzem');
+        $hash = $this->postJson($url.'/recovery')->assertOk()->assertJsonPath('data.tables',13)
+            ->assertJsonPath('data.verified',true)->json('data.digest');
+        $this->postJson($url.'/recovery')->assertOk()->assertJsonPath('data.digest',$hash);
+        DB::table('sp01_gl_lines')->where('side','credit')->update(['amount_cents'=>821]);
+        $this->getJson($url.'/trialBalance')->assertStatus(409);
+        DB::table('sp01_gl_lines')->where('side','credit')->update(['amount_cents'=>822]);
+        DB::table('sp01_document_notes')->update(['note'=>'Sprememba']);
+        $this->postJson($url.'/document',$work)->assertStatus(409);
+        $this->postJson($url.'/recovery')->assertStatus(409);
+    }
 }

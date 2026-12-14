@@ -17,3 +17,4 @@ button:disabled{opacity:.6;cursor:wait}
 :focus-visible{outline:3px solid #ffae57;outline-offset:3px}
 #status,li{color:#ffcb90}
 output{display:inline-block;margin-left:.5rem}
+.snapshot{white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto}

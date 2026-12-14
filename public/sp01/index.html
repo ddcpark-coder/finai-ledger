@@ -31,7 +31,22 @@
 </form>
 <button type="button" id="reconcile">Preveri zalogo in knjižbe</button>
 <button type="button" id="ledger">Prikaži glavno knjigo</button>
+<h2>Preizkus knjiženja in obnove</h2>
+<div class="grid">
+<button id="trialBalance">Prikaži bruto bilanco</button>
+<button id="postLedger">Poknjiži čakajoče testne zapise</button>
+<button id="recovery">Preizkusi obnovo podatkov</button>
+</div>
 <div id="journal" tabindex="-1" aria-live="polite"></div>
+<h2>Dokumentni sistem</h2>
+<form id="searchDocs" autocomplete="off">
+<fieldset id="docFields" class="grid">
+<legend>Arhiv SP01</legend>
+<label>Del oznake dokumenta (neobvezno)<input id="docQuery" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64"></label>
+<button>Poišči dokumente</button>
+</fieldset>
+</form>
+<div id="docView" tabindex="-1" aria-live="polite"></div>
 <h2>Načrtovanje materiala</h2>
 <form id="plan" autocomplete="off">
 <fieldset id="planFields">

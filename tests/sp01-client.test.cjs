@@ -28,6 +28,7 @@ test('SP01 session, typed POS, retry, MRP, production and serials, source, tenan
       if (url === '/api/me/active-company') return send({id,name:'QA'});
       if (url === '/sanctum/csrf-cookie') return send(null);
       const base = '/api/companies/4/demo/sp01';
+      if (url === base + '/trialBalance') return send({debit_cents:0,credit_cents:0,pending:1,posted:0,accounts:[]});
       if (url === base + '/ledger') return send({debit_cents:50,credit_cents:50,
         accounts:[{account:'310',debit_cents:50,credit_cents:0}],
         sources:[{source:'GR:R',entries:[{debit:'310',credit:'220',amount_cents:50}]}]});
@@ -35,6 +36,10 @@ test('SP01 session, typed POS, retry, MRP, production and serials, source, tenan
       assert.equal(options.headers['X-XSRF-TOKEN'],'demo=');
       const data = JSON.parse(options.body);
       const preview = {...bom,items:[],complete,cost_cents:0,digest:'a'.repeat(64)};
+      if (url === base + '/postLedger') return send({debit_cents:50,credit_cents:50,pending:0,posted:1,accounts:[]});
+      if (url === base + '/recovery') return send({verified:true,tables:5,rows:17,digest:'f'.repeat(64)});
+      if (url === base + '/documents') return send({items:[{document:'D1',version:0}]});
+      if (url === base + '/document') return send({document:'D1',version:0,snapshot:{sku:'A'},notes:[]});
       if (url === base + '/procurement') return send({document:'D1',partner:'SUP',status:'partial',total_cents:50,
         lines:[{sku:'A',quantity:2,received:1,remaining:1}],
         receipts:[{receipt:'R',source:'GR:R',sku:'A',lot:'L1',quantity:1,unit_cents:50}]});
@@ -116,11 +121,21 @@ test('SP01 session, typed POS, retry, MRP, production and serials, source, tenan
   assert.match(slots.procurementResult.children.at(-1).textContent,/GR:R/);
   await slots.ledger.onclick();
   assert.match(slots.journal.children.at(-1).children[1].textContent,/V breme 310.*v dobro 220/);
+  await slots.trialBalance.onclick();
+  assert.match(slots.journal.children[1].textContent,/čaka 1/);
+  await slots.postLedger.onclick();
+  assert.match(slots.journal.children[1].textContent,/Poknjiženo 1/);
+  await slots.recovery.onclick();
+  assert.match(slots.journal.children[1].textContent,/vrstice · 17/);
+  await ctx.searchDocuments();
+  await slots.docView.children[1].onclick();
+  assert.equal(slots.docView.children[0].textContent,'D1 · različica 0');
   id++;
   await slots.refresh.onclick();
   assert.equal(slots.workspace.hidden,true);
   assert.equal(slots.production.children.length,0);
   assert.equal(slots.journal.children.length,0);
+  assert.equal(slots.docView.children.length,0);
   assert.equal(slots.purchaseKey.value,'');
   assert.equal(slots.documentKey.value,'');
   assert.equal(slots.planResult.children.length,0);

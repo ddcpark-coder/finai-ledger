@@ -12,6 +12,8 @@ const path = require('node:path');
     let complete = false;
     let preview;
     let actor = 1;
+    let posted = 0;
+    const archiveDoc = {id:1,document:'D2',version:0,digest:'f'.repeat(64),created_at:'2026-12-14',snapshot:{sku:'FG'},notes:[]};
     let order;
     const receipts = [];
     const sales = [];
@@ -27,6 +29,33 @@ const path = require('node:path');
       if (url === api+'/archive' || url === api+'/restoreCheck') {
         assert.deepEqual(req.postDataJSON(),{document:'D2'});
         return send({document:'D2',digest:'synthetic',verified:true,documents:3,postings:7});
+      }
+      if (url === api+'/documents') {
+        assert.deepEqual(req.postDataJSON(),{q:'D'});
+        return send({items:[archiveDoc],next_cursor:null});
+      }
+      if (url === api+'/document') {
+        assert.deepEqual(req.postDataJSON(),{document:'D2'});
+        return send(archiveDoc);
+      }
+      if (url === api+'/annotate') {
+        const input = req.postDataJSON();
+        assert.deepEqual(input,{document:'D2',version:0,key:'N1',note:'Pregledano'});
+        archiveDoc.version++;
+        archiveDoc.notes.push({...input,version:1,actor,created_at:'2026-12-14'});
+        return send(archiveDoc);
+      }
+      if (url === api+'/recovery') {
+        assert.deepEqual(req.postDataJSON(),{});
+        return send({verified:true,tables:4,rows:18,digest:'a'.repeat(64)});
+      }
+      if (url === api+'/postLedger' || url === api+'/trialBalance') {
+        if (url.endsWith('postLedger')) {
+          assert.deepEqual(req.postDataJSON(),{});
+          posted = 1;
+        } else assert.equal(req.method(),'GET');
+        return send({posted,pending:1-posted,debit_cents:posted*20,credit_cents:posted*20,
+          accounts:[{account:'310',debit_cents:posted*20,credit_cents:0},{account:'220',debit_cents:0,credit_cents:posted*20}]});
       }
       if (url === api+'/ledger') {
         assert.equal(req.method(),'GET');
@@ -233,6 +262,23 @@ const path = require('node:path');
     await page.getByText('Arhivirano · D2').waitFor();
     await page.getByText('Preveri obnovitev').click();
     await page.getByText('Obnovitev preverjena · D2').waitFor();
+    await page.getByText('Prikaži bruto bilanco').click();
+    await page.getByText('Poknjiženo 0 · čaka 1').waitFor();
+    await page.getByText('Poknjiži čakajoče testne zapise').click();
+    await page.getByText('Poknjiženo 1 · čaka 0').waitFor();
+    await page.getByText('Preizkusi obnovo podatkov').click();
+    await page.getByText('Tabele · 4 · vrstice · 18').waitFor();
+    await page.getByLabel('Del oznake dokumenta').fill('D');
+    await page.getByText('Poišči dokumente').click();
+    await page.getByText('D2 · različica 0').click();
+    await page.getByText('Izvorni dokument').click();
+    await page.locator('#docView pre').filter({hasText:'FG'}).waitFor();
+    await page.getByLabel('Enolični ključ opombe').fill('N1');
+    await page.getByLabel('Testna opomba').fill('Pregledano');
+    await page.getByText('Dodaj opombo').click();
+    await page.getByText('D2 · različica 1').waitFor();
+    await page.getByText('Pregledano',{exact:true}).waitFor();
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.setViewportSize({width:1366,height:768});
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     company++;
@@ -240,6 +286,8 @@ const path = require('node:path');
     await page.getByText(/Podjetje se je spremenilo/).waitFor();
     assert.equal(await page.locator('#planResult').textContent(),'');
     assert.equal(await page.locator('#production').textContent(),'');
+    assert.equal(await page.locator('#docView').textContent(),'');
+    assert.equal(await page.locator('#docQuery').inputValue(),'');
     assert.equal(await page.locator('#journal').textContent(),'');
     assert.equal(await page.locator('details').count(),0);
     console.log('SP01 UI synthetic HTTP fixture PASS');
