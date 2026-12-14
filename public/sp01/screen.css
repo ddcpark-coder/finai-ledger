@@ -18,3 +18,4 @@ button:disabled{opacity:.6;cursor:wait}
 #status,li{color:#ffcb90}
 output{display:inline-block;margin-left:.5rem}
 .snapshot{white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto}
+#financeView input[type=checkbox]{display:inline-block;width:1.25rem;height:1.25rem;vertical-align:middle;margin:.6rem}

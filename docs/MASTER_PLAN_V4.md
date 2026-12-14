@@ -50,3 +50,6 @@ Dobavitelj → naročilo → delni prevzemi → zaloga. Kooperant → izdelava �
 
 ### SP01.7 • testna glavna knjiga in dokumentni register
 Pomožna knjiga → preverjanje premikov → par knjižb po viru → bruto bilanca. Arhiv → različice opomb → kontrola verige. Obnova SP01 → neodvisna SQLite → primerjava vrstic, relacij in zneskov. Formalno 8/20. Preostajajo povezava s poslovnim kontnim načrtom in obdobji, uradni dokumenti, prenosna šifrirana obnova in integrirani E2E.
+
+### SP01.8 • testni mesečni obračun
+Avans → izdani račun → dobropis. Prejeti računi → stroški. Pregled po osmih testnih kontih → uskladitev → zaprtje obdobja. Šifriran prenos 16 tabel SP01 in obnova v ločen SQLite. Ostajajo potrjen poslovni kontni načrt, davčni izračun, poenotenje poročanja z zalogami, hramba ključev in trajna obnova na napravi. Formalno 8/20.

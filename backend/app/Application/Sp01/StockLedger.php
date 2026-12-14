@@ -66,6 +66,7 @@ final class StockLedger
         return DB::transaction(function () use ($companyId,$actorId,$document,$sku,
             $units,$material,$charges,$total) {
             $this->reconcile($companyId, $actorId);
+            $this->requireOpen($companyId);
             CompanyWorkflowAccess::requirePermission($companyId,$actorId,'orders.write');
             $docs = DB::table('sp01_movements')->where('company_id',$companyId);
             $issued = 0;
@@ -147,6 +148,9 @@ final class StockLedger
             $receipt = $action === 'receipt';
             $issue = $action === 'issue';
             $reserve = $action === 'reserve';
+            if (!$reserve) {
+                $this->requireOpen($company);
+            }
 
             if ($approval || $return) {
                 if (! $previous || $previous->source !== ($original ?? $source)
@@ -393,5 +397,13 @@ final class StockLedger
             return ['lots' => $lots->count(), 'movements' => $docs->count(),
                 'entries' => $entries->count()];
         });
+    }
+
+    private function requireOpen(int $company): void
+    {
+        if (DB::getSchemaBuilder()->hasTable('sp01_closed_periods') &&
+            FinanceBook::closed($company,now()->format('Y-m'))) {
+            throw new DomainException('Closed posting period.');
+        }
     }
 }

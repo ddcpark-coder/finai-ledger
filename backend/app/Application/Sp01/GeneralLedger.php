@@ -35,6 +35,9 @@ final class GeneralLedger
                     if ($existing->isNotEmpty()) {
                         throw new DomainException('Gap in posted journal.');
                     }
+                    if ($post && FinanceBook::closed($company,substr($entry->posted_at,0,7))) {
+                        throw new DomainException('Closed posting period.');
+                    }
                     if (!$post) {
                         $pending++;
                         continue;

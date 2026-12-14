@@ -13,6 +13,7 @@ final class FullRecovery
 {
     private const TABLES = [
         'lots','movements','journal','events','attempts','plans','work_documents',
+        'invoices','finance_entries','closed_periods',
         'procurement','production_orders','serials','archives','document_notes','gl_lines',
     ];
 
@@ -23,57 +24,122 @@ final class FullRecovery
         }
     }
 
-    public function run(int $company, int $actor): array
+    public static function newKey(): string
+    {
+        return sodium_crypto_aead_xchacha20poly1305_ietf_keygen();
+    }
+
+    private function authorize(int $company, int $actor): void
     {
         $this->check(app()->environment('local','testing') &&
             config('finai.synthetic_commerce_staging_enabled',false));
         CompanyWorkflowAccess::requirePermission($company,$actor,'orders.read');
+        CompanyWorkflowAccess::requirePermission($company,$actor,'ledger.read');
+    }
 
-        return DB::transaction(function () use ($company,$actor) {
+    public function run(int $company, int $actor): array
+    {
+        $key = self::newKey();
+        try {
+            return $this->restore($company,$actor,$key,$this->export($company,$actor,$key));
+        } finally {
+            sodium_memzero($key);
+        }
+    }
+
+    /** The caller keeps the raw 32-byte key separate from the portable package. */
+    public function export(int $company, int $actor, #[\SensitiveParameter] string $key): string
+    {
+        $this->authorize($company,$actor);
+        $this->check(strlen($key) === 32);
+        $plain = DB::transaction(function () use ($company,$actor) {
             DB::table('companies')->where('id',$company)->lockForUpdate()->first();
             app(GeneralLedger::class)->run($company,$actor,false);
-            $db = new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
-            $db->beginTransaction();
             $source = hash_init('sha256');
-            $target = hash_init('sha256');
-            $rows = 0;
+            $tables = [];
             foreach (self::TABLES as $name) {
                 $table = 'sp01_'.$name;
-                $fields = [];
-                $ddl = [];
+                $fields = $unique = $rows = [];
                 foreach (Schema::getColumns($table) as $column) {
-                    $key = $column['name'];
-                    $this->check(preg_match('/^[a-z_][a-z0-9_]*$/D',$key) === 1);
-                    $integer = str_contains(strtolower($column['type_name']),'int');
-                    $fields[$key] = $integer;
-                    $ddl[] = '"'.$key.'" '.($integer ? 'INTEGER' : 'TEXT').
-                        ($key === 'id' ? ' PRIMARY KEY' : ($column['nullable'] ? '' : ' NOT NULL'));
+                    $fields[$column['name']] = [
+                        str_contains(strtolower($column['type_name']),'int'),(bool)$column['nullable'],
+                    ];
                 }
-                $this->check(isset($fields['company_id'],$fields['id']));
                 foreach (Schema::getIndexes($table) as $index) {
                     if ($index['unique'] && !$index['primary']) {
-                        $this->check(!array_diff($index['columns'],array_keys($fields)));
-                        $ddl[] = 'UNIQUE ("'.implode('","',$index['columns']).'")';
+                        $unique[] = $index['columns'];
                     }
                 }
-                $db->exec("CREATE TABLE $table (".implode(',',$ddl).') STRICT');
-                $insert = $db->prepare("INSERT INTO $table VALUES (".
-                    implode(',',array_fill(0,count($fields),'?')).')');
                 hash_update($source,$table);
-                hash_update($target,$table);
                 foreach (DB::table($table)->where('company_id',$company)->orderBy('id')
                     ->lockForUpdate()->cursor() as $row) {
                     $values = [];
-                    foreach ($fields as $key=>$integer) {
-                        $value = $row->$key;
+                    foreach ($fields as $column=>[$integer]) {
+                        $value = $row->$column;
                         if ($integer && $value !== null) {
                             $this->check((string)(int)$value === (string)$value);
                             $value = (int)$value;
                         }
                         $values[] = $value;
                     }
-                    $insert->execute($values);
+                    $rows[] = $values;
                     hash_update($source,json_encode($values,JSON_THROW_ON_ERROR));
+                }
+                $tables[$name] = compact('fields','unique','rows');
+            }
+            $digest = hash_final($source);
+            return json_encode(compact('company','tables','digest'),JSON_THROW_ON_ERROR);
+        });
+        try {
+            $nonce = random_bytes(24);
+            return base64_encode($nonce.sodium_crypto_aead_xchacha20poly1305_ietf_encrypt(
+                $plain,'FinAI:SP01:v1:'.$company,$nonce,$key));
+        } finally {
+            sodium_memzero($plain);
+        }
+    }
+
+    public function restore(int $company, int $actor, #[\SensitiveParameter] string $key,
+        #[\SensitiveParameter] string $ciphertext): array
+    {
+        $this->authorize($company,$actor);
+        $raw = base64_decode($ciphertext,true);
+        $this->check(strlen($key) === 32 && $raw !== false && strlen($raw) > 40 &&
+            base64_encode($raw) === $ciphertext);
+        $plain = sodium_crypto_aead_xchacha20poly1305_ietf_decrypt(substr($raw,24),
+            'FinAI:SP01:v1:'.$company,substr($raw,0,24),$key);
+        $this->check($plain !== false);
+        try {
+            $data = json_decode($plain,true,32,JSON_THROW_ON_ERROR);
+            $this->check($data['company'] === $company && array_keys($data['tables']) === self::TABLES);
+            $db = new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+            $db->exec('PRAGMA temp_store=MEMORY');
+            $db->beginTransaction();
+            $target = hash_init('sha256');
+            $rows = 0;
+            foreach (self::TABLES as $name) {
+                $table = 'sp01_'.$name;
+                $schema = $data['tables'][$name];
+                $fields = $schema['fields'];
+                $ddl = [];
+                // Never execute SQL supplied by a package, even after authentication.
+                foreach ($fields as $column=>[$integer,$nullable]) {
+                    $this->check(preg_match('/^[a-z_][a-z0-9_]*$/D',$column) === 1);
+                    $ddl[] = '"'.$column.'" '.($integer ? 'INTEGER' : 'TEXT').
+                        ($column === 'id' ? ' PRIMARY KEY' : ($nullable ? '' : ' NOT NULL'));
+                }
+                $this->check(isset($fields['company_id'],$fields['id']));
+                foreach ($schema['unique'] as $columns) {
+                    $this->check(!array_diff($columns,array_keys($fields)));
+                    $ddl[] = 'UNIQUE ("'.implode('","',$columns).'")';
+                }
+                $db->exec("CREATE TABLE $table (".implode(',',$ddl).') STRICT');
+                $insert = $db->prepare("INSERT INTO $table VALUES (".
+                    implode(',',array_fill(0,count($fields),'?')).')');
+                hash_update($target,$table);
+                foreach ($schema['rows'] as $values) {
+                    $this->check(count($values) === count($fields));
+                    $insert->execute($values);
                     $rows++;
                 }
                 foreach ($db->query("SELECT * FROM $table ORDER BY id",PDO::FETCH_ASSOC) as $row) {
@@ -91,17 +157,41 @@ final class FullRecovery
                     }
                 }
             }
-            $digest = hash_final($source);
-            $this->check(hash_equals($digest,hash_final($target)));
+            $digest = hash_final($target);
+            $this->check(hash_equals($data['digest'],$digest));
             $this->validate($db);
             $db->commit();
             return ['tables'=>count(self::TABLES),'rows'=>$rows,'digest'=>$digest,'verified'=>true];
-        });
+        } catch (\Throwable) {
+            throw new DomainException('Synthetic recovery verification failed.');
+        } finally {
+            sodium_memzero($plain);
+        }
     }
 
     private function validate(PDO $db): void
     {
         $this->check($db->query('PRAGMA integrity_check')->fetchColumn() === 'ok');
+        $entries = $db->prepare('SELECT debit,credit,amount_cents FROM sp01_finance_entries
+            WHERE document=? AND period=? ORDER BY id');
+        $periods = [];
+        foreach ($db->query('SELECT * FROM sp01_invoices ORDER BY id',PDO::FETCH_OBJ) as $invoice) {
+            $data = json_decode($invoice->snapshot,true,32,JSON_THROW_ON_ERROR);
+            $this->check($data['period'] === $invoice->period && $data['actor'] === $invoice->actor_id);
+            $entries->execute([$invoice->document,$invoice->period]);
+            $actual = $entries->fetchAll(PDO::FETCH_ASSOC);
+            $this->check(count($actual) === count($data['entries']));
+            foreach ($actual as $index=>$line) {
+                $expected = $data['entries'][$index];
+                $this->check($line['debit'] === $expected['debit'] &&
+                    $line['credit'] === $expected['credit'] && $line['amount_cents'] === $expected['amount_cents']);
+            }
+            $periods[$invoice->period][] = $invoice->digest;
+        }
+        foreach ($db->query('SELECT * FROM sp01_closed_periods',PDO::FETCH_OBJ) as $closed) {
+            $this->check(hash_equals($closed->digest,hash('sha256',
+                json_encode($periods[$closed->period] ?? [],JSON_THROW_ON_ERROR))));
+        }
         $notes = $db->prepare('SELECT * FROM sp01_document_notes WHERE archive_id=? ORDER BY version');
         foreach ($db->query('SELECT * FROM sp01_archives',PDO::FETCH_OBJ) as $archive) {
             $notes->execute([$archive->id]);
@@ -117,6 +207,7 @@ final class FullRecovery
             $this->check($head === $archive->note_head && $version === $archive->note_version);
         }
         foreach ([
+            "sp01_finance_entries e LEFT JOIN sp01_invoices i USING(document,period) WHERE i.id IS NULL",
             "sp01_document_notes n LEFT JOIN sp01_archives a ON n.archive_id=a.id WHERE a.id IS NULL",
             "sp01_work_documents w LEFT JOIN sp01_plans p USING(document) WHERE p.id IS NULL",
             "sp01_production_orders p LEFT JOIN sp01_work_documents w USING(document) WHERE w.id IS NULL",

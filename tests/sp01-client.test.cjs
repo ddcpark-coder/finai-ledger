@@ -36,6 +36,12 @@ test('SP01 session, typed POS, retry, MRP, production and serials, source, tenan
       assert.equal(options.headers['X-XSRF-TOKEN'],'demo=');
       const data = JSON.parse(options.body);
       const preview = {...bom,items:[],complete,cost_cents:0,digest:'a'.repeat(64)};
+      if (url === base + '/invoice') {
+        assert.deepEqual(data,{period:'2026-12',document:'IS',kind:'issued',advance:'AD',net_cents:500,tax_cents:110});
+        return send({...data,gross_cents:610,due_cents:488,entries:[]});
+      }
+      if (url === base + '/closePeriod') return send({...data,closed:true,items:[],accounts:[],
+        revenue_cents:500,expense_cents:200,result_cents:300,debit_cents:610,credit_cents:610});
       if (url === base + '/postLedger') return send({debit_cents:50,credit_cents:50,pending:0,posted:1,accounts:[]});
       if (url === base + '/recovery') return send({verified:true,tables:5,rows:17,digest:'f'.repeat(64)});
       if (url === base + '/documents') return send({items:[{document:'D1',version:0}]});
@@ -130,12 +136,26 @@ test('SP01 session, typed POS, retry, MRP, production and serials, source, tenan
   await ctx.searchDocuments();
   await slots.docView.children[1].onclick();
   assert.equal(slots.docView.children[0].textContent,'D1 · različica 0');
+  slots.financePeriod.value = '2026-12';
+  slots.financePeriod.reportValidity = () => true;
+  slots.invoiceKind.value = 'issued';
+  getElementById('invoiceId').value = 'IS';
+  getElementById('invoiceNet').value = '500';
+  getElementById('invoiceTax').value = '110';
+  slots.advanceKey.value = 'AD';
+  slots.invoiceForm.onsubmit({preventDefault(){}});
+  await flush();
+  assert.match(slots.financeView.children[0].children[1].textContent,/za plačilo 4,88/);
+  await ctx.run('/closePeriod',{period:'2026-12'});
+  assert.equal(slots.financeView.children[0].textContent,'2026-12 · zaključeno');
   id++;
   await slots.refresh.onclick();
   assert.equal(slots.workspace.hidden,true);
   assert.equal(slots.production.children.length,0);
   assert.equal(slots.journal.children.length,0);
   assert.equal(slots.docView.children.length,0);
+  assert.equal(slots.financeView.children.length,0);
+  assert.equal(slots.financePeriod.value,'');
   assert.equal(slots.purchaseKey.value,'');
   assert.equal(slots.documentKey.value,'');
   assert.equal(slots.planResult.children.length,0);
