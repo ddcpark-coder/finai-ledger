@@ -2,6 +2,7 @@ const {test,expect}=require("@playwright/test");
 
 async function signSynthetic(page){
  const canvas=page.getByLabel("Površina za demonstracijski podpis");
+ await expect(canvas).toBeVisible();
  const box=await canvas.boundingBox();
  expect(box).toBeTruthy();
  if(page.viewportSize().width<=480){
@@ -145,6 +146,10 @@ test('SP02 offline paid work with signed delivery, image, duplicate rejection an
   await expect(panel).toContainText('50,00');
   await expect(panel.getByAltText('Zajeta testna listina')).toBeVisible();
   await page.getByLabel('Podjetje',{exact:true}).selectOption('2');
+  await expect(panel).toHaveCount(1);
+  await expect(panel.getByLabel('Oznaka naloga')).toHaveValue('');
+  await expect(panel.getByAltText('Zajeta testna listina')).toHaveCount(0);
+  await expect(panel).not.toContainText('Dokazilo na nalogu');
   await identify();
   await panel.getByRole('button',{name:'Odpri lokalni nalog'}).click();
   await expect(notice).toContainText('Preverite oznako');

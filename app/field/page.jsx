@@ -539,7 +539,7 @@ export default function FieldDemo(){
     po izklopu omrežja in ponovnem odprtju aplikacije. Diagnostično
     poročilo ne vsebuje podpisov, lokalnih gesel ali identifikatorjev dokazil.</p>
   </section>
-  <PaidWork key={companyId} company={companyId} proof={proof}/>
+  <PaidWork key={"work-"+companyId} company={companyId} proof={proof}/>
   <OfflinePurchaseReview/>
         <OfflineAdvanceReview/>
         <OfflineProductionReview/>
