@@ -1,6 +1,8 @@
 const { chromium } = require('playwright-core');
 const { execFileSync } = require('node:child_process');
 const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
 const password = require('node:crypto').randomBytes(32).toString('hex');
 const expected = require('./fixtures/sp02-paid-sale.json').expected;
 const base = 'http://127.0.0.1:8765';
@@ -69,6 +71,56 @@ const base = 'http://127.0.0.1:8765';
     }));
     assert.deepEqual(results.map(r=>r.new_journals).sort(),[0,5]);
     assert.deepEqual(results[0].journals,results[1].journals);
+    const dir=path.join(process.env.RUNNER_TEMP,'sp02-evidence');
+    await fs.mkdir(dir,{recursive:true});
+    await Promise.all(pages.map(async (page,index)=>{
+      const width=page.viewportSize().width;
+      const panel=page.locator('#integratedReport');
+      const buttons=panel.locator('.kpis button');
+      const detail=panel.locator('#metricSources');
+      assert.equal(await buttons.count(),9);
+      assert.match(await panel.innerText(),/Prilivi 183,00.*odlivi 122,00.*razlika 61,00/);
+      assert.match(await panel.innerText(),/stanje znašalo 61,00/);
+      assert.equal(await page.evaluate(data=>{
+        data.tax_due_cents+=1;
+        try { reconcileMetrics(data); } catch (e) { return e.message==='document'; }
+        return false;
+      },results[index]),true);
+      for (let i=0;i<9;i++) {
+        await buttons.nth(i).press('Enter');
+        assert.equal(await detail.locator('h4:focus').count(),1);
+        assert.equal(await detail.locator('li').count()>0,true);
+        assert.match(await detail.innerText(),/temeljnica/);
+        if (i===4) assert.match(await detail.innerText(),/183,00/);
+        if (i===8) assert.match(await detail.innerText(),/22,00/);
+        await page.keyboard.press('Escape');
+        assert.equal(await detail.isHidden(),true);
+        assert.equal(await buttons.nth(i).evaluate(b=>document.activeElement===b),true);
+      }
+      await page.addScriptTag({path:require.resolve('axe-core/axe.min.js')});
+      for (const theme of ['Temna','Svetla']) {
+        const prefs=panel.locator('summary').first();
+        await prefs.click();
+        await page.getByLabel('Tema',{exact:true}).selectOption({label:theme});
+        await prefs.click();
+        await buttons.nth(index ? 8 : 4).press('Enter');
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+        assert.equal(await page.locator('body').getAttribute('data-theme'),theme);
+        const scan=await page.evaluate(async ()=>{
+          const r=await window.axe.run(document.querySelector('#unified'),{
+            runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}});
+          return {passes:r.passes.length,incomplete:r.incomplete.map(x=>x.id),
+            violations:r.violations.map(v=>[v.id,v.nodes.map(n=>n.target)])};
+        });
+        console.log(width,theme,JSON.stringify(scan));
+        assert.ok(scan.passes>0);
+        assert.deepEqual(scan.violations,[]);
+        const file=path.join(dir,width+'-'+theme);
+        await fs.writeFile(file+'.json',JSON.stringify(scan,null,2));
+        await panel.screenshot({path:file+'.png',animations:'disabled'});
+        await detail.locator('button').click();
+      }
+    }));
     const page=pages[0];
     await page.locator('#integratedReport input[type=checkbox]').check();
     await page.getByRole('button',{name:'Zakleni obdobje'}).click();
