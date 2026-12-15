@@ -609,6 +609,7 @@ function configureView(user,company) {
   }
   for (const [name,[label,...choices]] of Object.entries(options)) {
     const select = selects[name] = add(add(prefs,'label',label),'select','');
+    select.setAttribute('aria-label',label);
     for (const value of choices) add(select,'option',value).value = value;
     select.value = choices.includes(saved[name]) ? saved[name] : choices[0];
     select.onchange = update;

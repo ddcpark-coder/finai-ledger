@@ -2,6 +2,7 @@ const { chromium } = require('playwright-core');
 const { execFileSync } = require('node:child_process');
 const assert = require('node:assert/strict');
 const password = require('node:crypto').randomBytes(32).toString('hex');
+const expected = require('./fixtures/sp02-paid-sale.json').expected;
 const base = 'http://127.0.0.1:8765';
 (async()=>{
   const {c,period} = JSON.parse(execFileSync('php',[__dirname+'/sp02-seed.php'],{input:password,encoding:'utf8'}));
@@ -45,6 +46,7 @@ const base = 'http://127.0.0.1:8765';
       const r=await response;
       assert.equal(r.status(),200);
       const {data}=await r.json();
+      for (const [field,value] of Object.entries(expected)) if (field!=='purchase_cents') assert.equal(data[field],value,field);
       assert.deepEqual([data.result_cents,data.net_cash_cents,data.tax_due_cents,data.assets.inventory],[5000,6100,1100,0]);
       await page.getByText('Knjiženo · '+period).waitFor();
       return data;
