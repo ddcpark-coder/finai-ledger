@@ -44,7 +44,7 @@ final class Sp02IntegratedJournalTest extends TestCase
         $u=User::create(['name'=>$login,'email'=>$login.'@example.test','password'=>bin2hex(random_bytes(24)),'active'=>true]);
         $u->markEmailAsVerified();
         $role=DB::table('roles')->insertGetId(['key'=>'sp02-'.$u->id,'name'=>$login,'system'=>true]);
-        foreach (array_merge($extra,['orders.read','orders.write','ledger.read'],$post?['ledger.post','ledger.close_period']:[]) as $key) {
+        foreach (array_merge($extra,['orders.read','orders.write','ledger.read'],$post?['ledger.post','ledger.close_period','backup.restore']:[]) as $key) {
             $pid=DB::table('permissions')->where('key',$key)->value('id') ??
                 DB::table('permissions')->insertGetId(compact('key')+['name'=>$key]);
             DB::table('permission_role')->insert(['role_id'=>$role,'permission_id'=>$pid]);
@@ -77,6 +77,58 @@ final class Sp02IntegratedJournalTest extends TestCase
     private function commitBatch(array $links=[],?string $digest=null,bool $close=false): array
     {
         return app(UnifiedJournal::class)->run($this->c,$this->a,$this->m,$links,$digest ?? $this->preview($links)['digest'],$close);
+    }
+
+    private function portable(array $expected): void
+    {
+        $service=app(\App\Application\Sp01\IntegratedRecovery::class);
+        $c=$this->c; $a=$this->a; $key=FullRecovery::newKey();
+        self::assertSame(':memory:',DB::connection()->getDatabaseName());
+        $package=$service->export($c,$a,$this->m,$key);
+        $this->denied(fn()=>$service->restore($c,$a,$key,$package));
+        // Recreate only the trusted test schema and a fresh authority context, never DDL from the package.
+        $schema=DB::select("SELECT sql FROM sqlite_master WHERE type IN ('table','index') ".
+            "AND name NOT LIKE 'sqlite_%' AND sql IS NOT NULL ORDER BY type DESC, rowid");
+        $acl=[];
+        foreach (['companies','users','roles','permissions','permission_role','company_user'] as $name) {
+            $acl[$name]=DB::table($name)->get()->map(fn($row)=>(array)$row)->all();
+        }
+        foreach ($acl['users'] as &$user) {
+            $user['password']=bin2hex(random_bytes(24));
+            $user['two_factor_secret']=$user['two_factor_recovery_codes']=$user['remember_token']=null;
+        }
+        unset($user);
+        $source=DB::connection()->getPdo();
+        DB::purge('sqlite');
+        $target=DB::connection()->getPdo();
+        self::assertNotSame($source,$target);
+        foreach ($schema as $ddl) $target->exec($ddl->sql);
+        foreach ($acl as $name=>$rows) DB::table($name)->insert($rows);
+        $this->assertDatabaseCount('journals',0);
+        $bad=$package;
+        $bad[67]=$bad[67]==='A'?'B':'A';
+        $this->denied(fn()=>$service->restore($c,$a,FullRecovery::newKey(),$package));
+        $this->denied(fn()=>$service->restore($c,$a,$key,$bad));
+        $this->denied(fn()=>$service->restore($c+1,$a,$key,$package));
+        $this->assertDatabaseCount('sp02_postings',0);
+        // Induce a fault after the source invoices, ledger and journal rows have been loaded.
+        $target->exec("CREATE TRIGGER stop_restore BEFORE INSERT ON sp02_postings ".
+            "BEGIN SELECT RAISE(ABORT,'rollback rehearsal'); END");
+        $this->denied(fn()=>$service->restore($c,$a,$key,$package));
+        $this->assertDatabaseCount('journals',0);
+        $this->assertDatabaseCount('sp01_invoices',0);
+        $target->exec('DROP TRIGGER stop_restore');
+        $proof=$service->restore($c,$a,$key,$package);
+        sodium_memzero($key);
+        self::assertTrue($proof['verified']);
+        self::assertGreaterThanOrEqual(26,$proof['tables']);
+        self::assertSame($expected['digest'],$proof['digest']);
+        self::assertSame($expected['journals'],$proof['journals']);
+        self::assertSame($expected['open_items'],$proof['items']);
+        self::assertSame($expected['tax_due_cents'],$proof['tax']);
+        self::assertSame($expected['closed'],$proof['closed']);
+        self::assertSame($expected['debit_cents'],$proof['credit']);
+        self::assertSame($expected['result_cents'],$proof['result']);
     }
 
     private function manufacture(): void
@@ -166,7 +218,7 @@ final class Sp02IntegratedJournalTest extends TestCase
         self::assertSame(2,DB::table('audit_logs')->where('event_type','journal.reversed')->count());
         self::assertSame(0,$this->commitBatch()['new_journals']);
         $this->reopen($return['digest']);
-        $this->assertTrue(app(FullRecovery::class)->run($c,$a)['verified']);
+        $this->portable($return);
         DB::table('journal_entries')->where('journal_id',$posted['journals']['invoice:S'])->where('line_no',1)->update(['debit'=>200]);
         $this->denied(fn()=>$this->commitBatch());
     }
@@ -220,6 +272,7 @@ final class Sp02IntegratedJournalTest extends TestCase
         $this->assertDatabaseHas('open_items',['reference'=>'SP02:P','status'=>'closed']);
         $this->postJson($path.'unifiedClose',$request+compact('digest'))->assertOk()->assertJsonPath('data.closed',true);
         $this->assertDatabaseHas('accounting_periods',['status'=>'locked']);
+        $this->portable($this->commitBatch());
         $this->denied(fn()=>$this->invoice('LATE','issued',100));
         self::assertSame(0,$this->commitBatch()['new_journals']);
     }
@@ -319,6 +372,7 @@ final class Sp02IntegratedJournalTest extends TestCase
         self::assertSame(581,$posted['assets']['inventory']);
         self::assertSame($posted['credit_cents'],$posted['debit_cents']);
         self::assertSame(0,$this->commitBatch()['new_journals']);
+        $this->portable($posted);
         $dir=realpath(sys_get_temp_dir()).'/finai-crm-qa-'.bin2hex(random_bytes(16));
         self::assertTrue(mkdir($dir,0700));
         $file=$dir.'/ledger.sqlite';
@@ -422,6 +476,7 @@ final class Sp02IntegratedJournalTest extends TestCase
         self::assertSame(0,$final['result_cents']);
         self::assertSame(330,$final['assets']['inventory']);
         self::assertSame(0,$this->commitBatch()['new_journals']);
+        $this->portable($final);
         DB::table('audit_logs')->where('event_type','sp02.shop_verified')->delete();
         $this->denied(fn()=>$this->preview());
     }
