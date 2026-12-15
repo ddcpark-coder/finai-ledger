@@ -1,0 +1,17 @@
+# FinAI persistent development handoff
+Updated: 2026-12-16
+
+## Read before development
+Read this file, docs/MASTER_PLAN_V4.md, docs/FINAI_MODULE_CATALOG_V4.json, docs/SP03_ACCEPTANCE_EVIDENCE_20261215.md and GitHub issue #382. Inspect current branch HEAD, open PRs and CI before acting; this snapshot is not a substitute for live repository state.
+
+## Current baseline
+Integration branch: integration/sp01-4. PRs #374–381 merged into integration branch, 35 successful PR-head workflow runs verified. Formal baseline 8/20 (40%); P09–P12 not accepted. Evidence commit f8594db13110d5f24b1f70fbbf31ad440e48db7c. No new business implementation after PR381 verified in this snapshot. Next implementation issue: #382.
+
+## Next work
+Implement missing P09–P12 acceptance criteria after inspecting existing code: paid invoice corrections and official document formats, multi-level MRP, external adapter retry/failure contracts, KPI traceability and accessibility. Avoid reimplementing existing advance, stock, subcontracting and recovery scenarios. Use feature branch and PR into integration/sp01-4; verify candidate before main integration. Update formal percentage only with evidence.
+
+## Safety
+FinAI/e-integrator.si only. User confirms dedicated independent einteg86 cPanel account; do not repeat general isolation proof unnecessarily, but retain per-deployment target identity, paths, database, integrity, tests and rollback checks. Never touch Laskoteka, STNG, shared cPanel/SSH or laskot48 (read-only). Synthetic data only until formal QA. No public production without explicit approval. Issue #382 excludes hosted deployment. No secrets in repository or logs.
+
+## Mandatory handoff after each cycle (proposed operational convention)
+Record UTC date, agent, branch, exact commit and PR, implemented behavior, test run IDs and outcomes, remaining acceptance gaps, next actionable task, blockers, approvals and deployment status. Update this document and relevant issue/master plan in the same PR where practical. Do not mark untested work PASS. New agents must read latest handoff and reconcile against live GitHub state before editing. NN means continue approved work, not approve restricted operations.
