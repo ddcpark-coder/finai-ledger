@@ -39,12 +39,12 @@ final class Sp02IntegratedJournalTest extends TestCase
         }
     }
 
-    private function member(string $login,bool $post): User
+    private function member(string $login,bool $post,array $extra=[]): User
     {
         $u=User::create(['name'=>$login,'email'=>$login.'@example.test','password'=>bin2hex(random_bytes(24)),'active'=>true]);
         $u->markEmailAsVerified();
         $role=DB::table('roles')->insertGetId(['key'=>'sp02-'.$u->id,'name'=>$login,'system'=>true]);
-        foreach (array_merge(['orders.read','orders.write','ledger.read'],$post?['ledger.post','ledger.close_period']:[]) as $key) {
+        foreach (array_merge($extra,['orders.read','orders.write','ledger.read'],$post?['ledger.post','ledger.close_period']:[]) as $key) {
             $pid=DB::table('permissions')->where('key',$key)->value('id') ??
                 DB::table('permissions')->insertGetId(compact('key')+['name'=>$key]);
             DB::table('permission_role')->insert(['role_id'=>$role,'permission_id'=>$pid]);
@@ -79,14 +79,13 @@ final class Sp02IntegratedJournalTest extends TestCase
         return app(UnifiedJournal::class)->run($this->c,$this->a,$this->m,$links,$digest ?? $this->preview($links)['digest'],$close);
     }
 
-    public function test_procurement_production_serial_pos_linked_return_and_reopen(): void
+    private function manufacture(): void
     {
         $c=$this->c; $a=$this->a; $b=$this->member('inspector',false)->id;
         $service=app(Procurement::class);
         $plan=app(MaterialPlan::class);
         $work=app(WorkDocument::class);
         $order=app(ProductionOrder::class);
-        $engine=app(CommerceEngine::class);
         foreach (['V'=>'supplier','X'=>'subcontractor'] as $partner=>$kind) {
             $service->run($c,$a,compact('partner','kind'),'sp01.partner');
         }
@@ -112,6 +111,23 @@ final class Sp02IntegratedJournalTest extends TestCase
         $archive=app(LedgerArchive::class);
         $archive->run($c,$a,'sp01.archive',$doc);
         $archive->run($c,$a,'sp01.restoreCheck',$doc);
+    }
+
+    public function test_procurement_production_serial_pos_linked_return_and_reopen(): void
+    {
+        $this->manufacture();
+        $prior=now()->subMonthNoOverflow()->format('Y-m');
+        DB::beginTransaction();
+        try {
+            $this->invoice('PAST','issued',500,['period'=>$prior]);
+            $oldDigest=app(UnifiedFinancialPreview::class)->report($this->c,$this->a,$prior,[])['digest'];
+            $this->denied(fn()=>app(UnifiedJournal::class)->run($this->c,$this->a,$prior,[],$oldDigest));
+            $this->assertDatabaseCount('sp01_gl_lines',0);
+        } finally {
+            DB::rollBack();
+        }
+        $c=$this->c; $a=$this->a; $b=$this->member('reader',false)->id;
+        $engine=app(CommerceEngine::class);
         $item=['sku'=>'F','serial'=>'A','quantity'=>1,'unit_cents'=>900];
         $sale=$item+['lot'=>'FG_WO_1','event_key'=>'POS','channel'=>'pos'];
         self::assertSame('processed',$engine->ingest($c,$a,$sale)['status']);
@@ -181,6 +197,8 @@ final class Sp02IntegratedJournalTest extends TestCase
         $path='/api/companies/'.$this->c.'/demo/sp01/';
         $this->actingAs($this->user,'web')->withHeader('Origin','http://localhost:3000');
         $request=['period'=>$this->m,'links'=>[]];
+        $this->postJson($path.'finance',['period'=>$this->m])->assertOk()
+            ->assertJsonPath('data.unified_close_required',true)->assertJsonPath('data.crm_import_available',false);
         $digest=$this->postJson($path.'unifiedPreview',$request)->assertOk()->json('data.digest');
         $this->postJson($path.'unifiedPost',$request+['digest'=>$digest,'amount'=>1])->assertStatus(422);
         $this->postJson('/api/companies/9999/demo/sp01/unifiedPost',$request+compact('digest'))->assertForbidden();
@@ -204,5 +222,120 @@ final class Sp02IntegratedJournalTest extends TestCase
         $this->assertDatabaseHas('accounting_periods',['status'=>'locked']);
         $this->denied(fn()=>$this->invoice('LATE','issued',100));
         self::assertSame(0,$this->commitBatch()['new_journals']);
+    }
+
+    public function test_policy_approved_crm_order_manufacture_delivery_payment_and_reopen(): void
+    {
+        foreach ([
+            '2026_11_02_000003_create_partners_tables.php',
+            '2026_11_02_000004_create_incoming_invoice_tables.php',
+            '2026_11_02_000006_create_issued_invoice_tables.php',
+            '2026_11_03_000010_create_document_delivery_tables.php',
+            '2026_11_03_000011_create_catalog_tables.php',
+            '2026_11_03_000012_create_crm_tables.php',
+            '2026_11_03_000013_create_quote_tables.php',
+            '2026_11_03_000014_create_sales_order_tables.php',
+            '2026_11_03_000015_create_procurement_tables.php',
+            '2026_12_01_000027_create_company_document_approval_policies.php',
+            '2026_11_14_000023_create_business_units_and_commerce_inbox.php',
+            '2026_11_15_000024_create_synthetic_crm_opportunities.php',
+        ] as $migration) {
+            if (str_contains($migration,'000023') && !\Illuminate\Support\Facades\Schema::hasTable('warehouses')) {
+                \Illuminate\Support\Facades\Schema::create('warehouses',function($t) {
+                    $t->id();$t->unsignedBigInteger('company_id');$t->boolean('active')->default(true);
+                });
+            }
+            $this->artisan('migrate',['--path'=>'database/migrations/'.$migration,'--force'=>true])->assertExitCode(0);
+        }
+        config(['finai.synthetic_commercial_chain_enabled'=>true,'finai.synthetic_crm_persistence_enabled'=>true,
+            'finai.synthetic_issued_invoice_policy_enabled'=>true]);
+        $c=$this->c;
+        $this->user=$this->member('accountant',true,['crm.read','invoices.write']);
+        $a=$this->a=$this->user->id;
+        $issuer=$this->member('sales',true,['crm.read','crm.write','quotes.write','quotes.read','invoices.write']);
+        $w=$issuer->id;
+        $r=$this->member('approver',false,['quotes.approve','orders.approve','invoices.approve'])->id;
+        $partner=DB::table('partners')->insertGetId(['company_id'=>$c,'name'=>'Synthetic issued invoice partner']);
+        DB::table('business_units')->insert(['company_id'=>$c,'code'=>'PE-01','name'=>'Synthetic business unit','active'=>true]);
+        DB::table('company_document_approval_policies')->insert(['company_id'=>$c,'default_mode'=>'approval_required',
+            'overrides'=>'{}','version'=>1]);
+        $day=now()->toDateString();
+        $due=now()->format('Y-m-t');
+        $crm=app(\App\Application\CRM\SyntheticCrmPipeline::class);
+        $chain=app(\App\Application\Documents\SyntheticCommercialDocumentChain::class);
+        $issue=app(\App\Application\IssuedInvoices\SyntheticPolicyInvoiceIssue::class);
+        $deal='SYN-CRM-SP02';
+        $crm->register($c,$w,['demoOnly'=>true,'dealId'=>$deal,'unitCode'=>'PE-01','initialStage'=>'qualification','valueCents'=>900]);
+        $crm->advance($c,$w,$deal,1,'discovery');
+        $crm->advance($c,$w,$deal,2,'proposal');
+        $release=function(string $kind,array $d) use ($chain,$c,$r,$w): int {
+            $id=$d['documentId'];
+            self::assertTrue($d['requiresApproval']);
+            $this->denied(fn()=>$chain->release($c,$w,$kind,$id,$d['snapshot']));
+            $chain->approve($c,$r,$kind,$id,$d['snapshot']);
+            $chain->release($c,$w,$kind,$id,$d['snapshot']);
+            return $id;
+        };
+        $quote=$release('quote',$chain->createFromCrm($c,$w,$deal,3,$partner,$day,$due,220));
+        $chain->simulateCustomerAcceptance($c,$w,$quote);
+        $order=$release('sales_order',$chain->deriveDraft($c,$w,'sales_order',$quote,$day));
+        $this->manufacture();
+        $delivery=$release('delivery_note',$chain->deriveDraft($c,$w,'delivery_note',$order,$day));
+        DB::table('invoice_sequences')->insert(['company_id'=>$c,'key'=>'sales_invoice',
+            'year'=>now()->year,'prefix'=>'SYN-OUT-','next_number'=>1,'padding'=>4]);
+        $draft=$issue->createFromDelivery($c,$w,$delivery,'SYN-OUT-441',$day,$due);
+        $id=$draft['invoiceId'];
+        $this->denied(fn()=>$issue->issue($c,$id,$w,$draft['snapshot']));
+        $issue->approve($c,$id,$r,$draft['snapshot']);
+        $issue->issue($c,$id,$w,$draft['snapshot']);
+        $path='/api/companies/'.$c.'/demo/sp01/';
+        $body=['invoice_id'=>$id,'period'=>$this->m];
+        $this->actingAs($this->user,'web')->withHeader('Origin','http://localhost:3000');
+        $this->postJson($path.'crmInvoice',$body+['net_cents'=>10])->assertStatus(422);
+        $this->postJson($path.'crmInvoice',$body)->assertStatus(409);
+        $sale=['sku'=>'F','serial'=>'A','quantity'=>1,'unit_cents'=>900,'lot'=>'FG_WO_1',
+            'event_key'=>'SP02CRM_'.$order,'channel'=>'commerce'];
+        self::assertSame('processed',app(CommerceEngine::class)->ingest($c,$a,$sale)['status']);
+        $this->denied(fn()=>app(\App\Application\Sp01\CrmInvoiceBridge::class)->import($c,$w,$id,$this->m));
+        $this->assertDatabaseCount('sp01_invoices',0);
+        $ref='SP02CRM_'.$id;
+        $this->postJson($path.'crmInvoice',$body)->assertOk()
+            ->assertJsonPath('data.document',$ref)->assertJsonPath('data.gross_cents',1098)
+            ->assertJsonPath('data.crm.delivery_id',$delivery)->assertJsonPath('data.crm.unit','PE-01');
+        $this->postJson($path.'crmInvoice',$body)->assertOk();
+        $this->assertDatabaseCount('sp01_invoices',1);
+        $this->invoice('P','received',1000);
+        $this->invoice('E','received',100);
+        $links=[['stock'=>'GR:R','invoice'=>'P'],['stock'=>'COST:WO:external','invoice'=>'E']];
+        $this->denied(fn()=>$this->preview([...$links,['stock'=>'SP01:SP02CRM_'.$order,'invoice'=>'P']]));
+        $this->postJson($path.'statement',['period'=>$this->m,'statement'=>'PAY','lines'=>[
+            ['reference'=>$ref,'direction'=>'in','amount_cents'=>400],
+            ['reference'=>$ref,'direction'=>'in','amount_cents'=>698]]])->assertOk();
+        $posted=$this->commitBatch($links);
+        self::assertSame(1098,$posted['net_cash_cents']);
+        self::assertSame(0,$posted['open_items']['receivable']);
+        self::assertSame(320,$posted['result_cents']);
+        self::assertSame(-44,$posted['tax_due_cents']);
+        self::assertSame(581,$posted['assets']['inventory']);
+        self::assertSame($posted['credit_cents'],$posted['debit_cents']);
+        self::assertSame(0,$this->commitBatch()['new_journals']);
+        $dir=realpath(sys_get_temp_dir()).'/finai-crm-qa-'.bin2hex(random_bytes(16));
+        self::assertTrue(mkdir($dir,0700));
+        $file=$dir.'/ledger.sqlite';
+        try {
+            DB::connection()->getPdo()->exec('VACUUM INTO '.DB::connection()->getPdo()->quote($file));
+            chmod($file,0600);
+            config(['database.connections.sqlite.database'=>$file,'finai.synthetic_crm_qa_file'=>$file]);
+            DB::purge('sqlite');
+            self::assertSame($posted['digest'],$this->preview()['digest']);
+            self::assertSame(0,$this->commitBatch()['new_journals']);
+            DB::table('company_document_approval_policies')->where('company_id',$c)->update(['version'=>2]);
+            $this->denied(fn()=>$this->preview());
+        } finally {
+            DB::purge('sqlite');
+            config(['database.connections.sqlite.database'=>':memory:','finai.synthetic_crm_qa_file'=>null]);
+            foreach (['','-journal','-wal','-shm'] as $suffix) if (is_file($file.$suffix)) unlink($file.$suffix);
+            rmdir($dir);
+        }
     }
 }

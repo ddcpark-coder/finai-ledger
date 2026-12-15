@@ -8,6 +8,7 @@ use App\Application\Sp01\MaterialPlan;
 use App\Application\Sp01\ProductionOrder;
 use App\Application\Sp01\GeneralLedger;
 use App\Application\Sp01\FinanceBook;
+use App\Application\Sp01\CrmInvoiceBridge;
 use App\Application\Sp01\BankBook;
 use App\Application\Sp01\FinancialStatements;
 use App\Application\Sp01\UnifiedFinancialPreview;
@@ -39,6 +40,11 @@ final class Sp01Controller extends Controller
             if (in_array($action,['sp01.postLedger','sp01.trialBalance','sp01.recovery','sp01.finance','sp01.closePeriod','sp01.openItems','sp01.statements','sp01.unifiedPreview','sp01.unifiedPost','sp01.unifiedClose','sp01.invoice','sp01.statement'],true)) {
                 CompanyWorkflowAccess::requirePermission($companyId,$actor,'ledger.read');
             }
+            if ($action==='sp01.crmInvoice') {
+                foreach (['crm.read','orders.read','invoices.write','ledger.read','ledger.post'] as $permission) {
+                    CompanyWorkflowAccess::requirePermission($companyId,$actor,$permission);
+                }
+            }
             if (in_array($action,['sp01.closePeriod','sp01.unifiedClose'],true)) {
                 CompanyWorkflowAccess::requirePermission($companyId,$actor,'ledger.close_period');
             }
@@ -62,6 +68,7 @@ final class Sp01Controller extends Controller
                 'links.*'=>'required|array:stock,invoice','links.*.stock'=>'required|string|regex:/\\A[A-Za-z0-9._:-]{1,96}\\z/',
                 'links.*.invoice'=>$key],
             'sp01.openItems','sp01.statements','sp01.finance','sp01.closePeriod' => ['period'=>$period],
+            'sp01.crmInvoice' => ['period'=>$period,'invoice_id'=>'required|integer|between:1,999999999999'],
             'sp01.invoice' => ['period'=>$period,'document'=>$key,
                 'kind'=>'required|string|in:issued,received,advance,credit',
                 'net_cents'=>'required|integer|between:1,1000000000',
@@ -111,7 +118,8 @@ final class Sp01Controller extends Controller
         if ($action !== 'sp01.webhook') {
             abort_if((bool) array_diff(array_keys($request->all()), array_keys($rules)), 422);
             $input = $request->validate($rules);
-            foreach (['vat_bps','net_cents','tax_cents','quantity', 'unit_cents','labor_cents','overhead_cents','external_cents'] as $field) {
+            abort_if($action==='sp01.invoice' && preg_match('/^(SP02CRM_|SYN-OUT-)/i',$input['document']),422);
+            foreach (['invoice_id','vat_bps','net_cents','tax_cents','quantity', 'unit_cents','labor_cents','overhead_cents','external_cents'] as $field) {
                 abort_if(isset($input[$field]) && !is_int($input[$field]), 422);
             }
         }
@@ -122,7 +130,11 @@ final class Sp01Controller extends Controller
                     $companyId,$actor,$input['period'],$input['links'],$input['digest'],$action==='sp01.unifiedClose'),
                 'sp01.unifiedPreview' => app(UnifiedFinancialPreview::class)->report($companyId,$actor,$input['period'],$input['links']),
                 'sp01.statements' => app(FinancialStatements::class)->report($companyId,$actor,$input['period']),
-                'sp01.invoice','sp01.finance' => app(FinanceBook::class)->run($companyId,$actor,$input,$action),
+                'sp01.crmInvoice' => app(CrmInvoiceBridge::class)->import($companyId,$actor,$input['invoice_id'],$input['period']),
+                'sp01.finance' => app(FinanceBook::class)->run($companyId,$actor,$input,$action)+[
+                    'unified_close_required'=>\Illuminate\Support\Facades\Schema::hasTable('sp02_postings'),
+                    'crm_import_available'=>CrmInvoiceBridge::available()],
+                'sp01.invoice' => app(FinanceBook::class)->run($companyId,$actor,$input,$action),
                 'sp01.closePeriod' => DB::transaction(function () use ($companyId,$actor,$input,$action) {
                     DB::table('companies')->where('id',$companyId)->lockForUpdate()->first();
                     if (\Illuminate\Support\Facades\Schema::hasTable('sp02_postings')) {

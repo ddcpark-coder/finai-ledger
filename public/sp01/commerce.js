@@ -428,7 +428,7 @@ function showArchived(data) {
   add(docView,'button','Nazaj na zadetke').onclick = () => searchDocuments();
 }
 const financeView = byId('financeView');
-const financePaths = ['/finance','/invoice','/closePeriod','/statements','/statement','/openItems'];
+const financePaths = ['/finance','/crmInvoice','/invoice','/closePeriod','/statements','/statement','/openItems'];
 const period = byId('financePeriod');
 const kinds = {issued:'Izdani račun',received:'Prejeti račun',advance:'Predplačilo',credit:'Dobropis'};
 const invoice = byId('invoiceForm');
@@ -516,7 +516,7 @@ function showInvoice(data, expanded) {
     add(panel,'p','Breme ' + entry.debit + ' · dobro ' + entry.credit + ' · ' + money(entry.amount_cents));
   }
 }
-function showFinance(data) {
+function showFinance(data,company) {
   add(financeView,'h3',data.period + (data.closed ? ' · zaključeno' : ' · odprto'));
   add(financeView,'strong','Poslovni izid · ' + money(data.result_cents));
   add(financeView,'p','Prihodki ' + money(data.revenue_cents) + ' · odhodki ' + money(data.expense_cents));
@@ -537,7 +537,24 @@ function showFinance(data) {
     }
   }
   for (const item of data.items) showInvoice(item,false);
-  if (!data.closed && data.items.length && data.debit_cents === data.credit_cents) {
+  if (!data.closed && data.crm_import_available &&
+      ['crm.read','invoices.write','orders.write','ledger.post'].every(key => company?.permissions?.includes(key))) {
+    const form = add(financeView,'form','');
+    add(form,'h4','Račun iz prodaje CRM');
+    add(form,'p','Najprej sprostite dobavnico in izdajte testni račun. Prodajni dogodek mora imeti ključ SP02CRM_ in ID naročila. Račun prenese drug uporabnik.');
+    const input = add(add(form,'label','ID izdanega računa'),'input','');
+    Object.assign(input,{type:'number',min:'1',max:'999999999999',step:'1',required:true});
+    add(form,'button','Prenesi potrjeni račun');
+    form.onsubmit = e => {
+      e.preventDefault();
+      if (period.value === data.period && companyId === company.id && form.reportValidity()) {
+        run('/crmInvoice',{period:data.period,invoice_id:input.valueAsNumber});
+      }
+    };
+  }
+  if (!data.closed && data.unified_close_required) {
+    add(financeView,'p','Za zaključek uporabite skupni predogled in zaklenite obe knjigi.');
+  } else if (!data.closed && data.items.length && data.debit_cents === data.credit_cents) {
     const confirm = add(financeView,'form','');
     const label = add(confirm,'label','Potrjujem zaključek obdobja ' + data.period + ' in blokado nadaljnjih knjižb.');
     const check = add(label,'input','');
@@ -675,6 +692,8 @@ function showUnified(data,body,company,user) {
     const source = row.link || row;
     const label = [row.document,row.statement && (row.statement+' / '+row.line),source.stock,row.reference!==row.document && row.reference].filter(Boolean).join(' · ');
     add(doc,'summary',label+(data.journals?.[row.event] ? ' · temeljnica '+data.journals[row.event] : ''));
+    if (row.crm) add(doc,'p','Enota '+row.crm.unit+' · ponudba '+row.crm.quote_id+
+      ' · naročilo '+row.crm.order_id+' · dobavnica '+row.crm.delivery_id+' · račun '+row.crm.invoice_number);
     if (source.lot) add(doc,'p',[source.sku,source.lot,source.quantity+' kos'].join(' · '));
     for (const line of row.entries) add(doc,'p',(accountNames[line.debit] || line.debit)+' → '+
       (accountNames[line.credit] || line.credit)+' · '+amount(line.amount_cents));
@@ -760,7 +779,11 @@ async function run(path, body, after = cursor, expectedUser) {
       }
       if (financePaths.includes(path)) {
         if (result.period !== body.period) throw new Error('document');
-        if (path === '/invoice') {
+        if (path === '/crmInvoice') {
+          if (result.crm?.invoice_id!==body.invoice_id || result.document!=='SP02CRM_'+body.invoice_id) throw new Error('document');
+          showInvoice(result,true);
+          add(financeView,'p','Povezava z dogodkom '+result.crm.stock+' je samodejna. Za plačilo uporabite sklic '+result.document+'.');
+        } else if (path === '/invoice') {
           if (result.document !== body.document) throw new Error('document');
           showInvoice(result,true);
           invoice.reset();
@@ -769,7 +792,7 @@ async function run(path, body, after = cursor, expectedUser) {
         else if (path === '/statement' || path === '/openItems') {
           showOpenItems(result);
           if (path === '/statement') bankForm.reset();
-        } else showFinance(result);
+        } else showFinance(result,current);
         financeView.focus();
         byId('status').textContent = 'Finančni pregled osvežen.';
         return;
