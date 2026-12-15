@@ -30,6 +30,8 @@ def plan(active, releases, approved_reserves, pinned=()):
     inventory = list(releases)
     reserves = list(approved_reserves)
     pins = set(pinned)
+    if any(not isinstance(n, str) or not RELEASE.fullmatch(n) for n in reserves + list(pins)):
+        raise ValueError("invalid protected release identifier")
     if len(set(inventory)) != len(inventory) or any(not isinstance(n,str) or not RELEASE.fullmatch(n) for n in inventory):
         raise ValueError("invalid inventory")
     if len(reserves) != 2 or len(set(reserves)) != 2 or current in reserves:

@@ -23,3 +23,14 @@ class StoragePolicyTest(unittest.TestCase):
             plan(active,names[1:],names[1:3])
         with self.assertRaises(ValueError):
             plan(active,names+["../other"],names[1:3])
+    def test_projected_quota_and_pins(self):
+        self.assertEqual(quota_status(69,100,1),"WARN")
+        self.assertEqual(quota_status(84,100,1),"CRITICAL")
+        self.assertEqual(quota_status(-1,100),"UNKNOWN_BLOCK")
+        self.assertEqual(quota_status(1,100,-1),"UNKNOWN_BLOCK")
+        names=["release-"+c*40+"-"+c*12 for c in "abcd"]
+        active={"commit":"a"*40,"archive_sha256":"a"*64}
+        with self.assertRaises(ValueError):
+            plan(active,names,names[1:3],["../other"])
+        with self.assertRaises(ValueError):
+            plan(active,names,[names[1],names[1]])
