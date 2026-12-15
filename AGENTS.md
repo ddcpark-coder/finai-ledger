@@ -106,3 +106,7 @@ by people with different levels of digital and business experience.
 ## Applying these rules in ChatGPT
 
 This repository file binds coding agents that load it. GitHub cannot change ChatGPT Project settings: copy the current version C from `docs/FINAI_CHATGPT_PROJECT_INSTRUCTIONS.md` into **ChatGPT Project → Instructions**. The ordinary Work opening line can be concise, but the dedicated-account boundary and absolute prohibition on altering any other project or legacy hosting remain binding. A generic "continue" or "execute" never authorizes old-account cleanup.
+
+
+## Persistent development memory
+Before editing, read docs/DEVELOPMENT_HANDOFF.md, docs/PROJECT_STATE.json and docs/TASK_QUEUE.json when present, then reconcile with live branch, PR and CI state. At cycle end update handoff and relevant registries in the same PR. Preserve all existing safety rules. Never infer approval or acceptance from a registry alone.
