@@ -338,4 +338,91 @@ final class Sp02IntegratedJournalTest extends TestCase
             rmdir($dir);
         }
     }
+
+    public function test_two_warehouse_signed_woocommerce_atomic_issue_return_replay_and_accounting(): void
+    {
+        $c=$this->c; $a=$this->a;
+        $check=$this->member('reviewer',false,['orders.approve'])->id;
+        $other=$this->member('picker',false,['orders.approve'])->id;
+        \Illuminate\Support\Facades\Schema::create('warehouses',function($t) {
+            $t->id();$t->unsignedBigInteger('company_id');$t->boolean('active')->default(true);
+        });
+        $this->artisan('migrate',['--path'=>'database/migrations/2026_11_14_000023_create_business_units_and_commerce_inbox.php',
+            '--force'=>true])->assertExitCode(0);
+        $shop=app(\App\Application\Sp01\ShopFulfilment::class);
+        $conn=DB::table('commerce_connections')->insertGetId(['company_id'=>$c,'code'=>'SYN-WOO-01',
+            'provider'=>'woocommerce','status'=>'draft']);
+        foreach (['BOX','BAG'] as $sku) {
+            DB::table('commerce_sku_mappings')->insert(['company_id'=>$c,'connection_id'=>$conn,
+                'external_sku'=>'SYN-'.$sku,'internal_sku'=>$sku]);
+        }
+        foreach (['A','B'] as $name) {
+            $unit=DB::table('business_units')->insertGetId(['company_id'=>$c,'code'=>'PE-'.$name,'name'=>'Unit '.$name]);
+            $wh[$name]=DB::table('warehouses')->insertGetId(['company_id'=>$c]);
+            DB::table('business_unit_warehouses')->insert(['company_id'=>$c,'business_unit_id'=>$unit,'warehouse_id'=>$wh[$name]]);
+        }
+        $purchase=[];
+        foreach ([['A','L1','BOX',2,100],['A','L2','BAG',1,50],['B','L3','BAG',1,80]] as [$site,$lot,$sku,$quantity,$unit_cents]) {
+            $source='R'.$lot;
+            $shop->receive($c,$a,compact('sku','lot','source','quantity','unit_cents')+['warehouse_id'=>$wh[$site]]);
+            $this->invoice('P'.$lot,'received',$quantity*$unit_cents);
+            $purchase[]=['stock'=>$source,'invoice'=>'P'.$lot];
+        }
+        $secret=bin2hex(random_bytes(24));
+        $payload=['id'=>7010,'demoOnly'=>true,'issuedAt'=>gmdate('Y-m-d\TH:i:s\Z'),'currency'=>'EUR','total'=>'5.00',
+            'line_items'=>[['sku'=>'SYN-BOX','quantity'=>2,'price'=>'2.00','total'=>'4.00'],
+                ['sku'=>'SYN-BAG','quantity'=>1,'price'=>'1.00','total'=>'1.00']]];
+        $send=function($body,$delivery,$wrong=false) use ($secret,$shop,$c,$a,$wh) {
+            $raw=json_encode($body,JSON_THROW_ON_ERROR);
+            $headers=['Content-Type'=>'application/json','X-WC-Webhook-Topic'=>'order.created',
+                'X-WC-Webhook-Resource'=>'order','X-WC-Webhook-Delivery-ID'=>$delivery,
+                'X-WC-Webhook-Signature'=>base64_encode(hash_hmac('sha256',$raw,$secret,true))];
+            return $shop->stage($c,$a,'woocommerce',$raw.($wrong?' ':''),$headers,$secret,'SYN-WOO-01',$wh['A']);
+        };
+        $this->denied(fn()=>$send($payload,'7001',true));
+        $id=(int)$send($payload,'7001')['id'];
+        self::assertTrue($send($payload,'7002')['replayed']);
+        $changed=$payload;
+        $changed['line_items'][1]['price']=$changed['line_items'][1]['total']='1.01';
+        $changed['total']='5.01';
+        $this->denied(fn()=>$send($changed,'7003'));
+        $this->assertDatabaseCount('commerce_order_events',1);
+        $this->denied(fn()=>$shop->run($c,$a,$id,'preview'));
+        app(\App\Application\Integrations\SyntheticCommerceReview::class)->decide($c,$check,$id,'reviewed');
+        $plan=$shop->run($c,$a,$id,'preview');
+        self::assertSame('PE-A',$plan['unit']);
+        $this->denied(fn()=>$shop->run($c,$a,$id,'reserve',$plan['digest'],['L1','L3']));
+        $this->assertDatabaseCount('sp01_movements',3);
+        $lots=['L1','L2'];
+        $reserve=$shop->run($c,$other,$id,'reserve',$plan['digest'],$lots);
+        $this->assertDatabaseHas('sp01_lots',['lot'=>'L1','reserved'=>2,'on_hand'=>2]);
+        self::assertTrue($shop->run($c,$other,$id,'reserve',$plan['digest'],$lots)['replayed']);
+        $this->denied(fn()=>$shop->run($c,$other,$id,'approve',$reserve['digest']));
+        $this->denied(fn()=>$shop->run($c,$check,$id,'approve',$plan['digest']));
+        $sold=$shop->run($c,$check,$id,'approve',$reserve['digest']);
+        self::assertTrue($shop->run($c,$check,$id,'approve',$reserve['digest'])['replayed']);
+        $this->assertDatabaseHas('sp01_lots',['lot'=>'L1','reserved'=>0,'on_hand'=>0]);
+        $this->assertDatabaseHas('sp01_lots',['lot'=>'L3','reserved'=>0,'on_hand'=>1]);
+        foreach ($sold['lines'] as $i=>$sale) {
+            $this->invoice('SALE'.$i,'issued',$sale['total_cents']);
+            $purchase[]=['stock'=>$sale['source'],'invoice'=>'SALE'.$i];
+        }
+        $posted=$this->commitBatch($purchase);
+        self::assertSame(250,$posted['result_cents']);
+        self::assertSame(80,$posted['assets']['inventory']);
+        self::assertSame(610,$posted['open_items']['receivable']);
+        $returned=$shop->run($c,$check,$id,'return',$sold['digest']);
+        self::assertTrue($shop->run($c,$check,$id,'return',$sold['digest'])['replayed']);
+        foreach ($returned['lines'] as $i=>$sale) {
+            $this->invoice('REF'.$i,'credit',$sale['total_cents'],['source'=>'SALE'.$i]);
+            $refund[]=['stock'=>$sale['return_source'],'invoice'=>'REF'.$i];
+        }
+        $final=$this->commitBatch($refund);
+        self::assertSame(0,$final['open_items']['receivable']);
+        self::assertSame(0,$final['result_cents']);
+        self::assertSame(330,$final['assets']['inventory']);
+        self::assertSame(0,$this->commitBatch()['new_journals']);
+        DB::table('audit_logs')->where('event_type','sp02.shop_verified')->delete();
+        $this->denied(fn()=>$this->preview());
+    }
 }
