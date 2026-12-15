@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "tasks": [
+    {
+      "issue": 382,
+      "status": "open",
+      "priority": 1,
+      "packages": [
+        "P09",
+        "P10",
+        "P11",
+        "P12"
+      ],
+      "acceptance": "See MASTER_PLAN_V4.md and SP03_ACCEPTANCE_EVIDENCE_20261215.md"
+    }
+  ]
+}
