@@ -117,9 +117,15 @@ final class Sp02IntegratedJournalTest extends TestCase
     {
         $this->manufacture();
         $prior=now()->subMonthNoOverflow()->format('Y-m');
-        $oldDigest=app(UnifiedFinancialPreview::class)->report($this->c,$this->a,$prior,[])['digest'];
-        $this->denied(fn()=>app(UnifiedJournal::class)->run($this->c,$this->a,$prior,[],$oldDigest));
-        $this->assertDatabaseCount('sp01_gl_lines',0);
+        DB::beginTransaction();
+        try {
+            $this->invoice('PAST','issued',500,['period'=>$prior]);
+            $oldDigest=app(UnifiedFinancialPreview::class)->report($this->c,$this->a,$prior,[])['digest'];
+            $this->denied(fn()=>app(UnifiedJournal::class)->run($this->c,$this->a,$prior,[],$oldDigest));
+            $this->assertDatabaseCount('sp01_gl_lines',0);
+        } finally {
+            DB::rollBack();
+        }
         $c=$this->c; $a=$this->a; $b=$this->member('reader',false)->id;
         $engine=app(CommerceEngine::class);
         $item=['sku'=>'F','serial'=>'A','quantity'=>1,'unit_cents'=>900];
@@ -290,9 +296,10 @@ final class Sp02IntegratedJournalTest extends TestCase
         $sale=['sku'=>'F','serial'=>'A','quantity'=>1,'unit_cents'=>900,'lot'=>'FG_WO_1',
             'event_key'=>'SP02CRM_'.$order,'channel'=>'commerce'];
         self::assertSame('processed',app(CommerceEngine::class)->ingest($c,$a,$sale)['status']);
-        $this->actingAs($issuer,'web')->postJson($path.'crmInvoice',$body)->assertStatus(409);
+        $this->denied(fn()=>app(\App\Application\Sp01\CrmInvoiceBridge::class)->import($c,$w,$id,$this->m));
+        $this->assertDatabaseCount('sp01_invoices',0);
         $ref='SP02CRM_'.$id;
-        $this->actingAs($this->user,'web')->postJson($path.'crmInvoice',$body)->assertOk()
+        $this->postJson($path.'crmInvoice',$body)->assertOk()
             ->assertJsonPath('data.document',$ref)->assertJsonPath('data.gross_cents',1098)
             ->assertJsonPath('data.crm.delivery_id',$delivery)->assertJsonPath('data.crm.unit','PE-01');
         $this->postJson($path.'crmInvoice',$body)->assertOk();
