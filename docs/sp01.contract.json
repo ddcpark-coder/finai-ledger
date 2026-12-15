@@ -273,5 +273,10 @@
   ],
   "POST /statements": [
     "period"
-  ]
+  ],
+  "POST /unifiedPreview": {
+    "period": "YYYY-MM",
+    "links": "explicit stock source / invoice document pairs",
+    "scope": "read-only synthetic cumulative preview; rejects unsupported states; no writes"
+  }
 }

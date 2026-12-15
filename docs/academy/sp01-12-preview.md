@@ -1,0 +1,2 @@
+# SP01.12 unified preview
+POST /demo/sp01/unifiedPreview with period and explicit stock/invoice links. Authenticated synthetic local/testing only, orders.read and ledger.read. Existing records are reconciled, no journal writes. Unsupported returns, advances, reserved stock, future stock dates and unsupported production charges fail closed. Links are not stored; persistent posting and client UI remain open.
