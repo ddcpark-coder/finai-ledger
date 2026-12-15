@@ -24,3 +24,6 @@ PR #384, feature/sp03-mrp-safe-cost, head 264910056db92c3e67311e488b8a7d0069b28c
 
 ## P10 arithmetic integration
 PR #384 merged at 75ecbd814583c2fbe4ac77b3313fedc9ee2c6c0f. PR-head CI runs 49672932542, 49672932533, 49672932543 succeeded. Exact merge-head CI not yet verified. Next P09; P10 formal acceptance remains open.
+
+## P09 paid invoice corrections — implementation boundary
+Reviewed FinanceBook, BankBook, UnifiedFinancialPreview and CommercePostingBridge. Existing credit guard prevents credit exceeding unpaid balance; retain until coordinated refund support is tested. BankBook replays invoices before bank statements; historical payment/refund validation must respect event chronology and cutoff. Bridge currently accepts positive settlements only. Inspect UnifiedJournal, FinancialStatements and open-item persistence before changes. Require partial/full paid credit, refund direction and cap, replay/idempotency, cross-period and locked-period tests, tenant isolation, balanced GL and tax reconciliation. No implementation or new tests yet. Issue #382 remains next; formal 8/20 unchanged.
