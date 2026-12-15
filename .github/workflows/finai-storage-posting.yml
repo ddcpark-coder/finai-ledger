@@ -8,6 +8,8 @@ on:
       - 'backend/tests/Unit/Accounting/UnifiedPostingControlTest.php'
       - 'backend/app/Domain/Accounting/CommercePostingBridge.php'
       - 'backend/tests/Unit/Accounting/CommercePostingBridgeTest.php'
+      - 'backend/app/Domain/Accounting/CommerceFinancialReport.php'
+      - 'backend/tests/Unit/Accounting/CommerceFinancialReportTest.php'
       - '.github/workflows/finai-storage-posting.yml'
 permissions:
   contents: read
@@ -30,4 +32,4 @@ jobs:
         working-directory: backend
         run: |
           composer install --no-interaction --prefer-dist --no-progress
-          vendor/bin/phpunit tests/Unit/Accounting/UnifiedPostingControlTest.php tests/Unit/Accounting/CommercePostingBridgeTest.php
+          vendor/bin/phpunit tests/Unit/Accounting/UnifiedPostingControlTest.php tests/Unit/Accounting/CommercePostingBridgeTest.php tests/Unit/Accounting/CommerceFinancialReportTest.php
