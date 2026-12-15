@@ -24,6 +24,14 @@ final class Sp01UnifiedPreviewTest extends TestCase
             DB::table('permission_role')->insert(['role_id'=>$role,'permission_id'=>$pid]);
         }
         $u->companies()->attach($c->id,['role_id'=>$role,'status'=>'active','joined_at'=>now()]);
+        try {
+            app(StockLedger::class)->receive($c->id,$u->id,'R1','A','L1',2,5000);
+            self::fail('Unverified actor must be denied.');
+        } catch (DomainException $e) {
+            self::assertSame('Company permission required.', $e->getMessage());
+            $this->assertDatabaseCount('sp01_movements', 0);
+        }
+        self::assertTrue($u->markEmailAsVerified());
         $period=now()->format('Y-m');
         app(StockLedger::class)->receive($c->id,$u->id,'R1','A','L1',2,5000);
         app(FinanceBook::class)->run($c->id,$u->id,['period'=>$period,'document'=>'P1','kind'=>'received','net_cents'=>10000,'tax_cents'=>2200],'sp01.invoice');

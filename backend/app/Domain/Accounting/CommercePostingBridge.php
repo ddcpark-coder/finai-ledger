@@ -5,114 +5,159 @@ namespace App\Domain\Accounting;
 
 use DomainException;
 
-/** Synthetic reconciliation only. Explicit document links, no inferred matches or writes.
- * Stock receipts and sales are replaced by invoice recognition; inventory cost is retained.
- * Returns, advances and partial/multiple links are deliberately rejected until supported.
- */
+/** Explicit links only. Finance owns tax and recognition, stock owns cost and WIP. */
 final class CommercePostingBridge
 {
-    public static function reconcile(array $stock, array $invoices, array $links, array $bank = []): array
+    private static function check(bool $valid): void
     {
-        foreach ([$stock,$invoices,$links,$bank] as $set) {
-            if (!array_is_list($set) || count($set)>10000) {
-                throw new DomainException('Invalid reconciliation input.');
-            }
+        if (!$valid) throw new DomainException('Invalid or ambiguous recognition.');
+    }
+
+    private static function index(array $rows): array
+    {
+        self::check(array_is_list($rows) && count($rows)<=10000);
+        $result=[];
+        foreach ($rows as $row) {
+            $id=$row['id'] ?? null;
+            self::check(is_string($id) && preg_match('/^[A-Za-z0-9_-]{1,64}$/D',$id) && !isset($result[$id]));
+            $result[$id]=$row;
         }
-        $index = static function(array $rows): array {
-            $result = [];
-            foreach ($rows as $row) {
-                $id = $row['id'] ?? null;
-                if (!is_string($id) || !preg_match('/^[A-Za-z0-9_-]{1,64}$/D',$id) || isset($result[$id])) {
-                    throw new DomainException('Invalid or duplicate document.');
-                }
-                $result[$id] = $row;
-            }
-            return $result;
-        };
-        $s = $index($stock);
-        $f = $index($invoices);
-        $used = $matched = $entries = [];
-        $emit = static function(string $source,string $debit,string $credit,int $amount) use (&$entries): void {
-            if ($amount<1) {
-                throw new DomainException('Invalid amount.');
-            }
-            $entries[] = ['source'=>$source,'debit'=>$debit,'credit'=>$credit,'amount_cents'=>$amount];
-        };
-        $amount = static function(array $row,string $key): int {
-            $n = $row[$key] ?? null;
-            if (!is_int($n) || $n<0 || $n>1000000000) {
-                throw new DomainException('Invalid document amount.');
-            }
-            return $n;
+        return $result;
+    }
+
+    private static function amount(array $row,string $key,int $max=1000000000): int
+    {
+        $n=$row[$key] ?? null;
+        self::check(is_int($n) && $n>=0 && $n<=$max);
+        return $n;
+    }
+
+    public static function reconcile(array $stock,array $invoices,array $links,array $bank=[]): array
+    {
+        $s=self::index($stock);
+        $f=self::index($invoices);
+        self::check(array_is_list($links) && count($links)<=10000);
+        $used=$matched=$entries=$reversals=$returned=[];
+        $emit=static function(string $source,string $debit,string $credit,int $amount) use (&$entries): void {
+            self::check($amount>0);
+            $entries[]=['source'=>$source,'debit'=>$debit,'credit'=>$credit,'amount_cents'=>$amount];
         };
         foreach ($links as $link) {
-            $sid = $link['stock'] ?? null;
-            $fid = $link['invoice'] ?? null;
-            if (!is_string($sid) || !is_string($fid) || !isset($s[$sid],$f[$fid]) ||
-                isset($matched[$sid]) || isset($used[$fid])) {
-                throw new DomainException('Missing or duplicate document link.');
-            }
-            $movement = $s[$sid];
-            $invoice = $f[$fid];
-            $kind = $movement['kind'] ?? null;
-            if (!in_array($kind,['receipt','sale'],true) ||
-                ($invoice['kind'] ?? null) !== ($kind==='receipt'?'received':'issued') ||
-                $amount($movement,'net_cents') !== $amount($invoice,'net_cents')) {
-                throw new DomainException('Document link mismatch.');
-            }
+            $sid=$link['stock'] ?? null;
+            $fid=$link['invoice'] ?? null;
+            self::check(is_string($sid) && is_string($fid) && isset($s[$sid],$f[$fid]) &&
+                !isset($matched[$sid]) && !isset($used[$fid]));
+            $kind=match ($s[$sid]['kind'] ?? '') {
+                'receipt','external'=>'received', 'sale'=>'issued', 'return'=>'credit',
+                default=>throw new DomainException('Unsupported link.'),
+            };
+            self::check(($f[$fid]['kind'] ?? null)===$kind &&
+                self::amount($s[$sid],'net_cents')===self::amount($f[$fid],'net_cents') &&
+                ($s[$sid]['period'] ?? null)===($f[$fid]['period'] ?? null));
             $matched[$sid]=$fid;
             $used[$fid]=$sid;
         }
         foreach ($s as $id=>$row) {
-            $kind = $row['kind'] ?? null;
-            if (in_array($kind,['receipt','sale'],true)) {
-                if (!isset($matched[$id])) {
-                    throw new DomainException('Unlinked stock recognition.');
-                }
-                if ($kind==='sale') {
-                    $emit('stock:'.$id,'cost_of_sales','inventory',$amount($row,'cost_cents'));
-                } elseif ($amount($row,'cost_cents') !== $amount($row,'net_cents')) {
-                    throw new DomainException('Receipt valuation mismatch.');
-                }
-            } elseif ($kind==='issue') {
-                $emit('stock:'.$id,'wip','inventory',$amount($row,'cost_cents'));
-            } elseif ($kind==='finish') {
-                $emit('stock:'.$id,'inventory','wip',$amount($row,'cost_cents'));
-            } else {
-                throw new DomainException('Unsupported movement.');
+            $kind=$row['kind'] ?? '';
+            $cost=self::amount($row,'cost_cents',9007199254740991);
+            $source='stock:'.$id;
+            if (in_array($kind,['receipt','sale','return','external'],true)) {
+                self::check(isset($matched[$id]));
+            }
+            switch ($kind) {
+                case 'receipt': case 'external':
+                    self::check($cost===$row['net_cents']);
+                    break;
+                case 'sale':
+                    $emit($source,'cost_of_sales','inventory',$cost);
+                    break;
+                case 'return':
+                    $origin=$row['original'] ?? null;
+                    $credit=$matched[$id];
+                    self::check(is_string($origin) && isset($matched[$origin]) && !isset($returned[$origin]) &&
+                        $s[$origin]['kind']==='sale' && $s[$origin]['cost_cents']===$cost &&
+                        $s[$origin]['net_cents']===$row['net_cents'] &&
+                        ($f[$credit]['source'] ?? null)===$matched[$origin] &&
+                        $f[$credit]['tax_cents']===$f[$matched[$origin]]['tax_cents'] &&
+                        ($s[$origin]['period'] ?? null)===($row['period'] ?? null));
+                    $returned[$origin]=true;
+                    $reversals[$source]='stock:'.$origin;
+                    $reversals['invoice:'.$credit]='invoice:'.$matched[$origin];
+                    $emit($source,'inventory','cost_of_sales',$cost);
+                    break;
+                case 'issue': $emit($source,'wip','inventory',$cost); break;
+                case 'labor': case 'overhead':
+                    $emit($source,'wip',$kind.'_accrual',$cost);
+                    break;
+                case 'finish': $emit($source,'inventory','wip',$cost); break;
+                default: throw new DomainException('Unsupported movement.');
             }
         }
-        $outstanding = [];
+
+        $outstanding=$remaining=$advances=[];
         foreach ($f as $id=>$row) {
-            $kind=$row['kind'] ?? null;
-            $net=$amount($row,'net_cents');
-            $tax=$amount($row,'tax_cents');
-            if ($net<1 || !in_array($kind,['issued','received'],true)) {
+            $kind=$row['kind'] ?? '';
+            $net=self::amount($row,'net_cents');
+            $tax=self::amount($row,'tax_cents');
+            $source='invoice:'.$id;
+            $advance=$row['advance'] ?? null;
+            self::check($net>0 && ($advance===null || $kind==='issued'));
+            if ($kind==='advance') {
+                $advances[$id]=[$net,$tax];
+                $emit($source,'bank','customer_advances',$net);
+                if ($tax) $emit($source,'bank','output_tax',$tax);
+                continue;
+            }
+            if ($kind==='credit') {
+                $ref=$row['source'] ?? null;
+                self::check(is_string($ref) && isset($remaining[$ref]) &&
+                    $remaining[$ref][0]>=$net && $remaining[$ref][1]>=$tax &&
+                    $outstanding[$ref]>=$net+$tax);
+                $remaining[$ref][0]-=$net;
+                $remaining[$ref][1]-=$tax;
+                $outstanding[$ref]-=$net+$tax;
+                if ($f[$ref]['kind']==='issued') {
+                    $emit($source,'revenue','receivable',$net);
+                    if ($tax) $emit($source,'output_tax','receivable',$tax);
+                } else {
+                    // A purchase return requires a physical inventory correction.
+                    self::check(!isset($used[$ref]));
+                    $emit($source,'payable','expense',$net);
+                    if ($tax) $emit($source,'payable','input_tax',$tax);
+                }
+                continue;
+            }
+            $remaining[$id]=[$net,$tax];
+            $outstanding[$id]=$net+$tax;
+            if ($kind==='issued') {
+                $emit($source,'receivable','revenue',$net);
+                if ($tax) $emit($source,'receivable','output_tax',$tax);
+                if ($advance!==null) {
+                    self::check(is_string($advance) && isset($advances[$advance]));
+                    [$n,$t]=$advances[$advance];
+                    self::check($n<=$net && $t<=$tax);
+                    unset($advances[$advance]);
+                    $outstanding[$id]-=$n+$t;
+                    $emit($source,'customer_advances','receivable',$n);
+                    if ($t) $emit($source,'output_tax','receivable',$t);
+                }
+            } elseif ($kind==='received') {
+                $account=isset($used[$id]) ? ($s[$used[$id]]['kind']==='external'?'wip':'inventory') : 'expense';
+                $emit($source,$account,'payable',$net);
+                if ($tax) $emit($source,'input_tax','payable',$tax);
+            } else {
                 throw new DomainException('Unsupported invoice.');
             }
-            if ($kind==='issued') {
-                $emit('invoice:'.$id,'receivable','revenue',$net);
-                if ($tax) $emit('invoice:'.$id,'receivable','output_tax',$tax);
-            } else {
-                $emit('invoice:'.$id,isset($used[$id])?'inventory':'expense','payable',$net);
-                if ($tax) $emit('invoice:'.$id,'input_tax','payable',$tax);
-            }
-            $outstanding[$id]=$net+$tax;
         }
-        foreach ($index($bank) as $id=>$row) {
-            $reference=$row['invoice'] ?? null;
-            if (!is_string($reference) || !isset($f[$reference])) {
-                throw new DomainException('Unknown payment reference.');
-            }
-            $value=$amount($row,'amount_cents');
-            if ($value<1 || $value>$outstanding[$reference]) {
-                throw new DomainException('Payment exceeds outstanding amount.');
-            }
-            $outstanding[$reference]-=$value;
-            $incoming=$f[$reference]['kind']==='issued';
-            $emit('payment:'.$id,$incoming?'bank':'payable',$incoming?'receivable':'bank',$value);
+        foreach (self::index($bank) as $id=>$row) {
+            $ref=$row['invoice'] ?? null;
+            $value=self::amount($row,'amount_cents',2000000000);
+            self::check(is_string($ref) && isset($outstanding[$ref]) && $value>0 && $value<=$outstanding[$ref]);
+            $outstanding[$ref]-=$value;
+            $in=$f[$ref]['kind']==='issued';
+            $emit('payment:'.$id,$in?'bank':'payable',$in?'receivable':'bank',$value);
         }
-        $summary = UnifiedPostingControl::summarize($entries);
-        return $summary + ['outstanding'=>$outstanding,'links'=>$matched,'scope'=>'synthetic_reconciliation','entries'=>$entries];
+        return UnifiedPostingControl::summarize($entries)+compact('outstanding','entries','reversals')+
+            ['links'=>$matched,'scope'=>'synthetic_reconciliation'];
     }
 }

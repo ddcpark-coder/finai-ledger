@@ -9,12 +9,18 @@ final class CommerceFinancialReport
     public static function build(array $stock,array $invoices,array $links,array $bank=[]): array
     {
         $r=CommercePostingBridge::reconcile($stock,$invoices,$links,$bank);
+        return self::fromReconciliation($r,$invoices);
+    }
+
+    public static function fromReconciliation(array $r,array $invoices): array
+    {
         $b=$r['balances'];
         $get=static fn(string $key): int => $b[$key] ?? 0;
         $assets=['bank'=>max(0,$get('bank')),'receivable'=>$get('receivable'),
             'inventory'=>$get('inventory'),'wip'=>$get('wip'),'input_tax'=>$get('input_tax')];
         $liabilities=['overdraft'=>max(0,-$get('bank')),'payable'=>-$get('payable'),
-            'output_tax'=>-$get('output_tax')];
+            'output_tax'=>-$get('output_tax'),'advances'=>-$get('customer_advances'),
+            'labor_accrual'=>-$get('labor_accrual'),'overhead_accrual'=>-$get('overhead_accrual')];
         $income=-$get('revenue');
         $cost=$get('cost_of_sales');
         $expense=$get('expense');
@@ -25,6 +31,7 @@ final class CommerceFinancialReport
         }
         $open=['receivable'=>0,'payable'=>0];
         foreach ($invoices as $invoice) {
+            if (!in_array($invoice['kind'],['issued','received'],true)) continue;
             $key=$invoice['kind']==='issued'?'receivable':'payable';
             $open[$key]+=$r['outstanding'][$invoice['id']];
         }
