@@ -108,3 +108,46 @@ test("offline portable v2 reimport requires correct phrase and preserves event U
  await expect(page.getByLabel("Lokalno testno geslo")).toHaveValue("");
  expect(writes).toEqual([]);
 });
+
+test('SP02 offline paid work with signed delivery, image, duplicate rejection and tenant isolation',async({page,context})=>{
+  const writes=[];
+  page.on('request',r=>{if(r.method()!=='GET')writes.push(r.method());});
+  await page.goto('/field/');
+  await page.waitForFunction(async()=>{await navigator.serviceWorker.ready;return true;});
+  await page.reload();
+  await page.waitForFunction(()=>Boolean(navigator.serviceWorker.controller));
+  await context.setOffline(true);
+  await signSynthetic(page);
+  const panel=page.getByRole('region',{name:'Terenski nalog'});
+  const notice=panel.getByRole('status',{name:'Stanje naloga'});
+  const key=require('node:crypto').randomUUID();
+  const identify=async()=>{
+    await panel.getByLabel('Oznaka naloga').fill('SYN-100');
+    await panel.getByLabel(/Geslo naloga/).fill(key);
+  };
+  await identify();
+  const png=await page.evaluate(()=>document.createElement('canvas').toDataURL().split(',')[1]);
+  await panel.getByLabel('Slika testne listine').setInputFiles({name:'demo.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
+  await expect(panel.getByAltText('Zajeta testna listina')).toBeVisible();
+  await panel.getByLabel('Črtna koda').fill('TEST-123');
+  await panel.getByRole('button',{name:'Šifriraj nalog'}).click();
+  await expect(notice).toContainText('šifriran na napravi');
+  await expect(panel).toContainText('Dokazilo na nalogu');
+  await identify();
+  await panel.getByRole('button',{name:'Šifriraj nalog'}).click();
+  await expect(notice).toContainText('ni mogoče prepisati');
+  await page.reload();
+  await identify();
+  await panel.getByRole('button',{name:'Odpri lokalni nalog'}).click();
+  await expect(notice).toContainText('obnovljen');
+  await expect(panel.getByLabel('Črtna koda')).toHaveValue('TEST-123');
+  await expect(panel).toContainText('Dokazilo na nalogu');
+  await expect(panel).toContainText('50,00');
+  await expect(panel.getByAltText('Zajeta testna listina')).toBeVisible();
+  await page.getByLabel('Podjetje',{exact:true}).selectOption('2');
+  await identify();
+  await panel.getByRole('button',{name:'Odpri lokalni nalog'}).click();
+  await expect(notice).toContainText('Preverite oznako');
+  await expect(panel.getByLabel('Črtna koda')).toHaveValue('');
+  expect(writes).toEqual([]);
+});

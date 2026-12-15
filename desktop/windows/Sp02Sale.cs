@@ -1,0 +1,116 @@
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+
+namespace EIntegrator.Desktop;
+
+internal sealed partial class EncryptedLedgerStore
+{
+    internal sealed record PaidSale(long Cost, long Revenue, long InputTax, long OutputTax,
+        long TaxDue, long Cash, long Result, long Turnover, IReadOnlyList<Line> Entries);
+
+    // One whole paid lot, input and output invoices at the same explicit synthetic rate.
+    internal static PaidSale CalculatePaidSale(int units, long unitCost, long price, int rate)
+    {
+        if (units is < 1 or > 200 || unitCost is < 1 or > 10000000 ||
+            price is < 1 or > 10000000 || rate is < 0 or > 10000)
+            throw new ArgumentOutOfRangeException();
+        checked
+        {
+            long cost = units * unitCost, sales = units * price;
+            if (cost > 1000000000 || sales > 1000000000) throw new ArgumentOutOfRangeException();
+            long input = (cost * rate + 5000) / 10000, output = (sales * rate + 5000) / 10000;
+            var entries = new List<Line>();
+            void Pair(string debit, string credit, long amount)
+            {
+                if (amount == 0) return;
+                entries.Add(new Line(debit, amount, 0));
+                entries.Add(new Line(credit, 0, amount));
+            }
+            Pair("9101","9102",cost);
+            Pair("9103","9102",input);
+            Pair("9104","9105",sales);
+            Pair("9104","9106",output);
+            Pair("9107","9101",cost);
+            Pair("9102","9108",cost+input);
+            Pair("9108","9104",sales+output);
+            CheckLines(entries);
+            return new PaidSale(cost,sales,input,output,output-input,sales+output-cost-input,
+                sales-cost,entries.Sum(x=>x.DebitCents),entries.AsReadOnly());
+        }
+    }
+
+    internal string PostPaidDraft(Session session, string company, string draftId, long cost, int rate)
+    {
+        company = ValidateUuid(company);
+        draftId = ValidateUuid(draftId);
+        var draft = ListSyntheticOrderDrafts(session,company).Single(d=>d.DraftId==draftId);
+        var sale = CalculatePaidSale(draft.Quantity,cost,draft.UnitPriceCents,rate);
+        var memo = FormattableString.Invariant($"SP02 {draftId} {draft.Sku} {cost} {rate}");
+        using (var db = OpenDb())
+        {
+            RequireRole(db,session,company,write:true);
+            using var tx = db.BeginTransaction();
+            foreach (var code in sale.Entries.Select(x=>x.Account).Distinct())
+            {
+                using var command = db.CreateCommand();
+                command.Transaction = tx;
+                command.CommandText = "INSERT OR IGNORE INTO accounts(company_id,code) VALUES($company,$code)";
+                command.Parameters.AddWithValue("$company",company);
+                command.Parameters.AddWithValue("$code",code);
+                command.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+        // Post enforces the company/key unique constraint and seals all lines and audit atomically.
+        string? Replay()
+        {
+            using var db = OpenDb();
+            RequireRole(db,session,company,write:true);
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = "SELECT journal_id,memo,sealed FROM journals WHERE company_id=$c AND idempotency_key=$k";
+            cmd.Parameters.AddWithValue("$c",company);
+            cmd.Parameters.AddWithValue("$k",draftId);
+            using var reader = cmd.ExecuteReader();
+            if (!reader.Read()) return null;
+            var id = reader.GetString(0);
+            if (reader.GetString(1)!=memo || reader.GetInt64(2)!=1 ||
+                !Lines(session,company,id).SequenceEqual(sale.Entries) || !VerifyAudit(session,company))
+                throw new InvalidDataException("Conflicting synthetic sale");
+            return id;
+        }
+        if (Replay() is string previous) return previous;
+        try { return Post(session,company,draftId,memo,sale.Entries); }
+        catch (SqliteException e) when (e.SqliteErrorCode==19)
+        {
+            if (Replay() is string existing) return existing;
+            throw;
+        }
+    }
+
+    private static bool VerifyPaidSale(EncryptedLedgerStore store, Session admin, Session viewer, string company, string other)
+    {
+        using var stream = typeof(EncryptedLedgerStore).Assembly.GetManifestResourceStream("FinAI.QA.SP02")!;
+        using var document = JsonDocument.Parse(stream);
+        var data = document.RootElement;
+        var expected = data.GetProperty("expected");
+        int Count(string key) => data.GetProperty(key).GetInt32();
+        long Value(string key) => expected.GetProperty(key).GetInt64();
+        int units=Count("quantity"), price=Count("unit_price_cents"), cost=Count("unit_cost_cents"), rate=Count("vat_bps");
+        var sale=CalculatePaidSale(units,cost,price,rate);
+        if (!data.GetProperty("syntheticOnly").GetBoolean() || data.GetProperty("currency").GetString()!="EUR" ||
+            sale.Cost!=Value("purchase_cents") || sale.Revenue!=Value("revenue_cents") ||
+            sale.InputTax!=Value("input_tax_cents") || sale.OutputTax!=Value("output_tax_cents") ||
+            sale.Cash!=Value("net_cash_cents") || sale.Result!=Value("result_cents") ||
+            sale.TaxDue!=Value("tax_due_cents") || sale.Turnover!=Value("debit_cents") ||
+            CalculatePaidSale(1,1,5,1000).OutputTax!=1) return false;
+        var id=store.SaveSyntheticOrderDraft(admin,company,Guid.NewGuid().ToString("D"),"SYN-TAB-10070",units,price);
+        if (!Rejected(()=>store.PostPaidDraft(viewer,company,id,cost,rate)) ||
+            !Rejected(()=>store.PostPaidDraft(admin,other,id,cost,rate))) return false;
+        var journal=store.PostPaidDraft(admin,company,id,cost,rate);
+        var balance=store.ReadTrialBalance(admin,company);
+        return store.PostPaidDraft(admin,company,id,cost,rate)==journal &&
+            Rejected(()=>store.PostPaidDraft(admin,company,id,cost+1,rate)) &&
+            balance.DebitCents==Value("debit_cents") && balance.CreditCents==Value("credit_cents") &&
+            store.Lines(admin,company,journal).SequenceEqual(sale.Entries) && store.VerifyAudit(admin,company);
+    }
+}
