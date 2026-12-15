@@ -99,6 +99,9 @@ final class UnifiedJournal
             $plan=app(UnifiedFinancialPreview::class)->prepare($company,$actor,$period,$links);
             $report=$plan['report'];
             $this->check(hash_equals($report['digest'],$digest));
+            // The operational GL posts the full pending stream. Never advance past this cut-off.
+            $this->check(!DB::table('sp01_journal')->where('company_id',$company)
+                ->where('posted_at','>',date('Y-m-t',strtotime($period.'-01')).' 23:59:59')->exists());
             $gl=app(GeneralLedger::class)->run($company,$actor,true);
             $this->check(!$gl['pending']);
             $existing=DB::table('sp02_postings')->where('company_id',$company)->lockForUpdate()->get()->keyBy('event_key');
@@ -160,6 +163,7 @@ final class UnifiedJournal
                         'metadata'=>json_encode(['event'=>$key,'digest'=>$hash],JSON_THROW_ON_ERROR),'created_at'=>now()]);
                     $created++;
                 }
+                if (isset($event['crm'])) $this->check($writer!==$event['crm']['issued_by']);
                 $audit=DB::table('audit_logs')->where(['company_id'=>$company,'actor_user_id'=>$writer,
                     'entity_type'=>'journal','entity_id'=>(string)$id,'event_type'=>'sp02.recognized'])->limit(2)->get();
                 $this->check(count($audit)===1 && json_decode($audit[0]->metadata,true,8,JSON_THROW_ON_ERROR)

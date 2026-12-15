@@ -14,6 +14,12 @@ final class PostJournal
                 throw new \DomainException('Only draft journals can be posted.');
             }
             LedgerPostingGuard::requireWriter((int) $journal->company_id, $userId);
+            if (preg_match('/^SYN-CRM-INVOICE-([0-9]+)$/D',(string)$journal->document_ref,$match) &&
+                \Illuminate\Support\Facades\Schema::hasTable('sp02_postings') &&
+                DB::table('sp01_invoices')->where('company_id',$journal->company_id)
+                    ->where('document','SP02CRM_'.(int)$match[1])->lockForUpdate()->exists()) {
+                throw new \DomainException('CRM invoice already assigned to integrated accounting.');
+            }
             if (str_starts_with((string)$journal->number,'SYN-PROD-') ||
                 str_starts_with((string)$journal->document_ref,'SYN-PROD-') ||
                 $journal->description==='Synthetic production cost journal') {

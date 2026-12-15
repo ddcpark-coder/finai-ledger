@@ -67,6 +67,17 @@ final class UnifiedFinancialPreview
                 $events['invoice:'.$row->document]=['period'=>$row->period,'document'=>$row->document,
                     'reference'=>$d['source'] ?? $row->document,'digest'=>$row->digest];
             }
+            $crm=[];
+            foreach ($invoices as $invoice) {
+                if (!str_starts_with(strtoupper($invoice['id']),'SP02CRM_')) continue;
+                $id=$invoice['id'];
+                $data=app(CrmInvoiceBridge::class)->evidence($company,$actor,(int)substr($id,8),$invoice['period']);
+                foreach ($data['input'] as $field=>$value) $this->check($invoice[$field]===$value);
+                $ref=$data['proof']['stock'];
+                $this->check(!isset($crm[$ref]) && !isset($invoice['source']) && !isset($invoice['advance']));
+                $crm[$ref]=$id;
+                $events['invoice:'.$id]['crm']=$data['proof'];
+            }
             if (Schema::hasTable('sp02_postings')) {
                 foreach ($read('sp02_postings') as $row) {
                     if ($row->period<=$period && $row->stock_source!==null) {
@@ -82,6 +93,12 @@ final class UnifiedFinancialPreview
                 $seen[$key]=true;
                 $byStock[$key]=$invoice;
             }
+            foreach ($mapped as $ref=>$id) {
+                if (!str_starts_with(strtoupper($ref),'SP01:SP02CRM_')) continue;
+                $this->check(isset($crm[$ref]) && ($byStock[$ref] ?? $crm[$ref])===$crm[$ref]);
+                $byStock[$ref]=$crm[$ref];
+            }
+            foreach ($crm as $ref=>$id) $this->check(($byStock[$ref] ?? null)===$id);
             $pairs=[];
             foreach ($byStock as $key=>$invoice) {
                 $this->check(isset($mapped[$key],$events['invoice:'.$invoice]));

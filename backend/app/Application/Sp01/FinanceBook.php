@@ -245,6 +245,12 @@ final class FinanceBook
             if ($action === 'sp01.invoice') {
                 $request = $this->normalize($input);
                 $document = $request['document'];
+                if (str_starts_with(strtoupper($document),'SP02CRM_')) {
+                    $proof=app(CrmInvoiceBridge::class)->evidence($company,$actor,(int)substr($document,8),$period);
+                    if ($proof['proof']['issued_by']===$actor || $request!==$this->normalize($proof['input'])) {
+                        throw new DomainException('Only the approved CRM source can supply amounts.');
+                    }
+                }
                 if (isset($prior[$document]) && $this->normalize($prior[$document]) === $request) {
                     return $prior[$document];
                 }
