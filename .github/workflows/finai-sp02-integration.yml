@@ -1,0 +1,75 @@
+name: FinAI SP02 authenticated commerce and concurrent posting
+on:
+  pull_request:
+    paths:
+      - 'public/sp01/**'
+      - 'tests/sp02-**'
+      - 'backend/app/Application/Sp01/**'
+      - 'backend/database/sp02/**'
+      - '.github/workflows/finai-sp02-integration.yml'
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      APP_ENV: testing
+      APP_DEBUG: 'false'
+      APP_URL: http://127.0.0.1:8765
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 33306
+      DB_DATABASE: finai_sp02_ci
+      DB_USERNAME: finai_sp02
+      SESSION_DRIVER: file
+      SESSION_ENCRYPT: 'true'
+      SESSION_SECURE_COOKIE: 'false'
+      CACHE_STORE: array
+      QUEUE_CONNECTION: sync
+      SANCTUM_STATEFUL_DOMAINS: 127.0.0.1:8765
+      FINAI_ALLOWED_ORIGINS: http://127.0.0.1:8765
+      FINAI_SYNTHETIC_COMMERCE_STAGING_ENABLED: 'true'
+      FINAI_AUTH_RELEASE_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          coverage: none
+          extensions: mbstring, xml, dom, curl, pdo_mysql, openssl, fileinfo
+          tools: composer:v2
+      - name: Prepare disposable dependencies
+        run: |
+          composer install -d backend --no-interaction --prefer-dist --no-progress
+          npm install --prefix "$RUNNER_TEMP/ui" --no-audit --ignore-scripts --no-fund playwright-core@1.56.1
+      - name: Run concurrent signed-in sessions against disposable MariaDB on loopback
+        run: |
+          set -euo pipefail
+          test "$CI" = true && test "$GITHUB_ACTIONS" = true
+          umask 077
+          export DB_PASSWORD="$(openssl rand -hex 32)" APP_KEY="base64:$(openssl rand -base64 32)"
+          export MARIADB_DATABASE="$DB_DATABASE" MARIADB_USER="$DB_USERNAME" MARIADB_PASSWORD="$DB_PASSWORD"
+          export MARIADB_ROOT_PASSWORD="$(openssl rand -hex 32)"
+          docker run --detach --rm --name sp02-ci --publish 127.0.0.1:33306:3306 \
+            -e MARIADB_DATABASE -e MARIADB_USER -e MARIADB_PASSWORD -e MARIADB_ROOT_PASSWORD mariadb:10.11
+          trap 'docker stop sp02-ci >/dev/null' EXIT
+          for i in $(seq 1 60); do
+            if docker exec sp02-ci healthcheck.sh --connect --innodb_initialized >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec sp02-ci healthcheck.sh --connect --innodb_initialized
+          cd backend
+          cp .env.example .env
+          mkdir -p storage/framework/{sessions,views,cache/data} storage/logs
+          for path in database/migrations/2026_11_01_00000{1_create_identity_access,2_create_accounting_core}_tables.php database/sp01 database/sp02; do
+            php artisan migrate --path="$path" --force --no-interaction
+          done
+          cp -R ../public/sp01 public/
+          PHP_CLI_SERVER_WORKERS=4 php artisan serve --no-reload --host=127.0.0.1 --port=8765 > "$RUNNER_TEMP/http.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" || true; docker stop sp02-ci >/dev/null' EXIT
+          curl --retry 10 --retry-connrefused -fsS http://127.0.0.1:8765/up >/dev/null
+          NODE_PATH="$RUNNER_TEMP/ui/node_modules" CHROMIUM_PATH="$(command -v google-chrome)" node ../tests/sp02-browser.cjs
