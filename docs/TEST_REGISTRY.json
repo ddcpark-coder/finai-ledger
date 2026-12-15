@@ -3,5 +3,18 @@
   "evidence": "SP03_ACCEPTANCE_EVIDENCE_20261215.md",
   "verified_pr_head_runs": 35,
   "failed": 0,
-  "scope": "PRs 374–381; not exact current merge head certification"
+  "scope": "PRs 374–381; not exact current merge head certification",
+  "additional_pr_evidence": [
+    {
+      "pr": 384,
+      "head": "264910056db92c3e67311e488b8a7d0069b28c04",
+      "runs": [
+        49672932542,
+        49672932533,
+        49672932543
+      ],
+      "conclusion": "success",
+      "scope": "workflow-level"
+    }
+  ]
 }
