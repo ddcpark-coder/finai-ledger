@@ -74,7 +74,7 @@ final class Sp02IntegratedJournalTest extends TestCase
         return app(UnifiedFinancialPreview::class)->report($this->c,$this->a,$this->m,$links);
     }
 
-    private function post(array $links=[],?string $digest=null,bool $close=false): array
+    private function commitBatch(array $links=[],?string $digest=null,bool $close=false): array
     {
         return app(UnifiedJournal::class)->run($this->c,$this->a,$this->m,$links,$digest ?? $this->preview($links)['digest'],$close);
     }
@@ -131,28 +131,28 @@ final class Sp02IntegratedJournalTest extends TestCase
         // Reject after some entries were already prepared. No partial GL, archive or audit mutation.
         $account=DB::table('accounts')->where('code','SP02:revenue');
         $account->update(['active'=>false]);
-        $this->denied(fn()=>$this->post($links));
+        $this->denied(fn()=>$this->commitBatch($links));
         foreach (['journals','journal_entries','sp02_postings','sp01_gl_lines','open_items','audit_logs'] as $table) {
             $this->assertDatabaseCount($table,0);
         }
         $account->update(['active'=>true]);
-        $posted=$this->post($links);
+        $posted=$this->commitBatch($links);
         self::assertSame($posted['debit_cents'],$posted['credit_cents']);
-        self::assertSame(0,$this->post()['new_journals']);
+        self::assertSame(0,$this->commitBatch()['new_journals']);
         $this->denied(fn()=>app(ReverseJournal::class)->execute($posted['journals']['invoice:S'],$a,'VOID',now()->format('Y-m-t')));
         $engine->ingest($c,$a,$item+['channel'=>'rma','event_key'=>'RET','source_key'=>'POS']);
         $this->invoice('CN','credit',900,['source'=>'S']);
-        $return=$this->post([['stock'=>'SP01:RET','invoice'=>'CN']]);
+        $return=$this->commitBatch([['stock'=>'SP01:RET','invoice'=>'CN']]);
         self::assertSame(2,$return['new_journals']);
         self::assertSame(0,$return['result_cents']);
         self::assertSame(1161,$return['assets']['inventory']);
         self::assertSame(2,DB::table('journals')->where('status','reversed')->count());
         self::assertSame(2,DB::table('audit_logs')->where('event_type','journal.reversed')->count());
-        self::assertSame(0,$this->post()['new_journals']);
+        self::assertSame(0,$this->commitBatch()['new_journals']);
         $this->reopen($return['digest']);
         $this->assertTrue(app(FullRecovery::class)->run($c,$a)['verified']);
         DB::table('journal_entries')->where('journal_id',$posted['journals']['invoice:S'])->where('line_no',1)->update(['debit'=>200]);
-        $this->denied(fn()=>$this->post());
+        $this->denied(fn()=>$this->commitBatch());
     }
 
     private function reopen(string $digest): void
@@ -164,7 +164,7 @@ final class Sp02IntegratedJournalTest extends TestCase
             config()->set('database.connections.reopen',['database'=>$path]+config('database.connections.sqlite'));
             DB::setDefaultConnection('reopen');
             self::assertSame($digest,$this->preview()['digest']);
-            self::assertSame(0,$this->post()['new_journals']);
+            self::assertSame(0,$this->commitBatch()['new_journals']);
         } finally {
             DB::setDefaultConnection('sqlite');
             DB::purge('reopen');
@@ -203,6 +203,6 @@ final class Sp02IntegratedJournalTest extends TestCase
         $this->postJson($path.'unifiedClose',$request+compact('digest'))->assertOk()->assertJsonPath('data.closed',true);
         $this->assertDatabaseHas('accounting_periods',['status'=>'locked']);
         $this->denied(fn()=>$this->invoice('LATE','issued',100));
-        self::assertSame(0,$this->post()['new_journals']);
+        self::assertSame(0,$this->commitBatch()['new_journals']);
     }
 }
