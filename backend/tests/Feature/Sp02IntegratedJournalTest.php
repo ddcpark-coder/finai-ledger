@@ -131,6 +131,17 @@ final class Sp02IntegratedJournalTest extends TestCase
         self::assertSame($expected['result_cents'],$proof['result']);
     }
 
+    public function test_mrp_rejects_unsafe_cost_before_multiplication(): void
+    {
+        $plan=app(MaterialPlan::class);
+        // Exercise the arithmetic guard independently of receipt input limits.
+        $method=new \ReflectionMethod($plan,'calculate');
+        $this->manufacture();
+        $lot=DB::table('sp01_lots')->where('company_id',$this->c)->where('sku','F');
+        $lot->update(['unit_cost'=>9007199254740991]);
+        $this->denied(fn()=>$method->invoke($plan,$this->c,2,[['sku'=>'F','per_unit'=>1]]));
+    }
+
     private function manufacture(): void
     {
         $c=$this->c; $a=$this->a; $b=$this->member('inspector',false)->id;
