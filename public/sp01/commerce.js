@@ -8,9 +8,11 @@ const money = cents => eur.format(cents / 100);
 let companyId;
 let cursor = 0;
 let busy = false;
+let shopEnabled = false;
 
 function toggleSource() {
   const receive = fields.channel.value === 'receive';
+  byId('warehouseLabel').hidden = byId('warehouseId').disabled = !receive || !shopEnabled;
   byId('serial').disabled = receive;
   const serialized = !receive && !!byId('serial').value;
   fields.lot.required = receive || (serialized && fields.channel.value !== 'rma');
@@ -692,6 +694,8 @@ function showUnified(data,body,company,user) {
     const source = row.link || row;
     const label = [row.document,row.statement && (row.statement+' / '+row.line),source.stock,row.reference!==row.document && row.reference].filter(Boolean).join(' · ');
     add(doc,'summary',label+(data.journals?.[row.event] ? ' · temeljnica '+data.journals[row.event] : ''));
+    if (source.shop) add(doc,'p',source.shop.provider+' · '+source.shop.external_order_id+
+      ' · enota '+source.shop.unit+' · skladišče '+source.shop.warehouse);
     if (row.crm) add(doc,'p','Enota '+row.crm.unit+' · ponudba '+row.crm.quote_id+
       ' · naročilo '+row.crm.order_id+' · dobavnica '+row.crm.delivery_id+' · račun '+row.crm.invoice_number);
     if (source.lot) add(doc,'p',[source.sku,source.lot,source.quantity+' kos'].join(' · '));
@@ -720,8 +724,52 @@ function showUnified(data,body,company,user) {
   integrated.focus();
 }
 
+const shopDetails = byId('shopDetails');
+const shopId = byId('shopId');
+shopId.oninput = () => shopDetails.replaceChildren();
+byId('shopForm').onsubmit = e => {
+  e.preventDefault();
+  run('/shopPreview',{order_id:shopId.valueAsNumber});
+};
+function showShop(data,company,user) {
+  const states = {reviewed:'Pregledano',reserved:'Rezervirano',posted:'Izdano',reversed:'Vrnjeno'};
+  if (!data.demo_only || data.id !== shopId.valueAsNumber || !states[data.status] ||
+      !/^[a-f0-9]{64}$/.test(data.digest) || !Array.isArray(data.lines) ||
+      data.lines.reduce((a,b)=>a+b.total_cents,0)!==data.total_cents) throw new Error('document');
+  add(shopDetails,'h3',states[data.status]+' · '+data.external_order_id);
+  add(shopDetails,'p',data.provider+' · enota '+data.unit+' · skladišče '+data.warehouse+' · '+money(data.total_cents));
+  const form = add(shopDetails,'form','');
+  const inputs = [];
+  for (const row of data.lines) {
+    add(form,'p',[row.source,row.sku,row.quantity+' kos',money(row.total_cents),row.lot,row.return_source].filter(Boolean).join(' · '));
+    if (data.status==='reviewed') {
+      const field = add(add(form,'label','LOT za '+row.sku+' · '+row.source),'input','');
+      Object.assign(field,{required:true,maxLength:64,pattern:'[A-Za-z0-9_\\-]{1,64}'});
+      inputs.push(field);
+    }
+  }
+  const action = {reviewed:'/shopReserve',reserved:'/shopApprove',posted:'/shopReturn'}[data.status];
+  if (action && company.permissions?.includes('orders.write') &&
+      (data.status==='reviewed' || company.permissions.includes('orders.approve'))) {
+    if (data.status==='posted') {
+      add(form,'p','Za vračilo bo treba povezati še ločen dobropis za vsako vrstico.');
+      const check=add(add(form,'label','Potrjujem vračilo vseh izdelkov'),'input','');
+      Object.assign(check,{type:'checkbox',required:true});
+    }
+    add(form,'button',{reviewed:'Rezerviraj vse vrstice',reserved:'Potrdi izdajo',posted:'Vrni vse vrstice'}[data.status]);
+  }
+  form.onsubmit = e => {
+    e.preventDefault();
+    if (action && form.reportValidity() && company.id===companyId && data.id===shopId.valueAsNumber)
+      run(action,{order_id:data.id,digest:data.digest,...(inputs.length?{lots:inputs.map(x=>x.value)}:{})},cursor,user);
+  };
+  shopDetails.focus();
+}
+
 async function run(path, body, after = cursor, expectedUser) {
   if (busy) return;
+  shopDetails.replaceChildren();
+  shopId.disabled = true;
   clearUnified();
   byId('linkFields').disabled = true;
   clearPlan();
@@ -748,12 +796,18 @@ async function run(path, body, after = cursor, expectedUser) {
     companyId = company.id;
     byId('company').textContent = company.name + ' · ID ' + company.id;
     const api = '/api/companies/' + company.id + '/demo/sp01';
-    if (unifiedPaths.includes(path)) {
+    const shopPath = ['/shopPreview','/shopReserve','/shopApprove','/shopReturn'].includes(path);
+    if (unifiedPaths.includes(path) || shopPath) {
       const me = await call('/api/me');
       if (!Number.isSafeInteger(me.id) || (expectedUser && expectedUser !== me.id)) throw new Error('changed');
       const result = await call(api + path,body);
       const current = await call('/api/me/active-company');
       if (current?.id!==company.id || (await call('/api/me')).id!==me.id) throw new Error('changed');
+      if (shopPath) {
+        showShop(result,current,me.id);
+        byId('status').textContent = 'Spletno naročilo je preverjeno.';
+        return;
+      }
       showUnified(result,body,current,me.id);
       byId('status').textContent = 'Uskladitev zaključena.';
       return;
@@ -879,6 +933,9 @@ async function run(path, body, after = cursor, expectedUser) {
     const report = await call(api + (after ? '?after_id=' + after : ''));
     cursor = after;
     byId('workspace').hidden = false;
+    shopEnabled = report.shop_available===true;
+    byId('shopPanel').hidden = !shopEnabled;
+    toggleSource();
     show(report,body?.event_key);
     byId('status').textContent = receipt || 'Podatki osveženi.';
   } catch (error) {
@@ -899,6 +956,9 @@ async function run(path, body, after = cursor, expectedUser) {
     byId('partnerForm').reset();
     procurement.replaceChildren();
     journal.replaceChildren();
+    shopId.value = '';
+    byId('warehouseId').value = '';
+    shopEnabled = false;
     byId('workspace').hidden = true;
     byId('company').textContent = '';
     byId('items').replaceChildren();
@@ -910,6 +970,7 @@ async function run(path, body, after = cursor, expectedUser) {
     byId('status').textContent = receipt + ' ' + (notices[error.message] || 'Preverite sejo in povezavo. Pred ponovitvijo osvežite stanje.');
     if (error.message === 'changed') { companyId = undefined; cursor = 0; }
   } finally {
+    shopId.disabled = false;
     byId('linkFields').disabled = false;
     byId('refresh').disabled = form.querySelector('fieldset').disabled = byId('financeFields').disabled = byId('docFields').disabled = byId('procurementFields').disabled = byId('lookupFields').disabled = byId('planFields').disabled = busy = false;
   }
@@ -922,6 +983,8 @@ form.onsubmit = event => {
   if (!data.lot) delete data.lot;
   if (!data.serial) delete data.serial;
   if (data.channel === 'receive') {
+    if (data.warehouse_id) data.warehouse_id = Number(data.warehouse_id);
+    else delete data.warehouse_id;
     const {channel,event_key,...rest} = data;
     run('/receive',{source:event_key,...rest});
   } else run('/events',data);

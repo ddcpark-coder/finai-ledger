@@ -39,7 +39,7 @@ final class UnifiedFinancialPreview
                 $this->check($rows->count()<=10000);
                 return $rows;
             };
-            $stock=$invoices=$bank=$mapped=$events=$byStock=$seen=$dates=$evidence=[];
+            $stock=$invoices=$bank=$mapped=$events=$byStock=$seen=$dates=$evidence=$shops=[];
             foreach ($read('sp01_journal') as $line) {
                 $month=substr($line->posted_at,0,7);
                 $this->check(($dates[$line->source] ?? $month)===$month);
@@ -58,6 +58,16 @@ final class UnifiedFinancialPreview
                 $stock[]=$item;
                 $evidence[$id]=['stock'=>$row->source,'sku'=>$row->sku,'lot'=>$row->lot,
                     'quantity'=>(int)$row->quantity,'movement'=>$item];
+                if (preg_match('/^(RMA:)?SHOP:([1-9][0-9]*):([1-9][0-9]*)$/D',$row->source,$match)) {
+                    $oid=(int)$match[2];
+                    $order=$shops[$oid] ??= app(ShopFulfilment::class)->run($company,$actor,$oid,'preview');
+                    $line=$order['lines'][(int)$match[3]-1] ?? null;
+                    $this->check($line && ($line[$match[1]?'return_source':'source'] ?? '')===$row->source &&
+                        $row->lot===$line['lot'] && $row->sku===$line['sku'] &&
+                        (int)$row->total_cents===$line['total_cents'] && (int)$row->quantity===$line['quantity']);
+                    $evidence[$id]['shop']=array_intersect_key($order,array_flip(
+                        ['provider','external_order_id','warehouse','unit','fingerprint','id']));
+                }
                 if (!in_array($row->kind,['receipt','external'],true)) $events['stock:'.$id]=$evidence[$id]+['period'=>$month];
             }
             foreach ($read('sp01_invoices') as $row) {

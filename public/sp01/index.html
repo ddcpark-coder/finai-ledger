@@ -20,6 +20,7 @@
 <label>Kanal<select name="channel"><option value="commerce">Spletna trgovina</option><option value="pos">Blagajna</option><option value="rma">Vračilo</option><option value="receive">Prevzem zaloge</option></select></label>
 <label>Ključ dogodka<input name="event_key" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64" required></label>
 <label>LOT (obvezen pri prevzemu)<input name="lot" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64"></label>
+<label id="warehouseLabel" hidden>ID skladišča za spletna naročila (neobvezno)<input disabled type="number" id="warehouseId" name="warehouse_id" min="1" max="999999999999"></label>
 <label>Artikel (SKU)<input name="sku" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64" required></label>
 <label>Serijska oznaka (za serijsko prodajo in vračilo)<input id="serial" name="serial" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64"></label>
 <label>Količina<input name="quantity" type="number" min="1" max="10000" required></label>
@@ -29,6 +30,15 @@
 </div>
 </fieldset>
 </form>
+<section id="shopPanel" hidden aria-labelledby="shopHeading">
+<h2 id="shopHeading">Spletna naročila po skladiščih</h2>
+<p>Odprite pregledano testno naročilo. Rezervirajte LOT iz navedenega skladišča. Izdajo nato potrdi druga pooblaščena oseba.</p>
+<form id="shopForm" autocomplete="off">
+<label>ID pregledanega naročila<input type="number" min="1" max="999999999999" id="shopId" required></label>
+<button>Odpri spletno naročilo</button>
+</form>
+<div id="shopDetails" aria-live="polite" tabindex="-1"></div>
+</section>
 <button type="button" id="reconcile">Preveri zalogo in knjižbe</button>
 <button type="button" id="ledger">Prikaži glavno knjigo</button>
 <h2>Računi in obdobja</h2>

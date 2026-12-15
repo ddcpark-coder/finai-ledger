@@ -1,7 +1,9 @@
 <?php
 declare(strict_types=1);
 use App\Models\{Company,User};
-use App\Application\Sp01\{StockLedger,FinanceBook,CommerceEngine,BankBook};
+use App\Application\Sp01\{FinanceBook,ShopFulfilment,BankBook};
+use App\Application\Integrations\SyntheticCommerceReview;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\DB;
 require __DIR__.'/../backend/vendor/autoload.php';
 $app=require __DIR__.'/../backend/bootstrap/app.php';
@@ -21,13 +23,14 @@ $price=$case['unit_price_cents'];
 $rate=$case['vat_bps'];
 $c=Company::create(['name'=>'SP02 QA','active'=>true])->id;
 $role=DB::table('roles')->insertGetId(['key'=>'sp02-ci','name'=>'CI','system'=>true]);
-foreach (['orders.write','orders.read','ledger.post','ledger.read','ledger.close_period'] as $key) {
+foreach (['orders.approve','orders.write','orders.read','ledger.post','ledger.read','ledger.close_period'] as $key) {
     $id=DB::table('permissions')->insertGetId(['key'=>$key,'name'=>$key]);
     DB::table('permission_role')->insert(['role_id'=>$role,'permission_id'=>$id]);
 }
 foreach (['one','two'] as $who) {
     $u=User::create(['name'=>$who,'email'=>$who.'@example.test','password'=>$phrase,'active'=>true]);
     $u->markEmailAsVerified();
+    $actors[$who]=$u->id;
     $u->companies()->attach($c,['role_id'=>$role,'status'=>'active','joined_at'=>now()]);
 }
 $a=$u->id;
@@ -38,12 +41,30 @@ foreach (['bank','receivable','payable','inventory','cost_of_sales','revenue','i
     DB::table('accounts')->insert(['company_id'=>$c,'code'=>'SP02:'.$name,'name'=>$name,'type'=>'sp02_'.$name,
         'requires_open_item'=>in_array($name,['receivable','payable'],true)]);
 }
-app(StockLedger::class)->receive($c,$a,'GR1','BOX','L1',$q,$cost);
-$event=app(CommerceEngine::class)->ingest($c,$a,['channel'=>'commerce','sku'=>'BOX','lot'=>'L1','quantity'=>$q,'unit_cents'=>$price,'event_key'=>'SALE']);
-if ($event['status']!=='processed') exit(44);
+Schema::create('warehouses',function ($t) {
+    $t->id();$t->unsignedBigInteger('company_id');$t->boolean('active')->default(true);
+});
+(require __DIR__.'/../backend/database/migrations/2026_11_14_000023_create_business_units_and_commerce_inbox.php')->up();
+$unit=DB::table('business_units')->insertGetId(['company_id'=>$c,'code'=>'PE-02','name'=>'Synthetic unit']);
+$warehouse=DB::table('warehouses')->insertGetId(['company_id'=>$c]);
+DB::table('business_unit_warehouses')->insert(['company_id'=>$c,'business_unit_id'=>$unit,'warehouse_id'=>$warehouse]);
+$conn=DB::table('commerce_connections')->insertGetId(['company_id'=>$c,'provider'=>'shopify','code'=>'SYN-SHOP-01','status'=>'draft']);
+DB::table('commerce_sku_mappings')->insert(['company_id'=>$c,'connection_id'=>$conn,'external_sku'=>'SYN-BOX','internal_sku'=>'BOX']);
+$shop=app(ShopFulfilment::class);
+$shop->receive($c,$a,['warehouse_id'=>$warehouse,'source'=>'GR1','sku'=>'BOX','lot'=>'L1','quantity'=>$q,'unit_cents'=>$cost]);
+$format=fn(int $n)=>sprintf('%d.%02d',intdiv($n,100),$n%100);
+$raw=json_encode(['id'=>7001,'demoOnly'=>true,'issuedAt'=>gmdate('Y-m-d\TH:i:s\Z'),'currency'=>'EUR',
+    'total_price'=>$format($price*$q),'line_items'=>[['sku'=>'SYN-BOX','quantity'=>$q,'price'=>$format($price)]]],JSON_THROW_ON_ERROR);
+$secret=bin2hex(random_bytes(24));
+$headers=['Content-Type'=>'application/json','X-Shopify-Topic'=>'orders/create',
+    'X-Shopify-Hmac-SHA256'=>base64_encode(hash_hmac('sha256',$raw,$secret,true)),
+    'X-Shopify-Shop-Domain'=>'synthetic-shop.myshopify.com','X-Shopify-Webhook-Id'=>'11111111-2222-4333-8444-555555555555'];
+$receipt=$shop->stage($c,$a,'shopify',$raw,$headers,$secret,'SYN-SHOP-01',$warehouse);
+$order=(int)$receipt['id'];
+app(SyntheticCommerceReview::class)->decide($c,$actors['one'],$order,'reviewed');
 foreach (['P'=>'received','S'=>'issued'] as $document=>$kind) {
     app(FinanceBook::class)->run($c,$a,compact('period','kind','document')+['net_cents'=>$document==='P'?$cost*$q:$price*$q,'vat_bps'=>$rate],'sp01.invoice');
 }
 app(BankBook::class)->run($c,$a,compact('period')+['statement'=>'M','lines'=>[
     ['reference'=>'P','direction'=>'out','amount_cents'=>12200],['reference'=>'S','direction'=>'in','amount_cents'=>18300]]],'sp01.statement');
-echo json_encode(compact('c','period'),JSON_THROW_ON_ERROR);
+echo json_encode(compact('c','period','order'),JSON_THROW_ON_ERROR);

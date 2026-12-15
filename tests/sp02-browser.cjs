@@ -5,7 +5,7 @@ const password = require('node:crypto').randomBytes(32).toString('hex');
 const expected = require('./fixtures/sp02-paid-sale.json').expected;
 const base = 'http://127.0.0.1:8765';
 (async()=>{
-  const {c,period} = JSON.parse(execFileSync('php',[__dirname+'/sp02-seed.php'],{input:password,encoding:'utf8'}));
+  const {c,period,order} = JSON.parse(execFileSync('php',[__dirname+'/sp02-seed.php'],{input:password,encoding:'utf8'}));
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   try {
     async function login(who,width) {
@@ -25,8 +25,25 @@ const base = 'http://127.0.0.1:8765';
       assert.deepEqual(statuses,[204,200,204,200]);
       await page.goto(base+'/sp01/index.html');
       await page.locator('#workspace').waitFor();
+      return page;
+    }
+    const pages = await Promise.all([login('one',390),login('two',1366)]);
+    async function openShop(page) {
+      await page.locator('#shopId').fill(String(order));
+      await page.getByRole('button',{name:'Odpri spletno naročilo'}).click();
+      await page.locator('#shopDetails h3').waitFor();
+    }
+    const [buyer,checker]=pages;
+    await openShop(buyer);
+    await buyer.getByLabel('LOT za BOX',{exact:false}).fill('L1');
+    await buyer.getByRole('button',{name:'Rezerviraj vse vrstice'}).click();
+    await buyer.getByText('Rezervirano · SYN-7001-SHOPIFY').waitFor();
+    await openShop(checker);
+    await checker.getByRole('button',{name:'Potrdi izdajo'}).click();
+    await checker.getByText('Izdano · SYN-7001-SHOPIFY').waitFor();
+    await Promise.all(pages.map(async page=>{
       await page.locator('#financePeriod').fill(period);
-      await page.locator('#sourceLinks').fill('GR1;P\nSP01:SALE;S');
+      await page.locator('#sourceLinks').fill('GR1;P\nSHOP:'+order+':1;S');
       await page.locator('#unifiedPreview').press('Enter');
       await page.locator('#integratedReport h3').waitFor();
       assert.equal(await page.locator('meter').count(),3);
@@ -37,9 +54,8 @@ const base = 'http://127.0.0.1:8765';
       await page.getByLabel('Podrobnost').selectOption({label:'Napredno'});
       await page.locator('.reportColumns section:last-child summary').first().press('Enter');
       await page.locator('#integratedReport input[type=checkbox]').check();
-      return page;
-    }
-    const pages = await Promise.all([login('one',390),login('two',1366)]);
+      assert.match(await page.locator('#integratedReport').textContent(),/SYN-7001-SHOPIFY/);
+    }));
     const results = await Promise.all(pages.map(async page=>{
       const response=page.waitForResponse(r=>r.url().endsWith('/unifiedPost'));
       await page.getByRole('button',{name:'Knjiži v testno glavno knjigo'}).click();
@@ -57,6 +73,6 @@ const base = 'http://127.0.0.1:8765';
     await page.locator('#integratedReport input[type=checkbox]').check();
     await page.getByRole('button',{name:'Zakleni obdobje'}).click();
     await page.getByText('Zaključeno obdobje · '+period).waitFor();
-    console.log('SP02 PASS: two signed-in Chromium sessions 390/1366, MariaDB replay [0,5], 5000/6100/1100 cents, lock');
+    console.log('SP02 PASS: signed Shopify, warehouse reservation and independent approval, two signed-in Chromium sessions 390/1366, MariaDB replay [0,5], 5000/6100/1100 cents, lock');
   } finally { await browser.close(); }
 })().catch(err=>{console.error(err.message); process.exitCode=1;});

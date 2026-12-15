@@ -164,7 +164,7 @@ final class SyntheticCommerceReview
         ];
     }
 
-    private static function verifyRow(object $row): array
+    public static function verifyRow(object $row): array
     {
         if (! is_string($row->normalized_json) ||
             ! is_string($row->fingerprint) ||
