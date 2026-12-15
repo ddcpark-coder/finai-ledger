@@ -65,6 +65,11 @@ final class IntegratedRecovery
     private function schema(string $table): array
     {
         $columns=Schema::getColumnListing($table);
+        // No public-link material belongs in an offline business package.
+        if ($table==='quotes' && in_array('public_token_hash',$columns,true)) {
+            $this->check(!DB::table('quotes')->whereNotNull('public_token_hash')->exists());
+            $columns=array_values(array_diff($columns,['public_token_hash']));
+        }
         $this->check($columns!==[] && !array_filter($columns,fn($n)=>!preg_match('/^[a-z_][a-z0-9_]*$/D',$n)
             || preg_match('/password|secret|token|private_key|remember_|two_factor/',$n)));
         return $columns;
@@ -77,7 +82,7 @@ final class IntegratedRecovery
             $columns=$this->schema($name);
             $sort=in_array('id',$columns,true)?'id':'company_id';
             $rows=[];
-            foreach (DB::table($name)->orderBy($sort)->limit(10001)->cursor() as $record) {
+            foreach (DB::table($name)->select($columns)->orderBy($sort)->limit(10001)->cursor() as $record) {
                 $row=(array)$record;
                 $this->check(array_keys($row)===$columns && count($rows)<10000 && ++$count<=50000 &&
                     (!array_key_exists('company_id',$row) || $row['company_id']===$company));
