@@ -141,10 +141,12 @@ final class MaterialPlan
             $row = &$items[$lot->sku];
             $take = min($row['required']-$row['allocated'], $lot->on_hand-$lot->reserved);
             if ($take > 0) {
-                $cost = $take * (int)$lot->unit_cost;
-                if ($cost > 9007199254740991 - $total) {
+                $unitCost = (int)$lot->unit_cost;
+                if ($unitCost < 0 || ($unitCost > 0 &&
+                    $take > intdiv(9007199254740991 - $total, $unitCost))) {
                     throw new DomainException('Unsafe client amount.');
                 }
+                $cost = $take * $unitCost;
                 $total += $cost;
                 $row['allocated'] += $take;
                 $row['cost_cents'] += $cost;
