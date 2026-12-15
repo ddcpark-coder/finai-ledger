@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "as_of": "2026-12-16",
+  "integration_branch": "integration/sp01-4",
+  "formal": {
+    "accepted": 8,
+    "total": 20,
+    "percent": 40
+  },
+  "last_verified_business_merge": "d44c097f0c081e93e667787e45c3a11c5401e120",
+  "next_issue": 382,
+  "production_approval": false
+}
