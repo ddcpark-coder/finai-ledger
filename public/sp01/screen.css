@@ -27,6 +27,13 @@ output{display:inline-block;margin-left:.5rem}
 .kpis,.reportColumns{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:.8rem}
 .kpis>div,figure{padding:1rem;border:1px solid #547792;border-radius:.65rem}
 .kpis dd{font-weight:680;letter-spacing:-.02em;margin:.2rem 0 0;font-size:1.38em;font-variant-numeric:tabular-nums}
+#integratedReport .kpis button{margin:0;padding:.3rem 0;text-align:left;background:none;color:inherit;border:0;text-decoration:underline;text-underline-offset:.2em;max-width:100%}
+.kpis>div:has([aria-expanded=true]),#metricSources{border:2px solid currentColor}
+#metricSources{border-radius:.65rem;padding:1rem}
+#metricSources h4{margin:0}
+#metricSources li{padding:.5rem 0;font-variant-numeric:tabular-nums}
+#metricSources li+li{border-top:1px solid #708ca7}
+#metricSources ol{padding-inline-start:1.5rem;margin-bottom:0}
 #unified figure{margin:1rem 0}
 #unified figcaption{font-weight:bold;margin-bottom:.75rem}
 #unified meter{display:block;width:100%;height:1.2rem;margin:.25rem 0 .65rem}

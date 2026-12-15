@@ -640,6 +640,53 @@ function configureView(user,company) {
   update();
 }
 
+function reconcileMetrics(data) {
+  const checked = n => {
+    if (!Number.isSafeInteger(n)) throw new Error('document');
+    return n;
+  };
+  const margin = ['revenue','cost_of_sales'];
+  const result = [...margin,'expense'];
+  const metrics = [
+    ['Prihodki',data.revenue_cents,['revenue'],-1],
+    ['Marža',data.margin_cents,margin,-1],
+    ['Izid do konca obdobja',data.result_cents,result,-1],
+    ['Izid meseca',data.month_result_cents,result,-1,true],
+    ['Denar',data.net_cash_cents,['bank'],1],
+    ['Zaloga',data.assets.inventory,['inventory'],1],
+    ['Terjatve',data.open_items.receivable,['receivable'],1],
+    ['Obveznosti do dobaviteljev',data.open_items.payable,['payable'],-1],
+    ['Razlika DDV',data.tax_due_cents,['input_tax','output_tax'],-1]
+  ];
+  let receipts=0, payments=0, turnover=0;
+  for (const row of data.sources) for (const line of row.entries) {
+    const n=checked(line.amount_cents);
+    if (n<=0 || line.debit===line.credit) throw new Error('document');
+    turnover=checked(turnover+n);
+    if (line.debit==='bank') receipts=checked(receipts+n);
+    if (line.credit==='bank') payments=checked(payments+n);
+  }
+  if (turnover!==data.debit_cents) throw new Error('document');
+  const details = metrics.map(([label,value,accounts,sign,monthly])=>{
+    let total=0;
+    const parts=[];
+    for (const row of data.sources) {
+      if (monthly && row.period!==data.period) continue;
+      for (const line of row.entries) {
+        const weight=Number(accounts.includes(line.debit))-Number(accounts.includes(line.credit));
+        if (!weight) continue;
+        const effect=weight*sign*line.amount_cents;
+        total=checked(total+effect);
+        parts.push({row,line,effect});
+      }
+    }
+    if (total!==value) throw new Error('document');
+    return [label,value,parts];
+  });
+  const settled=checked(checked(data.net_cash_cents+data.open_items.receivable)-data.open_items.payable);
+  return {details,receipts,payments,settled};
+}
+
 function showUnified(data,body,company,user) {
   if (!Number.isSafeInteger(user) || data.period!==body.period || data.demo_only!==true ||
       !/^[0-9a-f]{64}$/.test(data.digest) || data.debit_cents!==data.credit_cents ||
@@ -649,6 +696,7 @@ function showUnified(data,body,company,user) {
     if (!Number.isSafeInteger(n)) throw new Error('document');
     return money(n);
   };
+  const {details:metrics,receipts,payments,settled}=reconcileMetrics(data);
   const id = data.period;
   const title = data.closed ? 'Zaključeno obdobje' : data.persistent ? 'Knjiženo' : 'Predogled brez knjiženja';
   add(integrated,'h3',title+' · '+id);
@@ -657,15 +705,54 @@ function showUnified(data,body,company,user) {
     add(integrated,'p','Novih temeljnic v testni glavni knjigi · '+data.new_journals);
   }
   configureView(user,company.id);
+  add(integrated,'p','Izberite kazalnik za pregled listin in vpliva posamezne knjižbe na znesek.');
   const kpis = add(integrated,'dl','');
   kpis.className = 'kpis';
-  const metrics = [['Prihodki',data.revenue_cents],['Marža',data.margin_cents],['Izid do konca obdobja',data.result_cents],
-    ['Izid meseca',data.month_result_cents],['Denar',data.net_cash_cents],['Zaloga',data.assets.inventory],
-    ['Terjatve',data.open_items.receivable],['Obveznosti do dobaviteljev',data.open_items.payable],['Razlika DDV',data.tax_due_cents]];
-  for (const [label,n] of metrics) {
-    const pair = add(kpis,'div','');
-    add(pair,'dt',label); add(pair,'dd',amount(n));
+  const detail=add(integrated,'section','');
+  Object.assign(detail,{id:'metricSources',hidden:true});
+  let selected;
+  function closeMetric() {
+    detail.hidden=true;
+    selected.setAttribute('aria-expanded','false');
+    selected.focus();
+    selected=null;
   }
+  detail.onkeydown=e=>{ if (e.key==='Escape') closeMetric(); };
+  for (const [label,n,parts] of metrics) {
+    const pair = add(kpis,'div','');
+    const button=add(add(pair,'dt',''),'button',label);
+    button.setAttribute('aria-expanded','false');
+    button.setAttribute('aria-controls',detail.id);
+    add(pair,'dd',amount(n));
+    button.onclick=()=>{
+      if (selected===button) return closeMetric();
+      selected?.setAttribute('aria-expanded','false');
+      selected=button;
+      button.setAttribute('aria-expanded','true');
+      detail.replaceChildren();
+      const heading=add(detail,'h4',label+' · '+amount(n));
+      heading.tabIndex=-1;
+      add(detail,'button','Zapri razčlenitev').onclick=closeMetric;
+      if (!parts.length) add(detail,'p','Za ta kazalnik ni knjižb.');
+      else {
+        const list=add(detail,'ol','');
+        for (const {row,line,effect} of parts) {
+          const item=add(list,'li','');
+          const ref=data.journals?.[row.event];
+          add(item,'strong',(effect>0?'+':'')+amount(effect));
+          add(item,'span',' · '+[row.period,row.document,row.statement && (row.statement+' / '+row.line),
+            (row.link||row).stock,ref && ('temeljnica '+ref)].filter(Boolean).join(' · '));
+          add(item,'div',(accountNames[line.debit] || line.debit)+' → '+(accountNames[line.credit] || line.credit));
+        }
+      }
+      detail.hidden=false;
+      heading.focus();
+    };
+  }
+  add(integrated,'h4','Denarni tok do konca obdobja');
+  add(integrated,'p','Prilivi '+amount(receipts)+' · odlivi '+amount(payments)+' · razlika '+amount(data.net_cash_cents));
+  add(integrated,'p','Če bi danes poravnali vse odprte terjatve in obveznosti do dobaviteljev, bi stanje znašalo '+
+    amount(settled)+'. Izračun ne vključuje drugih prihodnjih plačil ali poračuna DDV.');
   add(integrated,'p','Sredstva '+amount(data.assets_cents)+' · obveznosti '+amount(data.liabilities_cents)+
     ' · izid '+amount(data.result_cents));
   add(integrated,'strong','Debet '+amount(data.debit_cents)+' = kredit '+amount(data.credit_cents));

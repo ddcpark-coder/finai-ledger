@@ -44,7 +44,7 @@ jobs:
       - name: Prepare disposable dependencies
         run: |
           composer install -d backend --no-interaction --prefer-dist --no-progress
-          npm install --prefix "$RUNNER_TEMP/ui" --no-audit --ignore-scripts --no-fund playwright-core@1.56.1
+          npm install --prefix "$RUNNER_TEMP/ui" --no-audit --ignore-scripts --no-fund playwright-core@1.56.1 axe-core@4.10.3
       - name: Run concurrent signed-in sessions against disposable MariaDB on loopback
         run: |
           set -euo pipefail
@@ -73,3 +73,9 @@ jobs:
           trap 'kill "$pid" || true; docker stop sp02-ci >/dev/null' EXIT
           curl --retry 10 --retry-connrefused -fsS http://127.0.0.1:8765/up >/dev/null
           NODE_PATH="$RUNNER_TEMP/ui/node_modules" CHROMIUM_PATH="$(command -v google-chrome)" node ../tests/sp02-browser.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FinAI-SP02-analytics
+          path: ${{ runner.temp }}/sp02-evidence
+          if-no-files-found: error
+          retention-days: 7
