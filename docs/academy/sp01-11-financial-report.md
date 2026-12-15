@@ -1,0 +1,2 @@
+# SP01.11 cumulative synthetic financial report
+Report derives balances from reconciled stock, invoice and bank input. Partial payments remain open; negative bank is overdraft. Input and output VAT are separate and net difference is informational. Negative inventory/WIP and open item mismatch fail closed. No fiscal period cutoff, statutory account mapping, persistent postings or API adapter yet. No real data.

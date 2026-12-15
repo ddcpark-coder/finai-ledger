@@ -1,0 +1,5 @@
+# STORAGE-03 / SP01.10 — first implementation slice
+2026-12-15. No server deployment, migration, deletion, or external submissions.
+Storage-01 removed 115 releases (6245 MiB estimated); Storage-02 removed 230 duplicate files (837 MiB estimated); API /up 200 after both. Remaining exceptional release and two unique incoming pairs are protected.
+The retention planner is report-only. It requires two explicitly approved rollback candidates and supports extra pins. It does not infer successful deployments from mtime. Quota requires actual account usage and limit, not filesystem df. Unknown quota blocks. Before automatic execution: verified promotion history, rollback test, account identity and isolation, lock shared by every writer, manifest verification, recovery-reference protection, dry run and explicit activation. WEB rotation and server integration remain open.
+SP01.10 adds a pure integer-cent posting batch control and synthetic lifecycle unit case. It does not yet bridge SP01 and the business journals; tax, year-end, platform adapters, persistence, authorization and concurrent replay remain open. No statutory claims. P09–P12 remain open; formal 8/20.

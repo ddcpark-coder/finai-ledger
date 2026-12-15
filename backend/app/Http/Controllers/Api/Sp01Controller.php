@@ -10,6 +10,8 @@ use App\Application\Sp01\GeneralLedger;
 use App\Application\Sp01\FinanceBook;
 use App\Application\Sp01\BankBook;
 use App\Application\Sp01\FinancialStatements;
+use App\Application\Sp01\UnifiedFinancialPreview;
+use App\Application\Sp01\UnifiedJournal;
 use Illuminate\Support\Facades\DB;
 use App\Application\Sp01\DocumentRegister;
 use App\Application\Sp01\FullRecovery;
@@ -33,14 +35,14 @@ final class Sp01Controller extends Controller
         $action = $request->route()->getName();
         try {
             CompanyWorkflowAccess::requirePermission($companyId, $actor,
-                in_array($action, ['sp01.report','sp01.reconcile','sp01.plan','sp01.reviewPlan','sp01.workDocument','sp01.order','sp01.traceSerial','sp01.procurement','sp01.ledger','sp01.restoreCheck','sp01.documents','sp01.document','sp01.trialBalance','sp01.postLedger','sp01.recovery','sp01.finance','sp01.closePeriod','sp01.openItems','sp01.statements'], true) ? 'orders.read' : 'orders.write');
-            if (in_array($action,['sp01.postLedger','sp01.trialBalance','sp01.recovery','sp01.finance','sp01.closePeriod','sp01.openItems','sp01.statements','sp01.invoice','sp01.statement'],true)) {
+                in_array($action, ['sp01.report','sp01.reconcile','sp01.plan','sp01.reviewPlan','sp01.workDocument','sp01.order','sp01.traceSerial','sp01.procurement','sp01.ledger','sp01.restoreCheck','sp01.documents','sp01.document','sp01.trialBalance','sp01.postLedger','sp01.recovery','sp01.finance','sp01.closePeriod','sp01.openItems','sp01.statements','sp01.unifiedPreview'], true) ? 'orders.read' : 'orders.write');
+            if (in_array($action,['sp01.postLedger','sp01.trialBalance','sp01.recovery','sp01.finance','sp01.closePeriod','sp01.openItems','sp01.statements','sp01.unifiedPreview','sp01.unifiedPost','sp01.unifiedClose','sp01.invoice','sp01.statement'],true)) {
                 CompanyWorkflowAccess::requirePermission($companyId,$actor,'ledger.read');
             }
-            if ($action === 'sp01.closePeriod') {
+            if (in_array($action,['sp01.closePeriod','sp01.unifiedClose'],true)) {
                 CompanyWorkflowAccess::requirePermission($companyId,$actor,'ledger.close_period');
             }
-            if (in_array($action,['sp01.postLedger','sp01.invoice','sp01.statement'],true)) {
+            if (in_array($action,['sp01.unifiedPost','sp01.unifiedClose','sp01.postLedger','sp01.invoice','sp01.statement'],true)) {
                 CompanyWorkflowAccess::requirePermission($companyId,$actor,'ledger.post');
             }
         } catch (\DomainException) {
@@ -55,6 +57,10 @@ final class Sp01Controller extends Controller
                 'lines.*'=>'required|array:reference,direction,amount_cents','lines.*.reference'=>$key,
                 'lines.*.direction'=>'required|string|in:in,out',
                 'lines.*.amount_cents'=>'required|integer|between:1,2000000000'],
+            'sp01.unifiedPost','sp01.unifiedClose','sp01.unifiedPreview' =>
+                ($action==='sp01.unifiedPreview'?[]:['digest'=>['required','string','regex:/^[a-f0-9]{64}$/D']]) + ['period'=>$period,'links'=>'present|array|max:10000',
+                'links.*'=>'required|array:stock,invoice','links.*.stock'=>'required|string|regex:/\\A[A-Za-z0-9._:-]{1,96}\\z/',
+                'links.*.invoice'=>$key],
             'sp01.openItems','sp01.statements','sp01.finance','sp01.closePeriod' => ['period'=>$period],
             'sp01.invoice' => ['period'=>$period,'document'=>$key,
                 'kind'=>'required|string|in:issued,received,advance,credit',
@@ -112,9 +118,16 @@ final class Sp01Controller extends Controller
         try {
             $data = match ($action) {
                 'sp01.statement','sp01.openItems' => app(BankBook::class)->run($companyId,$actor,$input,$action),
+                'sp01.unifiedPost','sp01.unifiedClose' => app(UnifiedJournal::class)->run(
+                    $companyId,$actor,$input['period'],$input['links'],$input['digest'],$action==='sp01.unifiedClose'),
+                'sp01.unifiedPreview' => app(UnifiedFinancialPreview::class)->report($companyId,$actor,$input['period'],$input['links']),
                 'sp01.statements' => app(FinancialStatements::class)->report($companyId,$actor,$input['period']),
                 'sp01.invoice','sp01.finance' => app(FinanceBook::class)->run($companyId,$actor,$input,$action),
                 'sp01.closePeriod' => DB::transaction(function () use ($companyId,$actor,$input,$action) {
+                    DB::table('companies')->where('id',$companyId)->lockForUpdate()->first();
+                    if (\Illuminate\Support\Facades\Schema::hasTable('sp02_postings')) {
+                        throw new \DomainException('Use reconciled close.');
+                    }
                     app(GeneralLedger::class)->run($companyId,$actor,false);
                     $pending = DB::table('sp01_journal as j')->where('j.company_id',$companyId)
                         ->where('j.posted_at','like',$input['period'].'-%')
