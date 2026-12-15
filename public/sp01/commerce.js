@@ -549,8 +549,162 @@ function showFinance(data) {
     };
   }
 }
-async function run(path, body, after = cursor) {
+const unifiedPaths = ['/unifiedPreview','/unifiedPost','/unifiedClose'];
+const integrated = byId('integratedReport');
+const linksBox = byId('sourceLinks');
+const accountNames = {
+  bank:'Denar', receivable:'Terjatve', payable:'Obveznosti', revenue:'Prihodki',
+  customer_advances:'Prejeti avansi', inventory:'Zaloga', wip:'Nedokončana proizvodnja',
+  input_tax:'Vstopni DDV', output_tax:'Izstopni DDV', expense:'Stroški',
+  labor_accrual:'Obračunano delo', overhead_accrual:'Obračunana režija', cost_of_sales:'Stroški prodanega blaga'
+};
+function clearUnified() {
+  integrated.replaceChildren();
+  linksBox.setCustomValidity?.('');
+}
+linksBox.oninput = clearUnified;
+period.oninput = () => { clearUnified(); financeView.replaceChildren(); };
+byId('unifiedPreview').onclick = () => {
+  if (!period.reportValidity()) return;
+  const links = [];
+  const seen = new Set();
+  for (const line of linksBox.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)) {
+    const pair = line.split(';').map(x=>x.trim());
+    const [stock,invoice] = pair;
+    if (pair.length!==2 || !/^[a-zA-Z0-9._:-]{1,96}$/.test(stock) ||
+        !/^[a-zA-Z0-9_-]{1,64}$/.test(invoice) || seen.has('s'+stock) || seen.has('i'+invoice)) {
+      linksBox.setCustomValidity('Vsak premik in listino navedite le enkrat. Primer GR:R1;N1.');
+      linksBox.reportValidity();
+      return;
+    }
+    seen.add('s'+stock); seen.add('i'+invoice);
+    links.push({stock,invoice});
+  }
+  run('/unifiedPreview',{period:period.value,links});
+};
+
+function configureView(user,company) {
+  const panel = byId('unified');
+  const key = ['finai','sp02',user,company,'ledger','report'].join('.');
+  const menu = add(integrated,'details','');
+  add(menu,'summary','Prilagodi prikaz');
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(key)) || {}; } catch {}
+  const selects = {};
+  const prefs = add(menu,'div','');
+  prefs.className = 'grid';
+  const options = {
+    level:['Podrobnost','Običajno','Osnovno','Napredno'],
+    layout:['Razpored','Vzporedno','Zaporedno','Viri najprej','Širši izkazi'],
+    scale:['Velikost besedila','Običajna','Večja','Največja'],
+    spacing:['Razmik','Običajen','Strnjeno'],
+    chart:['Grafikon','Prikaži','Skrij'],
+    theme:['Tema','Temna','Svetla']
+  };
+  function update() {
+    const values = {};
+    for (const [k,v] of Object.entries(selects)) panel.dataset[k] = values[k] = v.value;
+    document.body.dataset.theme = values.theme;
+    try { localStorage.setItem(key,JSON.stringify(values)); } catch {}
+  }
+  for (const [name,[label,...choices]] of Object.entries(options)) {
+    const select = selects[name] = add(add(prefs,'label',label),'select','');
+    select.setAttribute('aria-label',label);
+    for (const value of choices) add(select,'option',value).value = value;
+    select.value = choices.includes(saved[name]) ? saved[name] : choices[0];
+    select.onchange = update;
+  }
+  add(menu,'button','Ponastavi prikaz').onclick = () => {
+    for (const select of Object.values(selects)) select.selectedIndex = 0;
+    update();
+  };
+  update();
+}
+
+function showUnified(data,body,company,user) {
+  if (!Number.isSafeInteger(user) || data.period!==body.period || data.demo_only!==true ||
+      !/^[0-9a-f]{64}$/.test(data.digest) || data.debit_cents!==data.credit_cents ||
+      data.assets_cents!==data.liabilities_cents+data.result_cents ||
+      (body.digest && (body.digest!==data.digest || !data.persistent))) throw new Error('document');
+  const amount = n => {
+    if (!Number.isSafeInteger(n)) throw new Error('document');
+    return money(n);
+  };
+  const id = data.period;
+  const title = data.closed ? 'Zaključeno obdobje' : data.persistent ? 'Knjiženo' : 'Predogled brez knjiženja';
+  add(integrated,'h3',title+' · '+id);
+  if (data.persistent) {
+    linksBox.value = '';
+    add(integrated,'p','Novih temeljnic v testni glavni knjigi · '+data.new_journals);
+  }
+  configureView(user,company.id);
+  const kpis = add(integrated,'dl','');
+  kpis.className = 'kpis';
+  const metrics = [['Prihodki',data.revenue_cents],['Marža',data.margin_cents],['Izid do konca obdobja',data.result_cents],
+    ['Izid meseca',data.month_result_cents],['Denar',data.net_cash_cents],['Zaloga',data.assets.inventory],
+    ['Terjatve',data.open_items.receivable],['Obveznosti do dobaviteljev',data.open_items.payable],['Razlika DDV',data.tax_due_cents]];
+  for (const [label,n] of metrics) {
+    const pair = add(kpis,'div','');
+    add(pair,'dt',label); add(pair,'dd',amount(n));
+  }
+  add(integrated,'p','Sredstva '+amount(data.assets_cents)+' · obveznosti '+amount(data.liabilities_cents)+
+    ' · izid '+amount(data.result_cents));
+  add(integrated,'strong','Debet '+amount(data.debit_cents)+' = kredit '+amount(data.credit_cents));
+  const chart = add(integrated,'figure','');
+  add(chart,'figcaption','Prihodki in stroški v EUR do konca obdobja');
+  const series = [metrics[0],['Stroški prodanega blaga',data.cost_of_sales_cents],['Drugi stroški',data.expense_cents]];
+  const max = Math.max(1,...series.map(([,n])=>n));
+  for (const [label,n] of series) {
+    const meter = add(add(chart,'label',label+' · '+amount(n)),'meter','');
+    meter.min = 0; meter.max = max; meter.value = n;
+  }
+  const split = add(integrated,'div',''); split.className = 'reportColumns';
+  const trial = add(split,'section','');
+  add(trial,'h4','Bruto bilanca po saldih');
+  for (const line of data.trial_balance) {
+    add(trial,'p',(accountNames[line.account] || line.account)+' · D '+amount(line.debit_balance_cents)+
+      ' · K '+amount(line.credit_balance_cents));
+  }
+  const tax = add(trial,'details','');
+  add(tax,'summary','DDV za izbrani mesec');
+  for (const row of data.tax_register) add(tax,'p',row.document+' · izstopni '+amount(row.output_tax_cents)+' · vstopni '+amount(row.input_tax_cents));
+  const sources = add(split,'section','');
+  add(sources,'h4','Izvor knjižb');
+  for (const row of data.sources) {
+    const doc = add(sources,'details','');
+    const source = row.link || row;
+    const label = [row.document,row.statement && (row.statement+' / '+row.line),source.stock,row.reference!==row.document && row.reference].filter(Boolean).join(' · ');
+    add(doc,'summary',label+(data.journals?.[row.event] ? ' · temeljnica '+data.journals[row.event] : ''));
+    if (source.lot) add(doc,'p',[source.sku,source.lot,source.quantity+' kos'].join(' · '));
+    for (const line of row.entries) add(doc,'p',(accountNames[line.debit] || line.debit)+' → '+
+      (accountNames[line.credit] || line.credit)+' · '+amount(line.amount_cents));
+    add(doc,'code',row.event+' · '+row.period).className='technical';
+  }
+  add(integrated,'code',data.digest).className='technical';
+  add(integrated,'p','Samo sintetične listine. Brez oddaje na banko ali FURS.');
+  const canWrite = ['orders.write','ledger.post'].every(p=>company.permissions?.includes(p));
+  if (!data.closed && canWrite && (!data.persistent || company.permissions.includes('ledger.close_period'))) {
+    const confirm = add(integrated,'form','');
+    const label = add(confirm,'label',data.persistent ? 'Potrjujem zaklep obeh knjig za '+id : 'Preveril sem povezave in zneske za '+id);
+    const check = add(label,'input','');
+    Object.assign(check,{type:'checkbox',required:true});
+    const action = data.persistent ? '/unifiedClose' : '/unifiedPost';
+    const submit = add(confirm,'button',data.persistent ? 'Zakleni obdobje' : 'Knjiži v testno glavno knjigo');
+    submit.disabled = true;
+    check.onchange = () => { submit.disabled = !check.checked; };
+    confirm.onsubmit = e => {
+      e.preventDefault();
+      if (check.checked && period.value===id && companyId===company.id)
+        run(action,{period:id,links:data.persistent ? [] : body.links,digest:data.digest},cursor,user);
+    };
+  }
+  integrated.focus();
+}
+
+async function run(path, body, after = cursor, expectedUser) {
   if (busy) return;
+  clearUnified();
+  byId('linkFields').disabled = true;
   clearPlan();
   production.replaceChildren();
   procurement.replaceChildren();
@@ -575,6 +729,16 @@ async function run(path, body, after = cursor) {
     companyId = company.id;
     byId('company').textContent = company.name + ' · ID ' + company.id;
     const api = '/api/companies/' + company.id + '/demo/sp01';
+    if (unifiedPaths.includes(path)) {
+      const me = await call('/api/me');
+      if (!Number.isSafeInteger(me.id) || (expectedUser && expectedUser !== me.id)) throw new Error('changed');
+      const result = await call(api + path,body);
+      const current = await call('/api/me/active-company');
+      if (current?.id!==company.id || (await call('/api/me')).id!==me.id) throw new Error('changed');
+      showUnified(result,body,current,me.id);
+      byId('status').textContent = 'Uskladitev zaključena.';
+      return;
+    }
     if (['/archive','/restoreCheck','/traceSerial','/plan','/savePlan','/purchase','/issue','/workDocument','/ledger','/recovery','/trialBalance','/postLedger',...financePaths,...docPaths,...procurementPaths,...orderPaths].includes(path)) {
       const result = await call(api + path, body);
       const current = await call('/api/me/active-company');
@@ -698,6 +862,8 @@ async function run(path, body, after = cursor) {
     clearPlan();
     production.replaceChildren();
     documentKey.value = '';
+    clearUnified();
+    linksBox.value = '';
     docView.replaceChildren();
     docQuery.value = '';
     financeView.replaceChildren();
@@ -717,10 +883,11 @@ async function run(path, body, after = cursor) {
     byId('net').textContent = '';
     const notices = {recovery:'Preizkus obnove ni uspel.',company:'Najprej izberite podjetje.',changed:'Podjetje se je spremenilo. Osvežite podatke.',
       401:'Prijavite se.',403:'Dostop zavrnjen.',404:'Preverite dostopnost testnega modula.',
-      409:financePaths.includes(path) ? 'Preverite obdobje, zneske in povezane listine.' : docPaths.includes(path) ? 'Preverite različico dokumenta in ključ opombe.' : ['/trialBalance','/postLedger','/recovery'].includes(path) ? 'Preverjanje ni uspelo. Preverite skladnost knjižb in podatkov.' : procurementPaths.includes(path) ? 'Preverite dokument, partnerja in preostanek naročila.' : orderPaths.includes(path) ? 'Preverite izdajo, stanje naloga in uporabnika kontrole.' : ['/savePlan','/purchase','/issue'].includes(path) ? 'Preverite oznako načrta in ponovno izračunajte potrebe.' : path === '/plan' ? 'Preverite oznake materialov in količine.' : path === '/reconcile' ? 'Zaloga in knjižbe se ne ujemajo. Preverite izvorne premike.' : 'Konflikt dogodka. Preverite ključ in podatke.',422:'Preverite vnesene podatke.',429:'Počakajte pred ponovnim poskusom.'};
+      409:unifiedPaths.includes(path) ? 'Preverite povezave, konto in odprto obdobje. Ponovite predogled.' : financePaths.includes(path) ? 'Preverite obdobje, zneske in povezane listine.' : docPaths.includes(path) ? 'Preverite različico dokumenta in ključ opombe.' : ['/trialBalance','/postLedger','/recovery'].includes(path) ? 'Preverjanje ni uspelo. Preverite skladnost knjižb in podatkov.' : procurementPaths.includes(path) ? 'Preverite dokument, partnerja in preostanek naročila.' : orderPaths.includes(path) ? 'Preverite izdajo, stanje naloga in uporabnika kontrole.' : ['/savePlan','/purchase','/issue'].includes(path) ? 'Preverite oznako načrta in ponovno izračunajte potrebe.' : path === '/plan' ? 'Preverite oznake materialov in količine.' : path === '/reconcile' ? 'Zaloga in knjižbe se ne ujemajo. Preverite izvorne premike.' : 'Konflikt dogodka. Preverite ključ in podatke.',422:'Preverite vnesene podatke.',429:'Počakajte pred ponovnim poskusom.'};
     byId('status').textContent = receipt + ' ' + (notices[error.message] || 'Preverite sejo in povezavo. Pred ponovitvijo osvežite stanje.');
     if (error.message === 'changed') { companyId = undefined; cursor = 0; }
   } finally {
+    byId('linkFields').disabled = false;
     byId('refresh').disabled = form.querySelector('fieldset').disabled = byId('financeFields').disabled = byId('docFields').disabled = byId('procurementFields').disabled = byId('lookupFields').disabled = byId('planFields').disabled = busy = false;
   }
 }

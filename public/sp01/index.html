@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="screen.css">
 <script src="commerce.js" defer></script>
 <main>
-<header><strong>FinAI &nbsp; / &nbsp; SP01</strong><span>Testno okolje · samo sintetični podatki</span></header>
+<header><strong>FinAI &nbsp; / &nbsp; SP02</strong><span>Testno okolje · samo sintetični podatki</span></header>
 <h1>Prodaja in vračila</h1>
 <p id="company"></p>
 <button type="button" id="refresh">Osveži podatke</button>
@@ -65,6 +65,17 @@
 </form>
 </fieldset>
 <div id="financeView" tabindex="-1" aria-live="polite"></div>
+<section id="unified" aria-labelledby="unifiedTitle">
+<h2 id="unifiedTitle">Od dogodka do bilance</h2>
+<p>Uporabite zgornje obračunsko obdobje. Povežite le nove prevzeme, prodaje, vračila in storitve kooperantov. Za vsako povezavo vnesite svojo vrstico. Že poknjižene povezave se naložijo samodejno.</p>
+<fieldset id="linkFields">
+<legend>Povezave z računi</legend>
+<label for="sourceLinks">Premik in listina, ločena s podpičjem</label>
+<textarea id="sourceLinks" rows="3" placeholder="GR:R1;N1&#10;SP01:POS1;S1" maxlength="25000" spellcheck="false"></textarea>
+<button type="button" id="unifiedPreview">Uskladi in prikaži bilanco</button>
+</fieldset>
+<div id="integratedReport" tabindex="-1" aria-live="polite"></div>
+</section>
 <h2>Preizkus knjiženja in obnove</h2>
 <div class="grid">
 <button id="trialBalance">Prikaži bruto bilanco</button>
