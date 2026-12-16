@@ -29,7 +29,7 @@ final class SupplierReturn
             ->where('reference',$receipt)->value('document');
         $doc=app(DocumentRegister::class)->run($company,$actor,compact('document'),'sp01.document');
         $r=array_column($doc['snapshot']['order']['receipts'],null,'receipt')[$receipt] ?? null;
-        $note=array_column($doc['notes'],'key')['RT_'.$credit] ?? null;
+        $note=array_column($doc['notes'],null,'key')['RT_'.$credit] ?? null;
         $invoice=json_decode($note['note'] ?? '',true)['invoice'] ?? null;
         self::check(is_string($invoice) && $r && $r['source']===$origin && $r['sku']===$row->sku &&
             $r['lot']===$row->lot && (int)$note['actor']===(int)$row->actor_id &&
