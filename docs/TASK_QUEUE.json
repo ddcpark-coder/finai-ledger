@@ -13,12 +13,12 @@
       ],
       "acceptance": "See MASTER_PLAN_V4.md and SP03_ACCEPTANCE_EVIDENCE_20261215.md",
       "remaining": {
-        "P09": "Archive and open item navigation integrated in #391; targeted refund drill-down and EN 16931/signatures remain open.",
+        "P09": "Targeted refund drill-down verified in #403; EN 16931/signatures remain open.",
         "P10": "Repeated partial credits, cumulative rounding and locked calendar regression passed in #402; package-level acceptance remains open.",
         "P11": "Synthetic fail-closed POS outcome contract integrated in #400; persistent reconciliation, audit and device acceptance remain open.",
-        "P12": "Archive navigation integrated; independent contrast, keyboard and permission-aware source drill-down remain open."
+        "P12": "Keyboard focus and read-only archive access verified in #403; independent contrast and remaining permissions acceptance open."
       },
-      "next": "Complete targeted refund drill-down (P09/P12), persistent POS reconciliation and audit (P11), independent accessibility and permissions; keep #382 open."
+      "next": "Implement durable synthetic POS reconciliation/audit, then UI and device acceptance; P09 official formats and P12 independent contrast remain."
     }
   ]
 }

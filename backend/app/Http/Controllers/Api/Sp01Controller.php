@@ -37,11 +37,11 @@ final class Sp01Controller extends Controller
         $action = $request->route()->getName();
         try {
             CompanyWorkflowAccess::requirePermission($companyId, $actor,
-                in_array($action, ['sp01.shopPreview','sp01.report','sp01.reconcile','sp01.plan','sp01.reviewPlan','sp01.workDocument','sp01.order','sp01.traceSerial','sp01.procurement','sp01.ledger','sp01.restoreCheck','sp01.documents','sp01.document','sp01.trialBalance','sp01.postLedger','sp01.recovery','sp01.finance','sp01.closePeriod','sp01.openItems','sp01.statements','sp01.unifiedPreview'], true) ? 'orders.read' : 'orders.write');
-            if (in_array($action,['sp01.postLedger','sp01.trialBalance','sp01.recovery','sp01.finance','sp01.closePeriod','sp01.openItems','sp01.statements','sp01.unifiedPreview','sp01.unifiedPost','sp01.unifiedClose','sp01.invoice','sp01.statement','sp01.supplierReturn'],true)) {
+                in_array($action, ['sp01.posAttempt','sp01.posReconcile','sp01.shopPreview','sp01.report','sp01.reconcile','sp01.plan','sp01.reviewPlan','sp01.workDocument','sp01.order','sp01.traceSerial','sp01.procurement','sp01.ledger','sp01.restoreCheck','sp01.documents','sp01.document','sp01.trialBalance','sp01.postLedger','sp01.recovery','sp01.finance','sp01.closePeriod','sp01.openItems','sp01.statements','sp01.unifiedPreview'], true) ? 'orders.read' : 'orders.write');
+            if (in_array($action,['sp01.posAttempt','sp01.posObserve','sp01.posReconcile','sp01.postLedger','sp01.trialBalance','sp01.recovery','sp01.finance','sp01.closePeriod','sp01.openItems','sp01.statements','sp01.unifiedPreview','sp01.unifiedPost','sp01.unifiedClose','sp01.invoice','sp01.statement','sp01.supplierReturn'],true)) {
                 CompanyWorkflowAccess::requirePermission($companyId,$actor,'ledger.read');
             }
-            if (in_array($action,['sp01.shopApprove','sp01.shopReturn'],true)) {
+            if (in_array($action,['sp01.posReconcile','sp01.shopApprove','sp01.shopReturn'],true)) {
                 CompanyWorkflowAccess::requirePermission($companyId,$actor,'orders.approve');
             }
             if ($action==='sp01.crmInvoice') {
@@ -62,7 +62,13 @@ final class Sp01Controller extends Controller
         $bom = ['units'=>'required|integer|between:1,10000',
             'lines'=>'required|array|min:1|max:30'];
         $period = ['required','string','regex:/\A[0-9]{4}-(0[1-9]|1[0-2])\z/'];
+        $posKey=['required','string','regex:/^SYN-[A-Z0-9_-]{1,48}$/D'];
         $rules = match ($action) {
+            'sp01.posAttempt' => ['attempt'=>$posKey],
+            'sp01.posObserve' => ['attempt'=>$posKey,'amount_cents'=>'required|integer|between:1,1000000000',
+                'outcome'=>'required|string|in:approved,declined,cancelled,disconnected,timeout,unknown'],
+            'sp01.posReconcile' => ['attempt'=>$posKey,'evidence'=>$posKey,
+                'outcome'=>'required|string|in:approved,declined,cancelled'],
             'sp01.statement' => ['period'=>$period,'statement'=>$key,'lines'=>'required|array|min:1|max:100',
                 'lines.*'=>'required|array:reference,direction,amount_cents','lines.*.reference'=>$key,
                 'lines.*.direction'=>'required|string|in:in,out',
@@ -131,12 +137,15 @@ final class Sp01Controller extends Controller
             abort_if((bool) array_diff(array_keys($request->all()), array_keys($rules)), 422);
             $input = $request->validate($rules);
             abort_if($action==='sp01.invoice' && preg_match('/^(SP02CRM_|SYN-OUT-)/i',$input['document']),422);
-            foreach (['order_id','warehouse_id','invoice_id','vat_bps','net_cents','tax_cents','quantity', 'unit_cents','labor_cents','overhead_cents','external_cents'] as $field) {
+            foreach (['amount_cents','order_id','warehouse_id','invoice_id','vat_bps','net_cents','tax_cents','quantity', 'unit_cents','labor_cents','overhead_cents','external_cents'] as $field) {
                 abort_if(isset($input[$field]) && !is_int($input[$field]), 422);
             }
         }
         try {
             $data = match ($action) {
+                'sp01.posAttempt','sp01.posObserve','sp01.posReconcile' =>
+                    app(\App\Application\Sp01\PosAttemptRegister::class)->run($companyId,$actor,$input,
+                        match($action) {'sp01.posAttempt'=>'show','sp01.posObserve'=>'observe','sp01.posReconcile'=>'reconcile'}),
                 'sp01.supplierReturn' => app(\App\Application\Sp01\SupplierReturn::class)->run($companyId,$actor,$input),
                 'sp01.statement','sp01.openItems' => app(BankBook::class)->run($companyId,$actor,$input,$action),
                 'sp01.unifiedPost','sp01.unifiedClose' => app(UnifiedJournal::class)->run(

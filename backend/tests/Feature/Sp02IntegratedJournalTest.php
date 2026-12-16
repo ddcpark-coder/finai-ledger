@@ -162,6 +162,62 @@ final class Sp02IntegratedJournalTest extends TestCase
         $this->assertDatabaseCount('sp01_plans',1);
     }
 
+    public function test_pos_attempt_evidence_is_tenant_scoped_idempotent_and_never_posts(): void
+    {
+        $service=app(\App\Application\Sp01\PosAttemptRegister::class);
+        $reviewer=$this->member('pos-reviewer',false,['orders.approve']);
+        $reader=$this->member('pos-reader',false);
+        // Remove write capability for the reader: member() grants it by default.
+        $role=DB::table('company_user')->where('company_id',$this->c)->where('user_id',$reader->id)->value('role_id');
+        DB::table('permission_role')->where('role_id',$role)->where('permission_id',
+            DB::table('permissions')->where('key','orders.write')->value('id'))->delete();
+        $path='/api/companies/'.$this->c.'/demo/sp01/';
+        $request=['attempt'=>'SYN-TIMEOUT','amount_cents'=>610,'outcome'=>'timeout'];
+        $this->flushSession()->actingAs($this->user,'web')->withHeader('Origin','http://localhost:3000');
+        $this->postJson($path.'posObserve',['amount_cents'=>'610']+$request)->assertStatus(422);
+        $first=$this->postJson($path.'posObserve',$request)->assertOk()
+            ->assertJsonPath('data.next_action','reconcile_original')
+            ->assertJsonPath('data.posting_authorized',false)->json('data');
+        $this->postJson($path.'posObserve',$request)->assertOk()->assertJsonPath('data',$first);
+        $this->postJson($path.'posObserve',['amount_cents'=>611]+$request)->assertStatus(409);
+        $proof=['attempt'=>'SYN-TIMEOUT','outcome'=>'approved','evidence'=>'SYN-READBACK'];
+        $this->postJson($path.'posReconcile',$proof)->assertForbidden();
+        $this->flushSession()->actingAs($reader,'web');
+        $this->postJson($path.'posAttempt',['attempt'=>'SYN-TIMEOUT'])->assertOk()
+            ->assertJsonPath('data.status','pending_review');
+        $this->postJson($path.'posObserve',$request)->assertForbidden();
+        $this->postJson($path.'posReconcile',$proof)->assertForbidden();
+        $other=Company::create(['name'=>'Other QA','active'=>true])->id;
+        $this->postJson('/api/companies/'.$other.'/demo/sp01/posAttempt',['attempt'=>'SYN-TIMEOUT'])->assertForbidden();
+        $reader->companies()->attach($other,['role_id'=>$role,'status'=>'active','joined_at'=>now()]);
+        $this->postJson('/api/companies/'.$other.'/demo/sp01/posAttempt',['attempt'=>'SYN-TIMEOUT'])->assertStatus(409);
+        $this->flushSession()->actingAs($reviewer,'web');
+        $this->postJson($path.'posObserve',['attempt'=>'SYN-SELF','outcome'=>'unknown']+$request)->assertOk();
+        $this->postJson($path.'posReconcile',['attempt'=>'SYN-SELF']+$proof)->assertStatus(409);
+        $result=$this->postJson($path.'posReconcile',$proof)->assertOk()
+            ->assertJsonPath('data.status','synthetic_approval_verified')
+            ->assertJsonPath('data.automatic_payment_retry',false)
+            ->assertJsonPath('data.posting_authorized',false)->json('data');
+        self::assertSame($first['history'][0]['digest'],$result['history'][1]['previous']);
+        $this->postJson($path.'posReconcile',$proof)->assertOk()->assertJsonPath('data',$result);
+        $this->postJson($path.'posReconcile',['outcome'=>'declined']+$proof)->assertStatus(409);
+        $this->flushSession()->actingAs($this->user,'web');
+        $this->postJson($path.'posObserve',$request)->assertOk()->assertJsonPath('data',$result);
+        $this->postJson($path.'posObserve',['attempt'=>'SYN-DECLINED','outcome'=>'declined']+$request)
+            ->assertOk()->assertJsonPath('data.status','closed');
+        $this->flushSession()->actingAs($reviewer,'web');
+        $this->postJson($path.'posReconcile',['attempt'=>'SYN-DECLINED']+$proof)->assertStatus(409);
+        $this->assertDatabaseCount('audit_logs',4);
+        foreach (['sp01_events','sp01_movements','sp01_invoices','sp01_bank_entries','journals','sp02_postings'] as $table)
+            $this->assertDatabaseCount($table,0);
+        $service->verifyAll($this->c,$this->a);
+        $row=DB::table('audit_logs')->where('event_type','sp01.pos.reconciled')->first();
+        $bad=json_decode($row->metadata,true);
+        $bad['evidence']='SYN-DAMAGED';
+        DB::table('audit_logs')->where('id',$row->id)->update(['metadata'=>json_encode($bad)]);
+        $this->denied(fn()=>$service->verifyAll($this->c,$this->a));
+    }
+
     public function test_paid_credits_refund_both_directions_replay_and_recovery(): void
     {
         $this->invoice('S','issued',1000);

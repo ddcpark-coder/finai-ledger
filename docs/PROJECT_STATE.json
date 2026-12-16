@@ -7,9 +7,9 @@
     "total": 20,
     "percent": 40
   },
-  "last_verified_business_merge": "51d4ac01b483ab6efb5fc0d555ab7016e64e77a9",
+  "last_verified_business_merge": "766d45bfb2edad5a8087b4994acf4230152799ec",
   "next_issue": 382,
   "production_approval": false,
-  "evidence_scope": "PR #402 head 92242cbee731a040331c1d245cee40df5b468eed; CI 49808141189, 49808141138, 49808141265 PASS. No exact merge-head certification.",
-  "deployment": "No hosted changes in #402. User monitors disk quota manually and reports capacity problems; retain existing release rotation and all other per-deployment safety checks. #382 excludes hosted deployment."
+  "evidence_scope": "PR #403 head ba287b09ec41acc4c5ef382a22e352036fbba59f; CI 49810107066, 49810107812, 49810107406 PASS; contrast incomplete. No merge-head certification.",
+  "deployment": "No hosted changes in #403; user manually monitors quota; previous release retention and other safety checks remain. #382 excludes hosted deployment."
 }

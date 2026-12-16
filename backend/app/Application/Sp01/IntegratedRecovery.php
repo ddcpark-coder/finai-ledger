@@ -99,6 +99,7 @@ final class IntegratedRecovery
             DB::select('PRAGMA foreign_key_check')===[] && DB::table('sp02_postings')->exists() &&
             DB::table('journals')->count()===DB::table('sp02_postings')->count());
         $changes=DB::selectOne('SELECT total_changes() AS n')->n;
+        app(PosAttemptRegister::class)->verifyAll($company,$actor);
         $proof=app(FullRecovery::class)->run($company,$actor);
         $plan=app(UnifiedFinancialPreview::class)->report($company,$actor,$period,[]);
         $posted=app(UnifiedJournal::class)->run($company,$actor,$period,[],$plan['digest'],$plan['closed']);
