@@ -1,0 +1,27 @@
+name: FinAI SP03 resolve audited dotenv patch
+on:
+  push:
+    branches: ['feature/sp03-dotenv-resolution']
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          coverage: none
+          tools: composer:v2
+      - working-directory: backend
+        run: |
+          set -eu
+          composer update vlucas/phpdotenv:5.8.1 --no-plugins --no-scripts --no-install --no-interaction --no-progress
+          git diff -U1 -- composer.lock
+          sha256sum composer.lock
+          composer audit --locked --no-interaction
+          git ls-files '../.github/workflows/*' | grep -Ei 'laravel|foundation'
