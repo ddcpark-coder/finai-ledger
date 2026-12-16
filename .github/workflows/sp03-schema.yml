@@ -28,11 +28,19 @@ jobs:
               if raw.startswith(b'PK'):
                   with ZipFile(BytesIO(raw)) as z:
                       files=[x for x in z.infolist() if x.filename.lower().endswith('.xsd') and x.file_size<5000000]
-                      print([x.filename for x in z.infolist()][:35])
-                      for x in z.infolist():
-                          if x.filename.lower().endswith('.pdf') and x.file_size < 16000000:
-                              t=subprocess.run(['pdftotext','-layout','-','-'],input=z.read(x),capture_output=True,check=True).stdout.decode()
-                              for line in t.splitlines():
-                                  if re.search(r'\b(381|IV|BT-25|BT-26)\b',line) and re.search(r'račun|dobropis|D_1153|381|BT-2[56]',line,re.I):
-                                      print(' '.join(line.split())[:120])
+                      from xml.etree import ElementTree as ET
+                      m=z.read('sample_eSLOG20_INVOIC_v200_with_BT.xml').decode('utf-8-sig')
+                      for value in re.findall(r'<G_SG1>.*?</G_SG1>',m,re.S):
+                          if 'BT-25' in value or 'IV<' in value: print(re.findall('<(D_\\d+)>(.*?)</',value))
+                      for name in ['UBL2.1_to_eSLOG2.0_v01.xlsx','CEFACT_to_eSLOG2.0_v01.xlsx']:
+                          a=ZipFile(BytesIO(z.read(name)))
+                          strings=[''.join(x.itertext()) for x in ET.fromstring(a.read('xl/sharedStrings.xml'))]
+                          for file in a.namelist():
+                              if not re.search('worksheets/sheet[0-9]+.xml$',file):continue
+                              for row in ET.fromstring(a.read(file)).iterfind('.//{*}row'):
+                                  vs=[]
+                                  for c in row.findall('{*}c'):
+                                      v=c.findtext('{*}v')
+                                      if v: vs.append(strings[int(v)] if c.attrib.get('t')=='s' else v)
+                                  if any(re.match('BT-2[56]$',x) for x in vs):print([x[:150] for x in vs if 'D_' in x or 'RFF' in x or 'BT-' in x])
           PY
