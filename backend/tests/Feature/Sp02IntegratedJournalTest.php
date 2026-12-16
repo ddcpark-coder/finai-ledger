@@ -355,7 +355,7 @@ final class Sp02IntegratedJournalTest extends TestCase
         app(BankBook::class)->run($c,$a,compact('period')+['statement'=>'PAY',
             'lines'=>[['reference'=>'P','direction'=>'out','amount_cents'=>11]]],'sp01.statement');
         $posted=$this->commitBatch([['stock'=>'GR:R','invoice'=>'P']]);
-        $service=app(\\App\\Application\\Sp01\\SupplierReturn::class);
+        $service=app(\App\Application\Sp01\SupplierReturn::class);
         $request=compact('document','period')+['receipt'=>'R','sku'=>'P','lot'=>'L','quantity'=>1,
             'invoice'=>'P','digest'=>$posted['digest'],'credit'=>'C1'];
         // A locked calendar must leave stock, invoice, archive notes and journals unchanged.
