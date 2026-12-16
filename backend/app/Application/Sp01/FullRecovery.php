@@ -243,7 +243,7 @@ final class FullRecovery
                 WHERE e.movement_id IS NOT NULL AND (m.id IS NULL OR m.source!='SP01:'||e.event_key)",
             "sp01_lots l WHERE l.on_hand != (SELECT COALESCE(SUM(CASE
                 WHEN m.kind IN ('finish','receipt','return') THEN m.quantity
-                WHEN m.kind IN ('sale','issue') AND m.status!='reserved' THEN -m.quantity ELSE 0 END),0)
+                WHEN m.kind IN ('sale','issue','supplier_return') AND m.status!='reserved' THEN -m.quantity ELSE 0 END),0)
                 FROM sp01_movements m WHERE m.sku=l.sku AND m.lot=l.lot)
                 OR l.reserved != (SELECT COALESCE(SUM(m.quantity),0) FROM sp01_movements m
                     WHERE m.sku=l.sku AND m.lot=l.lot AND m.status='reserved')",

@@ -82,7 +82,7 @@ Route::middleware(['auth:web','verified',RequirePrivilegedTwoFactor::class,'thro
         ->whereNumber('companyId')->where('documentId', '[A-Z0-9-]+');
 
     // Authenticated synthetic inbox only. No external callbacks.
-    foreach (['report', 'events', 'retry', 'receive', 'reserve', 'approve', 'reconcile', 'webhook', 'plan', 'savePlan', 'reviewPlan', 'purchase', 'issue', 'workDocument', 'startOrder', 'inspectOrder', 'finishOrder', 'order', 'traceSerial', 'partner','purchaseOrder','goodsReceipt','procurement','ledger','archive','restoreCheck','documents','document','annotate','recovery','postLedger','trialBalance','finance','invoice','closePeriod','statement','openItems','statements','unifiedPreview','unifiedPost','unifiedClose','crmInvoice','shopPreview','shopReserve','shopApprove','shopReturn'] as $operation) {
+    foreach (['report', 'events', 'retry', 'receive', 'reserve', 'approve', 'reconcile', 'webhook', 'plan', 'savePlan', 'reviewPlan', 'purchase', 'issue', 'workDocument', 'startOrder', 'inspectOrder', 'finishOrder', 'order', 'traceSerial', 'partner','purchaseOrder','goodsReceipt','supplierReturn','procurement','ledger','archive','restoreCheck','documents','document','annotate','recovery','postLedger','trialBalance','finance','invoice','closePeriod','statement','openItems','statements','unifiedPreview','unifiedPost','unifiedClose','crmInvoice','shopPreview','shopReserve','shopApprove','shopReturn'] as $operation) {
         $path = '/companies/{companyId}/demo/sp01'.($operation === 'report' ? '' : '/'.$operation);
         Route::match([in_array($operation, ['report','reconcile','ledger','trialBalance'], true) ? 'GET' : 'POST'], $path,
             [\App\Http\Controllers\Api\Sp01Controller::class, 'handle'])

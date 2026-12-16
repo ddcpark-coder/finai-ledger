@@ -264,6 +264,63 @@ final class Sp02IntegratedJournalTest extends TestCase
         $this->assertDatabaseCount('sp01_movements',3);
     }
 
+    public function test_supplier_return_partial_serial_refund_and_atomic_replay(): void
+    {
+        $c=$this->c; $a=$this->a;
+        $service=app(Procurement::class);
+        $plan=app(MaterialPlan::class);
+        $work=app(WorkDocument::class);
+        foreach (['V'=>'supplier','X'=>'subcontractor'] as $partner=>$kind) {
+            $service->run($c,$a,compact('partner','kind'),'sp01.partner');
+        }
+        $bom=['units'=>3,'lines'=>[['sku'=>'P','per_unit'=>1]]];
+        $save=function ($document) use ($plan,$c,$a,$bom) {
+            $digest=$plan->run($c,$a,$bom,'sp01.plan')['digest'];
+            $plan->run($c,$a,$bom+compact('document','digest'),'sp01.savePlan');
+        };
+        $save('PO');
+        $doc=['document'=>'PO'];
+        $work->run($c,$a,$doc,'sp01.purchase');
+        $service->run($c,$a,$doc+['partner'=>'V'],'sp01.purchaseOrder');
+        $service->run($c,$a,$doc+['receipt'=>'R','sku'=>'P','lot'=>'L','quantity'=>2,'unit_cents'=>500],'sp01.goodsReceipt');
+        $single=$doc+['receipt'=>'R2','sku'=>'P','lot'=>'L2','quantity'=>1,'serial'=>'SN2'];
+        $service->run($c,$a,$single+['unit_cents'=>500],'sp01.goodsReceipt');
+        $this->invoice('P','received',1000);
+        $this->invoice('P2','received',500);
+        app(BankBook::class)->run($c,$a,['period'=>$this->m,'statement'=>'PAY',
+            'lines'=>[['reference'=>'P','direction'=>'out','amount_cents'=>1220]]],'sp01.statement');
+        $posted=$this->commitBatch([['stock'=>'GR:R','invoice'=>'P'],['stock'=>'GR:R2','invoice'=>'P2']]);
+        $this->actingAs($this->user,'web')->withHeader('Origin','http://localhost:3000');
+        $url="/api/companies/{$c}/demo/sp01/supplierReturn";
+        $request=$doc+['receipt'=>'R','sku'=>'P','lot'=>'L','quantity'=>1,'period'=>$this->m,
+            'credit'=>'CN','invoice'=>'P','digest'=>$posted['digest']];
+        $this->postJson($url,['lot'=>'L2']+$request)->assertStatus(409);
+        $account=DB::table('accounts')->where('company_id',$c)->where('code','SP02:inventory');
+        $account->update(['active'=>false]);
+        $this->postJson($url,$request)->assertStatus(409);
+        $this->assertDatabaseCount('sp01_invoices',2);
+        $this->assertDatabaseCount('sp01_document_notes',0);
+        $this->assertDatabaseHas('sp01_lots',['lot'=>'L','on_hand'=>2]);
+        $account->update(['active'=>true]);
+        $this->postJson($url,$request)->assertOk();
+        $this->postJson($url,$request)->assertStatus(409);
+        $mid=$this->preview();
+        self::assertSame(1000,$mid['assets']['inventory']);
+        self::assertSame(610,$mid['open_items']['receivable']);
+        $next=$single+['invoice'=>'P2','credit'=>'CN2','digest'=>$mid['digest'],'period'=>$this->m];
+        $this->postJson($url,['serial'=>'WRONG']+$next)->assertStatus(409);
+        $this->postJson($url,$next)->assertOk();
+        $this->assertDatabaseCount('sp01_document_notes',2);
+        app(BankBook::class)->run($c,$a,['period'=>$this->m,'statement'=>'REFUND',
+            'lines'=>[['reference'=>'CN','direction'=>'in','amount_cents'=>610]]],'sp01.statement');
+        $final=$this->commitBatch();
+        self::assertSame(500,$final['assets']['inventory']);
+        self::assertSame(0,$final['open_items']['receivable']);
+        self::assertSame(0,$final['open_items']['payable']);
+        self::assertSame(0,$this->commitBatch()['new_journals']);
+        $this->portable($final);
+    }
+
     private function manufacture(): void
     {
         $c=$this->c; $a=$this->a; $b=$this->member('inspector',false)->id;

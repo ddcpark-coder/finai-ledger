@@ -48,7 +48,7 @@ final class CommercePostingBridge
             self::check(is_string($sid) && is_string($fid) && isset($s[$sid],$f[$fid]) &&
                 !isset($matched[$sid]) && !isset($used[$fid]));
             $kind=match ($s[$sid]['kind'] ?? '') {
-                'receipt','external'=>'received', 'sale'=>'issued', 'return'=>'credit',
+                'receipt','external'=>'received', 'sale'=>'issued', 'return','supplier_return'=>'credit',
                 default=>throw new DomainException('Unsupported link.'),
             };
             self::check(($f[$fid]['kind'] ?? null)===$kind &&
@@ -61,12 +61,20 @@ final class CommercePostingBridge
             $kind=$row['kind'] ?? '';
             $cost=self::amount($row,'cost_cents',9007199254740991);
             $source='stock:'.$id;
-            if (in_array($kind,['receipt','sale','return','external'],true)) {
+            if (in_array($kind,['receipt','sale','return','supplier_return','external'],true)) {
                 self::check(isset($matched[$id]));
             }
             switch ($kind) {
                 case 'receipt': case 'external':
                     self::check($cost===$row['net_cents']);
+                    break;
+                case 'supplier_return':
+                    $origin=$row['original'] ?? '';
+                    self::check($cost===$row['net_cents'] && ($s[$origin]['kind'] ?? '')==='receipt' &&
+                        $matched[$id]===($row['credit'] ?? null) && isset($matched[$origin]) &&
+                        $matched[$origin]===($row['invoice'] ?? null) &&
+                        ($f[$matched[$id]]['source'] ?? null)===$matched[$origin] &&
+                        ($f[$matched[$id]]['vat_bps'] ?? null)===($f[$matched[$origin]]['vat_bps'] ?? null));
                     break;
                 case 'sale':
                     $emit($source,'cost_of_sales','inventory',$cost);
@@ -131,8 +139,8 @@ final class CommercePostingBridge
                     if ($tax) $emit($source,'output_tax','receivable',$tax);
                 } else {
                     // A purchase return requires a physical inventory correction.
-                    self::check(!isset($used[$ref]));
-                    $emit($source,'payable','expense',$net);
+                    self::check(!isset($used[$ref]) || (isset($used[$id]) && $s[$used[$id]]['kind']==='supplier_return'));
+                    $emit($source,'payable',isset($used[$ref])?'inventory':'expense',$net);
                     if ($tax) $emit($source,'payable','input_tax',$tax);
                 }
                 continue;
