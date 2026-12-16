@@ -336,6 +336,59 @@ final class Sp02IntegratedJournalTest extends TestCase
         $this->portable($final);
     }
 
+    public function test_repeated_supplier_returns_allocate_original_tax_and_respect_lock(): void
+    {
+        $c=$this->c; $a=$this->a; $period=$this->m;
+        $proc=app(Procurement::class);
+        $proc->run($c,$a,['partner'=>'V','kind'=>'supplier'],'sp01.partner');
+        $plan=app(MaterialPlan::class);
+        $bom=['units'=>3,'lines'=>[['sku'=>'P','per_unit'=>1]]];
+        $digest=$plan->run($c,$a,$bom,'sp01.plan')['digest'];
+        $document='PO';
+        $plan->run($c,$a,$bom+compact('document','digest'),'sp01.savePlan');
+        app(WorkDocument::class)->run($c,$a,compact('document'),'sp01.purchase');
+        $proc->run($c,$a,compact('document')+['partner'=>'V'],'sp01.purchaseOrder');
+        $proc->run($c,$a,compact('document')+['receipt'=>'R','sku'=>'P','lot'=>'L',
+            'quantity'=>3,'unit_cents'=>3],'sp01.goodsReceipt');
+        $original=$this->invoice('P','received',9);
+        self::assertSame(2,$original['tax_cents']);
+        app(BankBook::class)->run($c,$a,compact('period')+['statement'=>'PAY',
+            'lines'=>[['reference'=>'P','direction'=>'out','amount_cents'=>11]]],'sp01.statement');
+        $posted=$this->commitBatch([['stock'=>'GR:R','invoice'=>'P']]);
+        $service=app(\App\Application\Sp01\SupplierReturn::class);
+        $request=compact('document','period')+['receipt'=>'R','sku'=>'P','lot'=>'L','quantity'=>1,
+            'invoice'=>'P','digest'=>$posted['digest'],'credit'=>'C1'];
+        // A locked calendar must leave stock, invoice, archive notes and journals unchanged.
+        $calendar=DB::table('accounting_periods')->where('starts_on',$period.'-01');
+        $calendar->update(['status'=>'locked']);
+        $this->denied(fn()=>$service->run($c,$a,$request));
+        $this->assertDatabaseCount('sp01_invoices',1);
+        $this->assertDatabaseCount('sp01_document_notes',0);
+        $this->assertDatabaseHas('sp01_lots',['lot'=>'L','on_hand'=>3]);
+        self::assertSame($posted['digest'],$this->preview()['digest']);
+        $calendar->update(['status'=>'open']);
+        $refunds=[];
+        foreach ([1,0,1] as $i=>$tax) {
+            $credit='C'.($i+1);
+            $result=$service->run($c,$a,['credit'=>$credit,'digest'=>$this->preview()['digest']]+$request);
+            $snapshot=json_decode(DB::table('sp01_invoices')->where('company_id',$c)
+                ->where('document',$credit)->value('snapshot'),true,32,JSON_THROW_ON_ERROR);
+            self::assertSame($tax,$snapshot['tax_cents']);
+            self::assertSame(3+$tax,$snapshot['refund_cents']);
+            self::assertSame($result['debit_cents'],$result['credit_cents']);
+            self::assertSame((2-$i)*3,$result['assets']['inventory']);
+            $refunds[]=['reference'=>$credit,'direction'=>'in','amount_cents'=>3+$tax];
+        }
+        $this->assertDatabaseCount('sp01_document_notes',3);
+        $this->denied(fn()=>$service->run($c,$a,['credit'=>'C4','digest'=>$this->preview()['digest']]+$request));
+        self::assertSame(11,$this->preview()['open_items']['receivable']);
+        app(BankBook::class)->run($c,$a,compact('period')+['statement'=>'REFUND','lines'=>$refunds],'sp01.statement');
+        $final=$this->commitBatch();
+        self::assertSame([0,0,0,0],[$final['tax_due_cents'],$final['net_cash_cents'],
+            $final['open_items']['receivable'],$final['open_items']['payable']]);
+        self::assertSame(0,$this->commitBatch()['new_journals']);
+    }
+
     private function manufacture(): void
     {
         $c=$this->c; $a=$this->a; $b=$this->member('inspector',false)->id;

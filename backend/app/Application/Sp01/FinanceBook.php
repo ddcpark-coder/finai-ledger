@@ -41,6 +41,21 @@ final class FinanceBook
         return $value;
     }
 
+    // Allocate the original document's rounded tax across physical partial returns.
+    // Existing independently rounded credits remain immutable; never exceed their remainder.
+    public static function allocatedCreditTax(array $base,array $remaining,int $net): int
+    {
+        [$leftNet,$leftTax]=$remaining;
+        if ($net<1 || $net>$leftNet || $leftNet>$base['net_cents'] ||
+            $leftTax<0 || $leftTax>$base['tax_cents'] || $base['net_cents']<1) {
+            throw new DomainException('Invalid credit allocation.');
+        }
+        if ($net===$leftNet) return $leftTax;
+        $creditedNet=$base['net_cents']-$leftNet+$net;
+        $target=intdiv($creditedNet*$base['tax_cents']+intdiv($base['net_cents'],2),$base['net_cents']);
+        return max(0,min($leftTax,$target-($base['tax_cents']-$leftTax)));
+    }
+
     private function normalize(array $input): array
     {
         $period = $input['period'] ?? null;
@@ -51,6 +66,11 @@ final class FinanceBook
         $net_cents = $input['net_cents'] ?? null;
         $tax_cents = $input['tax_cents'] ?? null;
         $rate = $input['vat_bps'] ?? null;
+        $allocated=array_key_exists('allocated_tax',$input);
+        if ($allocated && ($kind!=='credit' || $input['allocated_tax']!==true ||
+            $rate===null || !is_int($tax_cents))) {
+            throw new DomainException('Invalid allocated credit tax.');
+        }
         if ($rate !== null) {
             if (!is_int($rate) || $rate < 0 || $rate > 10000 ||
                 !is_int($net_cents) || $net_cents < 1 || $net_cents > 1000000000) {
@@ -58,10 +78,12 @@ final class FinanceBook
             }
             // Positive magnitudes, rounded once per document before reversing credits.
             $computed = intdiv($net_cents * $rate + 5000,10000);
-            if (array_key_exists('tax_cents',$input) && $computed !== $tax_cents) {
-                throw new DomainException('VAT amount differs from rate.');
+            if (!$allocated) {
+                if (array_key_exists('tax_cents',$input) && $computed !== $tax_cents) {
+                    throw new DomainException('VAT amount differs from rate.');
+                }
+                $tax_cents = $computed;
             }
-            $tax_cents = $computed;
         }
         if (!in_array($kind,['issued','received','advance','credit'],true) ||
             !is_int($net_cents) || $net_cents < 1 || $net_cents > 1000000000 ||
@@ -75,7 +97,8 @@ final class FinanceBook
         // Keep pre-rate snapshots byte-compatible during reconstruction.
         return compact('document','period','kind','net_cents','tax_cents','source','advance')
             + ($rate === null ? [] : ['vat_bps'=>$rate])
-            + (isset($input['refund']) ? ['refund'=>true] : []);
+            + (isset($input['refund']) ? ['refund'=>true] : [])
+            + ($allocated ? ['allocated_tax'=>true] : []);
     }
 
     private function build(array $data,array $prior,array &$remaining,array &$used, ?int $refund=null): array
@@ -92,6 +115,13 @@ final class FinanceBook
             if (!isset($remaining[$source]) || $prior[$source]['period'] > $data['period'] ||
                 $net > $remaining[$source][0] || $tax > $remaining[$source][1]) {
                 throw new DomainException('Credit exceeds original invoice.');
+            }
+            if (isset($data['allocated_tax'])) {
+                $base=$prior[$source];
+                if ($base['kind']!=='received' || ($base['vat_bps'] ?? null)!==$data['vat_bps'] ||
+                    $tax!==self::allocatedCreditTax($base,$remaining[$source],$net)) {
+                    throw new DomainException('Allocated tax does not reconcile to original invoice.');
+                }
             }
             if (isset($data['refund'])) {
                 $base=$prior[$source];
