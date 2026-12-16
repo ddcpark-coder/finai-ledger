@@ -13,12 +13,12 @@
       ],
       "acceptance": "See MASTER_PLAN_V4.md and SP03_ACCEPTANCE_EVIDENCE_20261215.md",
       "remaining": {
-        "P09": "Supplier archive and return note now linked in #389. Expose authorized evidence and refund drill-down. EN 16931, signatures and broader profiles remain open.",
-        "P10": "Extend #389 to the operator UI with available LOT and serial selection. Cover locked periods, reserved stock, repeated partial credits and cent rounding. Single-unit serials only so far.",
-        "P11": "Verify deferred retry recovery with a synthetic transport, POS device and failure contracts. No live connections.",
-        "P12": "Complete permission-aware source drill-down to DMS and independent contrast and keyboard review on changed flows."
+        "P09": "Archive and open item navigation integrated in #391; targeted refund drill-down and EN 16931/signatures remain open.",
+        "P10": "Receipt-bound return UI integrated in #391; available unreserved quantity, locked periods, repeated partial credits, rounding and dedicated browser scenario remain open.",
+        "P11": "Deferred synthetic transport recovery integrated in #392; POS device failure contract remains open.",
+        "P12": "Archive navigation integrated; independent contrast, keyboard and permission-aware source drill-down remain open."
       },
-      "next": "P09/P10/P12: surface supplier returns in desktop and mobile QA, including authorized archive navigation and accurate open item balances. Keep #382 open."
+      "next": "Complete targeted supplier return browser scenario and POS failure contract, then P12 acceptance evidence. Keep #382 open."
     }
   ]
 }

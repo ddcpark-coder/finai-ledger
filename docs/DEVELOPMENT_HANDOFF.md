@@ -51,3 +51,6 @@ POST /api/companies/{company}/demo/sp01/supplierReturn requires orders.read, ord
 The transaction reduces unreserved stock at receipt cost and records a credit against inventory and input tax. A paid excess becomes a receivable until settled by an incoming bank line. The credit posting binds the archive and RT_ note digests. Refresh the preview after a conflict and check the existing credit before resubmission.
 
 The integrated scenario returns EUR 5.00 net from a paid lot and EUR 5.00 net from an unpaid serialized receipt. The EUR 6.10 refund clears the receivable. EUR 5.00 inventory remains after settlement. No deployment, migration or formal package acceptance. See TASK_QUEUE.json for remaining work.
+
+## 2026-12-16 • SP02 integration checkpoint
+PR #391 merged at 4611fb41e5c8d9e135f5b74ea8704922c0e07289; #392 merged at 49c66ee96d77e6a83d8a97da257ea8dd1c54abd1. Final PR-head checks recorded in TEST_REGISTRY.json. Supplier return confirmation and archive navigation integrated; deferred acknowledgement recovery uses stable key and explicit timeout. Dedicated return browser scenario and POS failure contract remain open. No hosted changes. Formal 8/20. Next: TASK_QUEUE.json.

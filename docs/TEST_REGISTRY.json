@@ -66,6 +66,27 @@
       ],
       "conclusion": "success",
       "scope": "Final PR head only. Supplier returns, serial receipt, stock, DMS, GL, settlement, rollback and portable recovery. Earlier runs 49752926719 and 49753233326 exposed receipt indexing failure."
+    },
+    {
+      "pr": 391,
+      "head": "44c361df72ec549624890e3250e7aef34551733d",
+      "runs": [
+        49759990308,
+        49759990546
+      ],
+      "conclusion": "success",
+      "scope": "PR head workflow-level; dedicated return UI scenario remains open."
+    },
+    {
+      "pr": 392,
+      "head": "a50bad50391ec67277fa8ccae2ccf5f58a83c137",
+      "runs": [
+        49760463429,
+        49760463868,
+        49760463637
+      ],
+      "conclusion": "success",
+      "scope": "PR head; deferred acknowledgement replay and typed timeout; no live POS."
     }
   ]
 }
