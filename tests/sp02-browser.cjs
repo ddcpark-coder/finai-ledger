@@ -165,7 +165,7 @@ const base = 'http://127.0.0.1:8765';
     const rd=(await rr.json()).data;
     assert.equal(rd.assets.inventory,500);
     assert.equal(rd.open_items.payable,610);
-    assert.equal(rd.new_journals,2);
+    assert.equal(rd.new_journals,2,'Supplier return: new journal count');
     await returns.getByText('Vračilo knjiženo · RETCN').waitFor();
     assert.equal(await returns.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     await returns.getByRole('button',{name:'Odpri arhiv naročila'}).click();
@@ -175,4 +175,4 @@ const base = 'http://127.0.0.1:8765';
     console.log('SP03 PASS: nested BOM, refund toggle, filtered KPI subtotal');
     console.log('SP02 PASS: signed Shopify, warehouse reservation and independent approval, two signed-in Chromium sessions 390/1366, MariaDB replay [0,5], 5000/6100/1100 cents, lock');
   } finally { await browser.close(); }
-})().catch(err=>{console.error(err.message); process.exitCode=1;});
+})().catch(err=>{console.error(err.stack || err.message); process.exitCode=1;});
