@@ -294,6 +294,8 @@ final class Sp02IntegratedJournalTest extends TestCase
         $url="/api/companies/{$c}/demo/sp01/supplierReturn";
         $request=$doc+['receipt'=>'R','sku'=>'P','lot'=>'L','quantity'=>1,'period'=>$this->m,
             'credit'=>'CN','invoice'=>'P','digest'=>$posted['digest']];
+        $this->postJson('/api/companies/9999/demo/sp01/supplierReturn',$request)->assertForbidden();
+        $this->postJson($url,['quantity'=>3]+$request)->assertStatus(409);
         $this->postJson($url,['lot'=>'L2']+$request)->assertStatus(409);
         $account=DB::table('accounts')->where('company_id',$c)->where('code','SP02:inventory');
         $account->update(['active'=>false]);
@@ -302,7 +304,8 @@ final class Sp02IntegratedJournalTest extends TestCase
         $this->assertDatabaseCount('sp01_document_notes',0);
         $this->assertDatabaseHas('sp01_lots',['lot'=>'L','on_hand'=>2]);
         $account->update(['active'=>true]);
-        $this->postJson($url,$request)->assertOk();
+        $result=app(\App\Application\Sp01\SupplierReturn::class)->run($c,$a,$request);
+        self::assertSame(2,$result['new_journals']);
         $this->postJson($url,$request)->assertStatus(409);
         $mid=$this->preview();
         self::assertSame(1000,$mid['assets']['inventory']);
