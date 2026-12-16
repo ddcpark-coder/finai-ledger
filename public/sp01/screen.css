@@ -9,7 +9,7 @@ fieldset,details{min-width:0;background:#0d1b2b;border:1px solid #375367;padding
 legend{font-weight:bold}
 label,.grid button{flex:1 1 13rem;min-width:0}
 button,input,select,textarea{box-sizing:border-box;font:inherit;border:1px solid #708ca7;border-radius:.35rem;padding:.65rem}
-input,select,textarea{display:block;width:100%;margin-top:.3rem;background:#07111d}
+input,select,textarea{display:block;width:100%;margin-top:.3rem;background:#07111d;color:#f4f8ff}
 button,summary{cursor:pointer}
 summary{padding:.6rem 0}
 button{color:#07111d;background:#83e7d4;font-weight:650}
@@ -55,3 +55,8 @@ body[data-theme=Svetla] :focus-visible{outline-color:#884908}
 #materials .components:empty{display:none}
 #materials .components fieldset{padding:clamp(.3rem,1vw,.8rem);border-inline-start:3px solid #599995}
 #metricSources [hidden]{display:none}
+
+:is(input,textarea)::placeholder{color:#bdccdc;opacity:1}
+body[data-theme=Svetla] :is(input,textarea)::placeholder{color:#506c7a;opacity:1}
+a{color:#83e7d4}
+body[data-theme=Svetla] a{color:#006557}
