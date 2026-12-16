@@ -13,12 +13,12 @@
       ],
       "acceptance": "See MASTER_PLAN_V4.md and SP03_ACCEPTANCE_EVIDENCE_20261215.md",
       "remaining": {
-        "P09": "Link authorized source evidence to DMS and refunds. Reconcile posting snapshots with document history. EN 16931 rules, signature checks and broader document profiles remain open.",
-        "P10": "Complete supplier physical returns with explicit LOT and serial selection, valuation, audit and GL reversal. Reuse existing production, QC, transfer and serial evidence.",
+        "P09": "Supplier archive and return note now linked in #389. Expose authorized evidence and refund drill-down. EN 16931, signatures and broader profiles remain open.",
+        "P10": "Extend #389 to the operator UI with available LOT and serial selection. Cover locked periods, reserved stock, repeated partial credits and cent rounding. Single-unit serials only so far.",
         "P11": "Verify deferred retry recovery with a synthetic transport, POS device and failure contracts. No live connections.",
         "P12": "Complete permission-aware source drill-down to DMS and independent contrast and keyboard review on changed flows."
       },
-      "next": "P09/P10: connect one synthetic supplier credit to its receipt, selected stock identifiers, DMS evidence, payable/refund and GL. Reject duplicate reversal, locked periods and access across tenants."
+      "next": "P09/P10/P12: surface supplier returns in desktop and mobile QA, including authorized archive navigation and accurate open item balances. Keep #382 open."
     }
   ]
 }

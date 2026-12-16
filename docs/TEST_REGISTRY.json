@@ -52,6 +52,20 @@
       ],
       "conclusion": "success",
       "scope": "PR head only. Pinned e-SLOG XSD, EUR 380 and linked 381 chain, Laravel and private artifact. No EN 16931 or digital signature certification."
+    },
+    {
+      "pr": 389,
+      "head": "c3a8183cc71ddd38fef424b60b896edaf4fe7e7f",
+      "runs": [
+        49753739720,
+        49753739313,
+        49753739467,
+        49753739570,
+        49753739379,
+        49753739652
+      ],
+      "conclusion": "success",
+      "scope": "Final PR head only. Supplier returns, serial receipt, stock, DMS, GL, settlement, rollback and portable recovery. Earlier runs 49752926719 and 49753233326 exposed receipt indexing failure."
     }
   ]
 }
