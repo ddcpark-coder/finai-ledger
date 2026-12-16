@@ -31,7 +31,7 @@ const path = require('node:path');
       const send = data => route.fulfill({json:{data}});
       if (/^\/sp01\/(index.html|commerce.js|screen.css)$/.test(url))
         return route.fulfill({path:path.join(__dirname,'../public',url)});
-      if (url === '/api/me/active-company') return send({id:company,name:'Demo'});
+      if (url === '/api/me/active-company') return send({id:company,name:'Demo',permissions:['orders.read','orders.write','ledger.read']});
       if (url === '/sanctum/csrf-cookie') return route.fulfill({status:204,headers:{'set-cookie':'XSRF-TOKEN=demo%3D; Path=/'}});
       const api = '/api/companies/7/demo/sp01';
       if (url === api+'/archive' || url === api+'/restoreCheck') {
