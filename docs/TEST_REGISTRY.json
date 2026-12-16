@@ -132,6 +132,17 @@
       ],
       "conclusion": "success",
       "scope": "Directly verified workflow metadata; exact PR head only, not formal package or merged candidate certification."
+    },
+    {
+      "pr": 405,
+      "head": "a8288682ea475482699282cfe7707b4bb8793e0f",
+      "runs": [
+        49903056042,
+        49903056096,
+        49903056104
+      ],
+      "conclusion": "success",
+      "scope": "Final PR head; native disposable hosted-runner MariaDB 10.11.14, authenticated read-only POS audit, refund trace and concurrent commerce PASS. Prior 49896626966 failed before test launch due Docker pull. No formal certification."
     }
   ]
 }
