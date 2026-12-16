@@ -209,6 +209,30 @@ const base = 'http://127.0.0.1:8765';
     await viewer.getByRole('button',{name:'Odpri arhiv naročila RETPO'}).press('Enter');
     await viewer.locator('#docView').getByText(/RETCN2/).first().waitFor();
     assert.equal(await viewer.getByRole('button',{name:'Dodaj opombo'}).count(),0);
+    // The test reader can inspect a previously recorded synthetic POS attempt,
+    // but no payment/retry/ledger command is exposed in the audit panel.
+    const posAttempt='SYN-BROWSER-AUDIT';
+    const observe=await returns.evaluate(async ({tenant,attempt})=>{
+      const response=await fetch('/api/companies/'+tenant+'/demo/sp01/posObserve',{
+        method:'POST',headers:{Accept:'application/json','Content-Type':'application/json',
+        'X-XSRF-TOKEN':decodeURIComponent(document.cookie.split('; ').find(x=>x.startsWith('XSRF-TOKEN=')).slice(11))},
+        body:JSON.stringify({attempt,amount_cents:123,outcome:'timeout'})});
+      return response.status;
+    },{tenant:returnCompany,attempt:posAttempt});
+    assert.equal(observe,200);
+    await viewer.locator('#posKey').fill(posAttempt);
+    await viewer.getByRole('button',{name:'Preglej testni poskus'}).press('Enter');
+    await viewer.locator('#posResult:focus').waitFor();
+    assert.match(await viewer.locator('#posResult').innerText(),/Čaka na neodvisni pregled/);
+    assert.match(await viewer.locator('#posResult').innerText(),/1,23/);
+    assert.equal(await viewer.locator('#posResult button').count(),0);
+    assert.match(await viewer.locator('#posResult').innerText(),/knjiženje niso dovoljeni/);
+    await viewer.locator('#posResult summary').press('Enter');
+    assert.match(await viewer.locator('#posResult').innerText(),/SHA256/);
+    await viewer.getByRole('button',{name:'Osveži podatke'}).press('Enter');
+    await viewer.getByText('Podatki osveženi.',{exact:true}).waitFor();
+    assert.equal(await viewer.locator('#posResult').innerText(),'');
+    console.log('SP03 synthetic POS read-only browser audit PASS');
     await viewer.close();
     await returns.close();
     console.log('SP03 refund trace: partial paid receipt, exact credit, settlement, keyboard focus and read-only archive PASS');
