@@ -7,9 +7,9 @@
     "total": 20,
     "percent": 40
   },
-  "last_verified_business_merge": "5a16ed8af866ab23ae79a3eac73d220e7a9471a6",
+  "last_verified_business_merge": "5fdd28925f798ae904d5813d81b61a7fd9a7221e",
   "next_issue": 382,
   "production_approval": false,
-  "evidence_scope": "PR #404 head bb560fd1ebbbe2db1af423b4df7425d01043a4f0; six workflow runs PASS. PR #396, #402, #403, #404 verified directly; no merge-head certification. POS audit UI candidate pending exact-head CI.",
+  "evidence_scope": "PR #405 exact head a8288682ea475482699282cfe7707b4bb8793e0f, three workflows PASS including authenticated POS browser audit on MariaDB 10.11.14. Integration merge 5fdd28925f798ae904d5813d81b61a7fd9a7221e; no exact merge-head certification or formal acceptance.",
   "deployment": "No hosted changes; user monitors quota manually. Current #382 scope excludes hosting; separate release preflight and approval guards remain."
 }
