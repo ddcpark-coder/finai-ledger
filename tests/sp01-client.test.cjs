@@ -33,7 +33,8 @@ test('SP01 session, typed POS, retry, MRP, production and serials, source, tenan
     FormData:class { *[Symbol.iterator]() { yield* Object.entries({channel:'pos',sku:'P',quantity:'3',unit_cents:'5',event_key:'E'}); }},
     async fetch(url, options) {
       const send = data => ({ok:true,json:async()=>({data})});
-      if (url === '/api/me/active-company') return send({id,name:'QA'});
+      if (url === '/api/me/active-company') return send({id,name:'QA',permissions:['orders.read','ledger.read']});
+      if (url === '/api/me') return send({id:9});
       if (url === '/sanctum/csrf-cookie') return send(null);
       const base = '/api/companies/4/demo/sp01';
       if (url === base + '/trialBalance') return send({debit_cents:0,credit_cents:0,pending:1,posted:0,accounts:[]});
@@ -44,6 +45,12 @@ test('SP01 session, typed POS, retry, MRP, production and serials, source, tenan
       assert.equal(options.headers['X-XSRF-TOKEN'],'demo=');
       const data = JSON.parse(options.body);
       const preview = {...bom,items:[],complete,cost_cents:0,digest:'a'.repeat(64)};
+      if (url === base + '/posAttempt') {
+        assert.deepEqual(data,{attempt:'SYN-CHECK'});
+        return send({attempt:data.attempt,amount_cents:123,status:'pending_review',next_action:'reconcile_original',
+          demo_only:true,automatic_payment_retry:false,posting_authorized:false,
+          history:[{actor:9,outcome:'timeout',digest:'a'.repeat(64)}]});
+      }
       if (url === base + '/statement') {
         assert.deepEqual(data,{period:'2026-12',statement:'S1',lines:[{reference:'IS',direction:'in',amount_cents:488}]});
         return send({period:data.period,receivable_cents:0,payable_cents:0,items:[],entries:[]});
@@ -176,8 +183,17 @@ test('SP01 session, typed POS, retry, MRP, production and serials, source, tenan
   assert.match(slots.financeView.children[1].textContent,/Sredstva 4,88/);
   await ctx.run('/closePeriod',{period:'2026-12'});
   assert.equal(slots.financeView.children[0].textContent,'2026-12 · zaključeno');
+  assert.equal(slots.posPanel.hidden,false);
+  slots.posKey.value='SYN-CHECK';
+  await slots.posLookup.onsubmit({preventDefault(){}});
+  assert.match(slots.posResult.children[0].textContent,/Čaka na neodvisni pregled/);
+  assert.match(slots.posResult.children[1].textContent,/1,23/);
+  assert.match(slots.posResult.children[3].textContent,/knjiženje niso dovoljeni/);
   id++;
   await slots.refresh.onclick();
+  assert.equal(slots.posResult.children.length,0);
+  assert.equal(slots.posKey.value,'');
+  assert.equal(slots.posPanel.hidden,true);
   assert.equal(slots.workspace.hidden,true);
   assert.equal(slots.production.children.length,0);
   assert.equal(slots.journal.children.length,0);

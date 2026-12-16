@@ -87,6 +87,51 @@
       ],
       "conclusion": "success",
       "scope": "PR head; deferred acknowledgement replay and typed timeout; no live POS."
+    },
+    {
+      "pr": 396,
+      "head": "8c42a674e1c9c7039049c5c7e6b62996bdae9030",
+      "runs": [
+        49778181460
+      ],
+      "conclusion": "success",
+      "scope": "Directly verified workflow metadata; exact PR head only, not formal package or merged candidate certification."
+    },
+    {
+      "pr": 402,
+      "head": "92242cbee731a040331c1d245cee40df5b468eed",
+      "runs": [
+        49808141138,
+        49808141265,
+        49808141189
+      ],
+      "conclusion": "success",
+      "scope": "Directly verified workflow metadata; exact PR head only, not formal package or merged candidate certification."
+    },
+    {
+      "pr": 403,
+      "head": "ba287b09ec41acc4c5ef382a22e352036fbba59f",
+      "runs": [
+        49810107812,
+        49810107406,
+        49810107066
+      ],
+      "conclusion": "success",
+      "scope": "Directly verified workflow metadata; exact PR head only, not formal package or merged candidate certification."
+    },
+    {
+      "pr": 404,
+      "head": "bb560fd1ebbbe2db1af423b4df7425d01043a4f0",
+      "runs": [
+        49857770148,
+        49857770379,
+        49857770349,
+        49857770370,
+        49857770175,
+        49857770182
+      ],
+      "conclusion": "success",
+      "scope": "Directly verified workflow metadata; exact PR head only, not formal package or merged candidate certification."
     }
   ]
 }

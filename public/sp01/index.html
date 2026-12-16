@@ -30,6 +30,18 @@
 </div>
 </fieldset>
 </form>
+<section id="posPanel" hidden aria-labelledby="posHeading">
+<h2 id="posHeading">Revizija testnih poskusov plačila</h2>
+<p>Samo pregled sintetičnih zapisov. Ta prikaz ne sproži plačila, ponovitve ali knjiženja.</p>
+<form id="posLookup" autocomplete="off">
+<fieldset id="posFields">
+<legend>Poiščite poskus</legend>
+<label>Oznaka testnega poskusa<input id="posKey" pattern="SYN-[A-Z0-9_\-]{1,48}" maxlength="52" required></label>
+<button>Preglej testni poskus</button>
+</fieldset>
+</form>
+<div id="posResult" tabindex="-1" aria-live="polite"></div>
+</section>
 <section id="shopPanel" hidden aria-labelledby="shopHeading">
 <h2 id="shopHeading">Spletna naročila po skladiščih</h2>
 <p>Odprite pregledano testno naročilo. Rezervirajte LOT iz navedenega skladišča. Izdajo nato potrdi druga pooblaščena oseba.</p>
