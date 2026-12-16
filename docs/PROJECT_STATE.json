@@ -7,9 +7,9 @@
     "total": 20,
     "percent": 40
   },
-  "last_verified_business_merge": "49c66ee96d77e6a83d8a97da257ea8dd1c54abd1",
+  "last_verified_business_merge": "c801ba0f73845d5ebff20cc2e53c32666fad2c37",
   "next_issue": 382,
   "production_approval": false,
-  "evidence_scope": "PR heads through #392; no exact merge-head business certification.",
-  "deployment": "No hosted changes in #391–392"
+  "evidence_scope": "PR-head evidence through #396; #396 head 8c42a674e1c9c7039049c5c7e6b62996bdae9030, CI 49778181460 PASS; no exact merge-head certification.",
+  "deployment": "No hosted changes in #396"
 }

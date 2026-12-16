@@ -54,3 +54,6 @@ The integrated scenario returns EUR 5.00 net from a paid lot and EUR 5.00 net fr
 
 ## 2026-12-16 • SP02 integration checkpoint
 PR #391 merged at 4611fb41e5c8d9e135f5b74ea8704922c0e07289; #392 merged at 49c66ee96d77e6a83d8a97da257ea8dd1c54abd1. Final PR-head checks recorded in TEST_REGISTRY.json. Supplier return confirmation and archive navigation integrated; deferred acknowledgement recovery uses stable key and explicit timeout. Dedicated return browser scenario and POS failure contract remain open. No hosted changes. Formal 8/20. Next: TASK_QUEUE.json.
+
+## 2026-12-16 • SP03 supplier return browser checkpoint
+PR #396 merged at c801ba0f73845d5ebff20cc2e53c32666fad2c37. Exact PR head 8c42a674e1c9c7039049c5c7e6b62996bdae9030, workflow 49778181460 PASS. Unpaid partial return creates one credit journal; paid excess requires a separate refund recognition journal. Browser scenario verifies inventory 500 cents, payable 610 cents, balanced ledger, accounting equation, keyboard confirmation and archive navigation. No runtime changes in the final test correction. Automated contrast remains incomplete. Formal acceptance 8/20; no hosting. Next: POS failure contract and remaining #382 gates. Do not rerun unchanged successful tests solely for this documentation update.
