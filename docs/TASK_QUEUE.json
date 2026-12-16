@@ -13,12 +13,12 @@
       ],
       "acceptance": "See MASTER_PLAN_V4.md and SP03_ACCEPTANCE_EVIDENCE_20261215.md",
       "remaining": {
-        "P09": "Targeted refund drill-down verified in #403; EN 16931/signatures remain open.",
-        "P10": "Repeated partial credits, cumulative rounding and locked calendar regression passed in #402; package-level acceptance remains open.",
-        "P11": "Persistent synthetic POS reconciliation/audit #404 and authenticated read-only POS audit UI #405 verified and merged. Device/provider and independent acceptance remain open.",
-        "P12": "Keyboard focus and read-only archive access verified in #403; independent contrast and remaining permissions acceptance open."
+        "P09": "Internal advances, refunds, DMS, pinned XSD and synthetic signature evidence PASS. External official EN 16931 validation and independent signature acceptance required.",
+        "P10": "Development acceptance PASS: full persistent direct and approval-required CRM-to-cash; MRP, quality, subcontracting, inventory, GL, restore, WEB/mobile and native Windows purchase contracts verified. Clean-device/offline engine gates remain in P13–16/19–20, not P10.",
+        "P11": "Signed synthetic Shopify/WooCommerce, retry/concurrency, POS read-only audit PASS. Actual device/provider acceptance outstanding; no real payments.",
+        "P12": "Authenticated keyboard KPI, source and archive plus computed selected contrast and three denied writes PASS. Full independent accessibility and official document gate outstanding."
       },
-      "next": "Close remaining independent contrast/permissions gates, official EN 16931/signature and device/provider gates; map P10 complete acceptance evidence."
+      "next": "External acceptance evidence for P09/P11/P12: official validator report and independently verified signature; provider sandbox/device approval; independent accessibility and official source review. No real data. Continue independent P13/P14 implementation while external evidence is pending, without marking blocked packages accepted."
     }
   ]
 }

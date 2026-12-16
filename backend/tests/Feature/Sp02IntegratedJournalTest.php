@@ -593,6 +593,16 @@ final class Sp02IntegratedJournalTest extends TestCase
 
     public function test_policy_approved_crm_order_manufacture_delivery_payment_and_reopen(): void
     {
+        $this->commercialChain(true);
+    }
+
+    public function test_direct_crm_order_manufacture_delivery_payment_and_reopen(): void
+    {
+        $this->commercialChain(false);
+    }
+
+    private function commercialChain(bool $requiresApproval): void
+    {
         foreach ([
             '2026_11_02_000003_create_partners_tables.php',
             '2026_11_02_000004_create_incoming_invoice_tables.php',
@@ -624,7 +634,7 @@ final class Sp02IntegratedJournalTest extends TestCase
         $r=$this->member('approver',false,['quotes.approve','orders.approve','invoices.approve'])->id;
         $partner=DB::table('partners')->insertGetId(['company_id'=>$c,'name'=>'Synthetic issued invoice partner']);
         DB::table('business_units')->insert(['company_id'=>$c,'code'=>'PE-01','name'=>'Synthetic business unit','active'=>true]);
-        DB::table('company_document_approval_policies')->insert(['company_id'=>$c,'default_mode'=>'approval_required',
+        DB::table('company_document_approval_policies')->insert(['company_id'=>$c,'default_mode'=>$requiresApproval?'approval_required':'direct',
             'overrides'=>'{}','version'=>1]);
         $day=now()->toDateString();
         $due=now()->format('Y-m-t');
@@ -635,11 +645,15 @@ final class Sp02IntegratedJournalTest extends TestCase
         $crm->register($c,$w,['demoOnly'=>true,'dealId'=>$deal,'unitCode'=>'PE-01','initialStage'=>'qualification','valueCents'=>900]);
         $crm->advance($c,$w,$deal,1,'discovery');
         $crm->advance($c,$w,$deal,2,'proposal');
-        $release=function(string $kind,array $d) use ($chain,$c,$r,$w): int {
+        $release=function(string $kind,array $d) use ($chain,$c,$r,$w,$requiresApproval): int {
             $id=$d['documentId'];
-            self::assertTrue($d['requiresApproval']);
-            $this->denied(fn()=>$chain->release($c,$w,$kind,$id,$d['snapshot']));
-            $chain->approve($c,$r,$kind,$id,$d['snapshot']);
+            self::assertSame($requiresApproval,$d['requiresApproval']);
+            if ($requiresApproval) {
+                $this->denied(fn()=>$chain->release($c,$w,$kind,$id,$d['snapshot']));
+                $chain->approve($c,$r,$kind,$id,$d['snapshot']);
+            } else {
+                $this->denied(fn()=>$chain->approve($c,$r,$kind,$id,$d['snapshot']));
+            }
             $chain->release($c,$w,$kind,$id,$d['snapshot']);
             return $id;
         };
@@ -652,8 +666,12 @@ final class Sp02IntegratedJournalTest extends TestCase
             'year'=>now()->year,'prefix'=>'SYN-OUT-','next_number'=>1,'padding'=>4]);
         $draft=$issue->createFromDelivery($c,$w,$delivery,'SYN-OUT-441',$day,$due);
         $id=$draft['invoiceId'];
-        $this->denied(fn()=>$issue->issue($c,$id,$w,$draft['snapshot']));
-        $issue->approve($c,$id,$r,$draft['snapshot']);
+        if ($requiresApproval) {
+            $this->denied(fn()=>$issue->issue($c,$id,$w,$draft['snapshot']));
+            $issue->approve($c,$id,$r,$draft['snapshot']);
+        } else {
+            $this->denied(fn()=>$issue->approve($c,$id,$r,$draft['snapshot']));
+        }
         $issue->issue($c,$id,$w,$draft['snapshot']);
         $path='/api/companies/'.$c.'/demo/sp01/';
         $body=['invoice_id'=>$id,'period'=>$this->m];
