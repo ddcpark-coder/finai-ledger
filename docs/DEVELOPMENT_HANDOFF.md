@@ -8,7 +8,7 @@ Read this file, docs/MASTER_PLAN_V4.md, docs/FINAI_MODULE_CATALOG_V4.json, docs/
 Integration branch: integration/sp01-4. PRs #374–381 merged into integration branch, 35 successful PR-head workflow runs verified. Formal baseline 8/20 (40%); P09–P12 not accepted. Evidence commit f8594db13110d5f24b1f70fbbf31ad440e48db7c. Later checkpoints below supersede this historical snapshot. Next implementation issue: #382.
 
 ## Next work
-Use the latest SP03 checkpoint below and docs/TASK_QUEUE.json. Next under #382 is one end-to-end synthetic supplier return covering receipt, LOT/serial, DMS, credit, settlement and GL. Keep feature PRs on integration/sp01-4. Verify the candidate before main integration.
+Use the latest SP03 checkpoint below and docs/TASK_QUEUE.json. Next under #382 is the supplier return UI and authorized archive navigation. Keep feature PRs on integration/sp01-4. Verify the candidate before main integration.
 
 ## Safety
 FinAI/e-integrator.si only. User confirms dedicated independent einteg86 cPanel account; do not repeat general isolation proof unnecessarily, but retain per-deployment target identity, paths, database, integrity, tests and rollback checks. Never touch Laskoteka, STNG, shared cPanel/SSH or laskot48 (read-only). Synthetic data only until formal QA. No public production without explicit approval. Issue #382 excludes hosted deployment. No secrets in repository or logs.
@@ -42,3 +42,12 @@ First CI on #386: Laravel 49745113337 passed (209 feature tests, 4593 assertions
 #387, feature/sp03-eslog-linked-credits, implementation 99e9a114755436d170e65cda057d491b26578f31, final head 1cafec7ae5d365a37f8f9a2db65786e1f9876251, merge f4ac3ef0aa25169bdfccefca6a0f016425222b17. Pinned offline XSD review and separate linked 381 reconciliation for the restricted synthetic invoice profile. The public ZIP was unavailable as a valid archive during 49746502690. The workflow now also accepts identical pinned schema bytes from individual EPOS files. Targeted check 49746600111 passed, including split credits of EUR 48.80 and EUR 128.02 against EUR 176.82. Laravel 49746600093 and private artifact 49746600080 passed. See [schema QA](SP03_ESLOG_QA.md).
 
 The final PR runs are evidence for their respective heads only. No hosted deployment, production approval, live business data, migration or package-level acceptance. P09–P12 remain open at 8/20 overall. XSD alone does not establish EN 16931 compliance. Remaining gates include DMS evidence, selected physical returns, transport/device acceptance, independent contrast review and the formal acceptance checklist. Next task in #382 and TASK_QUEUE.json.
+
+## 2026-12-16 · Supplier returns · #389
+Integration merge af2100b47f8c34624f26bffda6ecf9ae8837a012. Six checks passed on PR head c3a8183cc71ddd38fef424b60b896edaf4fe7e7f. See TEST_REGISTRY.json. Formal acceptance remains 8/20. Synthetic local/testing only.
+
+POST /api/companies/{company}/demo/sp01/supplierReturn requires orders.read, orders.write, ledger.read and ledger.post. Supply document (fully received purchase order), receipt, sku, lot, quantity (integer 1–10000), invoice (linked posted purchase with explicit VAT rate), credit (unused identifier up to 60 characters), current period and fresh unified preview digest. Include serial when recorded on a single-unit goodsReceipt. Resolve other pending postings first.
+
+The transaction reduces unreserved stock at receipt cost and records a credit against inventory and input tax. A paid excess becomes a receivable until settled by an incoming bank line. The credit posting binds the archive and RT_ note digests. Refresh the preview after a conflict and check the existing credit before resubmission.
+
+The integrated scenario returns EUR 5.00 net from a paid lot and EUR 5.00 net from an unpaid serialized receipt. The EUR 6.10 refund clears the receivable. EUR 5.00 inventory remains after settlement. No deployment, migration or formal package acceptance. See TASK_QUEUE.json for remaining work.
