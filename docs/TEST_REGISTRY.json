@@ -15,6 +15,43 @@
       ],
       "conclusion": "success",
       "scope": "workflow-level"
+    },
+    {
+      "pr": 385,
+      "head": "4c04ce9e987e3632b924753ae46d2d43c1895de8",
+      "runs": [
+        49744185096,
+        49744185665,
+        49744185650,
+        49744185196
+      ],
+      "conclusion": "success",
+      "scope": "PR head only. MRP invalid action and unauthorized save, dependency lock"
+    },
+    {
+      "pr": 386,
+      "head": "d58bd0c6822521cb2d7fc0f61218f3caf4517dcf",
+      "runs": [
+        49745525455,
+        49745525356,
+        49745525408,
+        49745525635,
+        49745525457,
+        49745525401
+      ],
+      "conclusion": "success",
+      "scope": "PR head only. Credits, bank, tax and GL replay, nested BOM, shop acknowledgements, client and authenticated browser 390/1366. Automated contrast incomplete."
+    },
+    {
+      "pr": 387,
+      "head": "1cafec7ae5d365a37f8f9a2db65786e1f9876251",
+      "runs": [
+        49746600111,
+        49746600093,
+        49746600080
+      ],
+      "conclusion": "success",
+      "scope": "PR head only. Pinned e-SLOG XSD, EUR 380 and linked 381 chain, Laravel and private artifact. No EN 16931 or digital signature certification."
     }
   ]
 }
