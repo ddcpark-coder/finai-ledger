@@ -6,7 +6,7 @@ on:
   push:
     branches: [feature/security-symfony-8115]
 permissions:
-  contents: read
+  contents: write
 jobs:
   resolve:
     if: github.ref == 'refs/heads/feature/security-symfony-8115' || github.head_ref == 'feature/security-symfony-8115'
@@ -25,6 +25,16 @@ jobs:
           composer update symfony/error-handler:8.1.15 symfony/http-foundation:8.1.15 symfony/http-kernel:8.1.15 symfony/mailer:8.1.15 symfony/mime:8.1.15 symfony/routing:8.1.15 symfony/serializer:8.1.15 --with-dependencies --minimal-changes --no-install --no-scripts --no-plugins --no-interaction
           composer validate --strict
           composer audit --locked
+      - name: Commit audited lock to dedicated branch
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feature/security-symfony-8115'
+        run: |
+          git config user.name "finai-security-bot"
+          git config user.email "finai-security-bot@users.noreply.github.com"
+          git add composer.lock
+          if ! git diff --cached --quiet; then
+            git commit -m "Update audited Symfony lock"
+            git push origin HEAD:refs/heads/feature/security-symfony-8115
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: finai-security-lock-candidate
