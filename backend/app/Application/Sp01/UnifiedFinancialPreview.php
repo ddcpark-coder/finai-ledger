@@ -53,11 +53,21 @@ final class UnifiedFinancialPreview
                 if ($month>$period) continue;
                 $id='m'.$row->id;
                 $mapped[$row->source]=$id;
+                $keyLot=$row->sku.'|'.$row->lot;
+                if ($row->kind==='receipt') $origins[$keyLot]=$row->source;
                 $item=['id'=>$id,'period'=>$month,'kind'=>$row->kind,'net_cents'=>(int)$row->total_cents,
                     'cost_cents'=>(int)$row->cost_cents,'original'=>$mapped[$row->original] ?? null];
                 $stock[]=$item;
                 $evidence[$id]=['stock'=>$row->source,'sku'=>$row->sku,'lot'=>$row->lot,
                     'quantity'=>(int)$row->quantity,'movement'=>$item];
+                if ($row->kind==='supplier_return') {
+                    $origin=$origins[$keyLot] ?? '';
+                    $proof=SupplierReturn::evidence($company,$actor,$row,$origin);
+                    $stock[count($stock)-1]['original']=$mapped[$origin] ?? null;
+                    $stock[count($stock)-1]['credit']=substr($row->source,3);
+                    $stock[count($stock)-1]['invoice']=$proof['invoice'];
+                    $evidence[$id]['supplier_return']=$proof;
+                }
                 if (preg_match('/^(RMA:)?SHOP:([1-9][0-9]*):([1-9][0-9]*)$/D',$row->source,$match)) {
                     $oid=(int)$match[2];
                     $order=$shops[$oid] ??= app(ShopFulfilment::class)->run($company,$actor,$oid,'preview');
@@ -68,7 +78,7 @@ final class UnifiedFinancialPreview
                     $evidence[$id]['shop']=array_intersect_key($order,array_flip(
                         ['provider','external_order_id','warehouse','unit','fingerprint','id']));
                 }
-                if (!in_array($row->kind,['receipt','external'],true)) $events['stock:'.$id]=$evidence[$id]+['period'=>$month];
+                if (!in_array($row->kind,['receipt','external','supplier_return'],true)) $events['stock:'.$id]=$evidence[$id]+['period'=>$month];
             }
             foreach ($read('sp01_invoices') as $row) {
                 if ($row->period>$period) continue;

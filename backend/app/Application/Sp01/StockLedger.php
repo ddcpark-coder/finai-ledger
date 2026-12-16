@@ -337,6 +337,7 @@ final class StockLedger
                     continue;
                 }
                 if ($doc->kind === 'receipt') {
+                    $receipts[$key]=true;
                     $check(! isset($balances[$key]) && $cost === $total && $cost % $qty === 0
                         && $doc->status === 'posted' && intdiv($cost, $qty) <= 1000000000);
                     $balances[$key] = [$qty, 0, intdiv($cost, $qty)];
@@ -354,6 +355,11 @@ final class StockLedger
                         $check(!isset($outputs[$ref]));
                         $wip[$ref] = ($wip[$ref] ?? 0) + $cost;
                     }
+                } elseif ($doc->kind === 'supplier_return') {
+                    $check(isset($receipts[$key]) && $doc->status==='posted' && $cost===$total
+                        && str_starts_with($doc->source,'SR:'));
+                    $balances[$key][0]-=$qty;
+                    $pairs[$doc->source]=['payable'=>['inventory',$cost]];
                 } elseif ($doc->kind === 'sale') {
                     $check(in_array($doc->status, ['posted', 'reserved', 'reversed'], true));
                     if ($doc->status === 'reserved') {

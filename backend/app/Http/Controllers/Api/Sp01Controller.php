@@ -38,7 +38,7 @@ final class Sp01Controller extends Controller
         try {
             CompanyWorkflowAccess::requirePermission($companyId, $actor,
                 in_array($action, ['sp01.shopPreview','sp01.report','sp01.reconcile','sp01.plan','sp01.reviewPlan','sp01.workDocument','sp01.order','sp01.traceSerial','sp01.procurement','sp01.ledger','sp01.restoreCheck','sp01.documents','sp01.document','sp01.trialBalance','sp01.postLedger','sp01.recovery','sp01.finance','sp01.closePeriod','sp01.openItems','sp01.statements','sp01.unifiedPreview'], true) ? 'orders.read' : 'orders.write');
-            if (in_array($action,['sp01.postLedger','sp01.trialBalance','sp01.recovery','sp01.finance','sp01.closePeriod','sp01.openItems','sp01.statements','sp01.unifiedPreview','sp01.unifiedPost','sp01.unifiedClose','sp01.invoice','sp01.statement'],true)) {
+            if (in_array($action,['sp01.postLedger','sp01.trialBalance','sp01.recovery','sp01.finance','sp01.closePeriod','sp01.openItems','sp01.statements','sp01.unifiedPreview','sp01.unifiedPost','sp01.unifiedClose','sp01.invoice','sp01.statement','sp01.supplierReturn'],true)) {
                 CompanyWorkflowAccess::requirePermission($companyId,$actor,'ledger.read');
             }
             if (in_array($action,['sp01.shopApprove','sp01.shopReturn'],true)) {
@@ -52,7 +52,7 @@ final class Sp01Controller extends Controller
             if (in_array($action,['sp01.closePeriod','sp01.unifiedClose'],true)) {
                 CompanyWorkflowAccess::requirePermission($companyId,$actor,'ledger.close_period');
             }
-            if (in_array($action,['sp01.unifiedPost','sp01.unifiedClose','sp01.postLedger','sp01.invoice','sp01.statement'],true)) {
+            if (in_array($action,['sp01.unifiedPost','sp01.unifiedClose','sp01.postLedger','sp01.invoice','sp01.statement','sp01.supplierReturn'],true)) {
                 CompanyWorkflowAccess::requirePermission($companyId,$actor,'ledger.post');
             }
         } catch (\DomainException) {
@@ -91,7 +91,10 @@ final class Sp01Controller extends Controller
             'sp01.recovery','sp01.postLedger','sp01.trialBalance' => [],
             'sp01.partner' => ['partner'=>$key,'kind'=>'required|string|in:supplier,subcontractor'],
             'sp01.purchaseOrder' => ['document'=>$key,'partner'=>$key],
-            'sp01.goodsReceipt' => ['document'=>$key,'receipt'=>$key,'sku'=>$key,'lot'=>$key,
+            'sp01.supplierReturn' => ['document'=>$key,'receipt'=>$key,'sku'=>$key,'lot'=>$key,
+                'serial'=>['sometimes',...$key],'period'=>$period,'quantity'=>'required|integer|between:1,10000',
+                'invoice'=>$key,'credit'=>$key,'digest'=>'required|string|regex:/^[a-f0-9]{64}$/D'],
+            'sp01.goodsReceipt' => ['document'=>$key,'serial'=>['sometimes',...$key],'receipt'=>$key,'sku'=>$key,'lot'=>$key,
                 'quantity'=>'required|integer|between:1,10000','unit_cents'=>'required|integer|between:1,100000000'],
             'sp01.procurement','sp01.archive','sp01.restoreCheck' => ['document'=>$key],
             'sp01.ledger' => [],
@@ -134,6 +137,7 @@ final class Sp01Controller extends Controller
         }
         try {
             $data = match ($action) {
+                'sp01.supplierReturn' => app(\App\Application\Sp01\SupplierReturn::class)->run($companyId,$actor,$input),
                 'sp01.statement','sp01.openItems' => app(BankBook::class)->run($companyId,$actor,$input,$action),
                 'sp01.unifiedPost','sp01.unifiedClose' => app(UnifiedJournal::class)->run(
                     $companyId,$actor,$input['period'],$input['links'],$input['digest'],$action==='sp01.unifiedClose'),

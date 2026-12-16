@@ -103,8 +103,14 @@ final class Procurement
                 $this->check(isset($lines[$sku]) && is_int($quantity) && $quantity > 0 && $quantity <= 1000000
                     && is_int($unit_cents) && $unit_cents > 0 && $unit_cents <= 1000000000);
                 $source = 'GR:'.$receipt;
-                [, $new] = $this->record($company,$actor,'receipt',$receipt,$document,
-                    compact('receipt','sku','lot','quantity','unit_cents','source'));
+                $payload=compact('receipt','sku','lot','quantity','unit_cents','source');
+                if (array_key_exists('serial',$input)) {
+                    $this->check($quantity===1);
+                    $serial=$this->identifier($input['serial']);
+                    $this->record($company,$actor,'in_serial',strtoupper($serial),$document,compact('receipt','serial'));
+                    $payload['serial']=$serial;
+                }
+                [, $new] = $this->record($company,$actor,'receipt',$receipt,$document,$payload);
                 if ($new) {
                     app(StockLedger::class)->receive($company,$actor,$source,$sku,$lot,$quantity,$unit_cents);
                 }
@@ -117,6 +123,10 @@ final class Procurement
                 ->where('document',$document)->orderBy('id')->lockForUpdate()->get();
             foreach ($rows as $row) {
                 $r = $this->decode($row);
+                if (isset($r['serial'])) {
+                    $this->check($this->record($company,$actor,'in_serial',strtoupper($r['serial']),$document,null)[0]
+                        === ['receipt'=>$r['receipt'],'serial'=>$r['serial']]);
+                }
                 $sku = $r['sku'];
                 $qty = $r['quantity'];
                 $amount = $qty*$r['unit_cents'];
