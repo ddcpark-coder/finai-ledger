@@ -5,11 +5,19 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 test('SP01 session, typed POS, retry, MRP, production and serials, source, tenant switch', async () => {
-  function element() {
+  function element(tag='') {
     return {
       children: [], append(child) { this.children.push(child); },
       replaceChildren() { this.children = []; }, focus() {}, reset() {},
-      querySelector() { return element(); }
+      tag, setAttribute(name,value) { this[name]=value; },
+      querySelector(selector) {
+        if (selector.startsWith(':scope > .')) return this.children.find(c=>c.className===selector.slice(10)) || null;
+        return this.children.find(c=>c.tag===selector) || element(selector);
+      },
+      querySelectorAll(selector) {
+        if (selector===':scope > label > input') return this.children.filter(c=>c.tag==='label').map(c=>c.children[0]);
+        return this.children.flatMap(c=>[...(c.tag===selector?[c]:[]),...c.querySelectorAll(selector)]);
+      }
     };
   }
   const slots = {};
@@ -94,6 +102,11 @@ test('SP01 session, typed POS, retry, MRP, production and serials, source, tenan
   const flush = () => new Promise(resolve=>setImmediate(resolve));
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../public/sp01/commerce.js'),'utf8'),ctx);
   await flush();
+  const root=slots.materials.children[0];
+  root.querySelector(':scope > .addPart').onclick();
+  for (const [i,value] of ['KIT','2','X','3'].entries()) slots.materials.querySelectorAll('input')[i].value=value;
+  assert.equal(JSON.stringify(ctx.materialLines(slots.materials)),
+    JSON.stringify([{sku:'KIT',per_unit:2,components:[{sku:'X',per_unit:3}]}]));
   form.onsubmit({preventDefault(){}});
   await flush();
   const retry = slots.items.children[0].children.at(-1);
