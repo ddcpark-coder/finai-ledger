@@ -1,0 +1,37 @@
+name: FinAI e-SLOG synthetic document chain
+on:
+  pull_request:
+    paths:
+      - 'backend/app/Domain/Accounting/SyntheticEslog*.php'
+      - 'backend/app/Application/Accounting/SyntheticEslogIssuedExport.php'
+      - 'backend/tests/Fixtures/SyntheticEslogFixture.php'
+      - 'backend/tests/eslog-schema.php'
+      - '.github/workflows/finai-eslog-schema.yml'
+permissions:
+  contents: read
+jobs:
+  schema:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch public schema bundle and verify synthetic XML offline
+        run: |
+          set -eu
+          tmp=$(mktemp -d)
+          trap 'rm -rf -- "$tmp"' EXIT
+          curl -fsS --proto '=https' --max-time 35 --max-filesize 10000000 \
+            https://epos.si/assets/docs/e-SLOG-2.0-08-2020-SL.zip -o "$tmp/bundle.zip"
+          python3 - "$tmp" <<'PY'
+          import sys, pathlib, zipfile
+          root = pathlib.Path(sys.argv[1])
+          with zipfile.ZipFile(root/'bundle.zip') as archive:
+              for name, size in [('eSLOG20_INVOIC_v200.xsd', 70866), ('xmldsig-core-schema.xsd', 10292)]:
+                  member = archive.getinfo(name)
+                  if member.file_size != size:
+                      raise SystemExit('Schema bundle changed, review before replacing pins')
+                  (root/name).write_bytes(archive.read(member))
+          PY
+          php backend/tests/eslog-schema.php "$tmp/eSLOG20_INVOIC_v200.xsd" "$tmp/xmldsig-core-schema.xsd"

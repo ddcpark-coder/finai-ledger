@@ -107,6 +107,59 @@ final class SyntheticEslogInvoice
 
     public static function parse(string $xml): array
     {
+        return self::readDocument($xml, null);
+    }
+
+    /** Reconcile the supplied synthetic history only. No credit can enter the invoice intake. */
+    public static function reconcileCredits(string $invoiceXml, array $creditXml): array
+    {
+        self::require(array_is_list($creditXml) && count($creditXml)<=50);
+        $source=self::parse($invoiceXml);
+        $lines=array_column($source['lines'],null,'lineNo');
+        $remaining=$source['byRate'];
+        $seen=[$source['reference']=>true];
+        $date=$source['issueDate'];
+        $credits=[];
+        foreach ($creditXml as $xml) {
+            self::require(is_string($xml));
+            $note=self::readDocument($xml,$source);
+            self::require(!isset($seen[$note['reference']]) && $note['issueDate']>=$date &&
+                $note['seller']===$source['seller'] && $note['buyer']===$source['buyer'] &&
+                $note['deliveryDate']===$source['deliveryDate']);
+            $seen[$note['reference']]=true;
+            $date=$note['issueDate'];
+            foreach ($note['lines'] as $line) {
+                $n=$line['lineNo'];
+                self::require(isset($lines[$n]));
+                foreach (['description','unit','unitPriceCents','ratePermille'] as $field)
+                    self::require($line[$field]===$lines[$n][$field]);
+                foreach (['quantityMilli','netCents'] as $field) {
+                    $lines[$n][$field]-=$line[$field];
+                    self::require($lines[$n][$field]>=0);
+                }
+                // Refuse a residual cent with no quantity left and vice versa.
+                self::require(($lines[$n]['quantityMilli']===0)===($lines[$n]['netCents']===0));
+            }
+            foreach ($note['byRate'] as $rate=>$bucket) {
+                self::require(isset($remaining[$rate]));
+                foreach (['baseCents','vatCents'] as $field) {
+                    $remaining[$rate][$field]-=$bucket[$field];
+                    self::require($remaining[$rate][$field]>=0);
+                }
+                self::require($remaining[$rate]['baseCents']>0 || $remaining[$rate]['vatCents']===0);
+            }
+            $credits[]=$note;
+        }
+        $net=array_sum(array_column($remaining,'baseCents'));
+        $vat=array_sum(array_column($remaining,'vatCents'));
+        return ['invoice'=>$source,'credits'=>$credits,'remainingByRate'=>$remaining,
+            'remainingNetCents'=>$net,'remainingVatCents'=>$vat,'remainingGrossCents'=>$net+$vat,
+            'syntheticOnly'=>true,'officialSchemaValidated'=>false,'postingAllowed'=>false,
+            'deliveryAllowed'=>false,'submissionAllowed'=>false];
+    }
+
+    private static function readDocument(string $xml, ?array $original): array
+    {
         self::require(strlen($xml)>0 && strlen($xml)<=262144 &&
             !str_contains($xml,"\0") && preg_match('//u',$xml)===1);
         // Only a UTF-8 XML 1.0 declaration is accepted; no DTD, comments, CDATA or processing instructions.
@@ -125,15 +178,24 @@ final class SyntheticEslogInvoice
         self::require($root instanceof DOMElement && $root->localName==='Invoice' && $root->namespaceURI===self::NS);
         $m=self::nested($root,'M_INVOIC');
         self::require($m->getAttribute('Id')==='data');
-        $g=self::children($m,['S_UNH','S_BGM','S_DTM','G_SG2','G_SG7','G_SG8','G_SG26','S_UNS','G_SG50','G_SG52']);
+        $allowed=['S_UNH','S_BGM','S_DTM','G_SG2','G_SG7','G_SG8','G_SG26','S_UNS','G_SG50','G_SG52'];
+        if ($original!==null) $allowed[]='G_SG1';
+        $g=self::children($m,$allowed);
         $h=self::children(self::one($g,'S_UNH'),['D_0062','C_S009']);
         $reference=self::value(self::one($h,'D_0062'));
         self::require((bool)preg_match('/^SYN-ESL-[1-9][0-9]{0,11}$/D',$reference));
         self::require(self::values(self::one($h,'C_S009'),['D_0065','D_0052','D_0054','D_0051'])===
             ['D_0065'=>'INVOIC','D_0052'=>'D','D_0054'=>'01B','D_0051'=>'UN']);
         $b=self::children(self::one($g,'S_BGM'),['C_C002','C_C106']);
-        self::require(self::value(self::nested(self::one($b,'C_C002'),'D_1001'))==='380' &&
+        self::require(self::value(self::nested(self::one($b,'C_C002'),'D_1001'))===($original===null?'380':'381') &&
             self::value(self::nested(self::one($b,'C_C106'),'D_1004'))===$reference);
+        if ($original!==null) {
+            $link=self::children(self::one($g,'G_SG1'),['S_RFF','S_DTM']);
+            $rff=self::values(self::nested(self::one($link,'S_RFF'),'C_C506'),['D_1153','D_1154']);
+            $when=self::values(self::nested(self::one($link,'S_DTM'),'C_C507'),['D_2005','D_2380']);
+            self::require($rff===['D_1153'=>'OI','D_1154'=>$original['reference']] &&
+                $when===['D_2005'=>'384','D_2380'=>$original['issueDate']]);
+        }
         $dates=[];
         foreach ($g['S_DTM']??[] as $dt) {
             $v=self::values(self::nested($dt,'C_C507'),['D_2005','D_2380']);
@@ -210,6 +272,11 @@ final class SyntheticEslogInvoice
             'lines'=>array_values($lines),'byRate'=>$taxes,'netCents'=>$base,'vatCents'=>$tax,
             'grossCents'=>$base+$tax,'payableCents'=>$base+$tax,'syntheticOnly'=>true,
             'officialSchemaValidated'=>false,'postingAllowed'=>false,'submissionAllowed'=>false];
+        if ($original!==null) {
+            $result['documentType']='381';
+            $result['originalReference']=$original['reference'];
+            $result['originalSnapshot']=$original['snapshot'];
+        }
         return $result+['snapshot'=>hash('sha256',json_encode($result,JSON_THROW_ON_ERROR))];
     }
 }
