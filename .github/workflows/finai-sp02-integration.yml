@@ -12,7 +12,7 @@ permissions:
 jobs:
   integration:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       APP_ENV: testing
       APP_DEBUG: 'false'
@@ -45,22 +45,50 @@ jobs:
         run: |
           composer install -d backend --no-interaction --prefer-dist --no-progress
           npm install --prefix "$RUNNER_TEMP/ui" --no-audit --ignore-scripts --no-fund playwright-core@1.56.1 axe-core@4.10.3
+      - name: Install distribution MariaDB on the disposable hosted runner
+        run: |
+          set -euo pipefail
+          test "$CI" = true && test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends mariadb-server mariadb-client
+          mariadbd --version | grep -E '10\.11\.'
       - name: Run concurrent signed-in sessions against disposable MariaDB on loopback
         run: |
           set -euo pipefail
           test "$CI" = true && test "$GITHUB_ACTIONS" = true
           umask 077
           export DB_PASSWORD="$(openssl rand -hex 32)" APP_KEY="base64:$(openssl rand -base64 32)"
-          export MARIADB_DATABASE="$DB_DATABASE" MARIADB_USER="$DB_USERNAME" MARIADB_PASSWORD="$DB_PASSWORD"
-          export MARIADB_ROOT_PASSWORD="$(openssl rand -hex 32)"
-          docker run --detach --rm --name sp02-ci --publish 127.0.0.1:33306:3306 \
-            -e MARIADB_DATABASE -e MARIADB_USER -e MARIADB_PASSWORD -e MARIADB_ROOT_PASSWORD mariadb:10.11
-          trap 'docker stop sp02-ci >/dev/null' EXIT
+          echo "::add-mask::$DB_PASSWORD"
+          echo "::add-mask::$APP_KEY"
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$DB_HOST" = 127.0.0.1 && test "$DB_PORT" = 33306
+          test "$DB_DATABASE" = finai_sp02_ci && test "$DB_USERNAME" = finai_sp02
+          dbdir="$(mktemp -d "$RUNNER_TEMP/finai-sp02.XXXXXX")"
+          socket="$dbdir/mysql.sock"
+          mariadb-install-db --no-defaults --datadir="$dbdir/data" --auth-root-authentication-method=normal --skip-test-db >"$dbdir/init.log" 2>&1
+          mariadbd --no-defaults --datadir="$dbdir/data" --socket="$socket" --pid-file="$dbdir/server.pid" \
+            --bind-address=127.0.0.1 --port=33306 --skip-name-resolve --log-error="$dbdir/server.log" &
+          dbpid=$!
+          pid=
+          cleanup() {
+            if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi
+            kill "$dbpid" 2>/dev/null || true
+            wait "$dbpid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
           for i in $(seq 1 60); do
-            if docker exec sp02-ci healthcheck.sh --connect --innodb_initialized >/dev/null 2>&1; then break; fi
+            if mariadb-admin --no-defaults --protocol=SOCKET --socket="$socket" -uroot ping --silent >/dev/null 2>&1; then break; fi
+            kill -0 "$dbpid" || exit 1
             sleep 1
           done
-          docker exec sp02-ci healthcheck.sh --connect --innodb_initialized
+          mariadb-admin --no-defaults --protocol=SOCKET --socket="$socket" -uroot ping --silent
+          mariadb --no-defaults --protocol=SOCKET --socket="$socket" -uroot <<SQL
+          CREATE DATABASE finai_sp02_ci;
+          CREATE USER 'finai_sp02'@'127.0.0.1' IDENTIFIED BY '$DB_PASSWORD';
+          GRANT ALL PRIVILEGES ON finai_sp02_ci.* TO 'finai_sp02'@'127.0.0.1';
+          SQL
+          mariadb --no-defaults --protocol=SOCKET --socket="$socket" -uroot -Nse 'SELECT VERSION()' | grep -E '^10\.11\.'
           cd backend
           cp .env.example .env
           mkdir -p storage/framework/{sessions,views,cache/data} storage/logs
@@ -70,7 +98,6 @@ jobs:
           cp -R ../public/sp01 public/
           PHP_CLI_SERVER_WORKERS=4 php artisan serve --no-reload --host=127.0.0.1 --port=8765 > "$RUNNER_TEMP/http.log" 2>&1 &
           pid=$!
-          trap 'kill "$pid" || true; docker stop sp02-ci >/dev/null' EXIT
           curl --retry 10 --retry-connrefused -fsS http://127.0.0.1:8765/up >/dev/null
           NODE_PATH="$RUNNER_TEMP/ui/node_modules" CHROMIUM_PATH="$(command -v google-chrome)" node ../tests/sp02-browser.cjs
       - uses: actions/upload-artifact@v4
