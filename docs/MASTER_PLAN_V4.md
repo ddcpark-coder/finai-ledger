@@ -56,3 +56,6 @@ Avans → izdani račun → dobropis. Prejeti računi → stroški. Pregled po o
 
 ### SP01.9 • finančna evidenca in poravnave
 Stopnja → izračun DDV in register → račun → ujemanje po oznaki in smeri → delna ali celotna poravnava → odprte postavke in finančni izkazi. Šifrirani preizkus vključuje 18 tabel SP01. Odprti so plačilne datoteke dejanskih bank, zakonska davčna pravila, povezava poslovnih knjig in preizkus na napravah. Formalno 8/20.
+
+## SP03 • development acceptance checkpoint (2026-12-17)
+P10 accepted for development scope: complete persisted synthetic workflow, both policies, quantities/GL/restore and platform contract evidence reviewed in [SP03 acceptance evidence](SP03_ACCEPTANCE_EVIDENCE_20261215.md). 9/20 (45%) formal packages; phase 1 remains incomplete (P09). P09, P11 and P12 retain their outstanding official document/signature, provider/device and independent accessibility evidence as listed in the matrix. No change to public release, real-data, or phase 3–6 gates. Parallel P13/P14 work is permitted by the plan while external evidence is obtained.
