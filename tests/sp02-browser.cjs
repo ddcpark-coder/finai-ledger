@@ -114,12 +114,42 @@ const base = 'http://127.0.0.1:8765';
         await buttons.nth(index ? 8 : 4).press('Enter');
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
         assert.equal(await page.locator('body').getAttribute('data-theme'),theme);
+        // Independent numeric checks of the critical solid-color text and focus pairs.
+        const contrast=await page.evaluate(()=>{
+          const rgb=c=>c.match(/[\d.]+/g).map(Number);
+          const paint=el=>{
+            for (let node=el;node;node=node.parentElement) {
+              const c=rgb(getComputedStyle(node).backgroundColor);
+              if (c.length===3 || c[3]===1) return c;
+              if (c[3]!==0) throw Error('Unexpected non-solid background');
+            }
+            throw Error('No painted background');
+          };
+          const luminance=c=>c.slice(0,3).map(v=>v/255).map(v=>v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4)
+            .reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+          const ratio=(a,b)=>{const x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
+          const selectors=['#integratedReport h3','.kpis button','#metricSources li','#metricSources [role=status]',
+            '#metricSources input','#unifiedPreview','#sourceLinks'];
+          const samples=selectors.flatMap(selector=>{
+            const nodes=[...document.querySelectorAll(selector)].filter(el=>el.getClientRects().length && !el.disabled);
+            if (!nodes.length && selector!=='#unifiedPreview') throw Error('Missing contrast sample '+selector);
+            return nodes.map(el=>({selector,ratio:ratio(rgb(getComputedStyle(el).color),paint(el)),min:4.5}));
+          });
+          const focused=document.querySelector('#metricSources h4:focus');
+          if (!focused) throw Error('Missing keyboard focus');
+          const style=getComputedStyle(focused);
+          samples.push({selector:'focus outline',ratio:ratio(rgb(style.outlineColor),paint(focused.parentElement)),
+            min:3,visible:style.outlineStyle!=='none' && parseFloat(style.outlineWidth)>=2});
+          return samples;
+        });
+        for (const sample of contrast) assert.ok(sample.ratio>=sample.min && sample.visible!==false,JSON.stringify(sample));
         const scan=await page.evaluate(async ()=>{
           const r=await window.axe.run(document.querySelector('#unified'),{
             runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}});
           return {passes:r.passes.length,incomplete:r.incomplete.map(x=>x.id),
             violations:r.violations.map(v=>[v.id,v.nodes.map(n=>n.target)])};
         });
+        scan.contrast=contrast;
         console.log(width,theme,JSON.stringify(scan));
         assert.ok(scan.passes>0);
         assert.deepEqual(scan.violations,[]);
@@ -227,6 +257,18 @@ const base = 'http://127.0.0.1:8765';
     assert.match(await viewer.locator('#posResult').innerText(),/1,23/);
     assert.equal(await viewer.locator('#posResult button').count(),0);
     assert.match(await viewer.locator('#posResult').innerText(),/knjiženje niso dovoljeni/);
+    const forbidden=await viewer.evaluate(async ({tenant,other,attempt,period})=>{
+      const headers={Accept:'application/json','Content-Type':'application/json',
+        'X-XSRF-TOKEN':decodeURIComponent(document.cookie.split('; ').find(x=>x.startsWith('XSRF-TOKEN=')).slice(11))};
+      const requests=[
+        [tenant,'posObserve',{attempt:'SYN-FORBIDDEN-ATTEMPT',amount_cents:123,outcome:'timeout'}],
+        [other,'posObserve',{attempt,amount_cents:123,outcome:'timeout'}],
+        [tenant,'unifiedPost',{period,links:[],digest:'0'.repeat(64)}]
+      ];
+      return Promise.all(requests.map(async ([company,action,body])=>(await fetch('/api/companies/'+company+'/demo/sp01/'+action,
+        {method:'POST',headers,body:JSON.stringify(body)})).status));
+    },{tenant:returnCompany,other:c,attempt:posAttempt,period});
+    assert.deepEqual(forbidden,[403,403,403]);
     await viewer.locator('#posResult summary').press('Enter');
     assert.match(await viewer.locator('#posResult').innerText(),/SHA256/);
     await viewer.getByRole('button',{name:'Osveži podatke'}).press('Enter');
