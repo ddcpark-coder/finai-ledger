@@ -1,0 +1,28 @@
+name: FinAI security lock candidate
+on:
+  push:
+    branches: [feature/security-symfony-8115]
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+      - name: Resolve targeted security updates
+        run: |
+          composer update symfony/error-handler:8.1.15 symfony/http-foundation:8.1.15 symfony/http-kernel:8.1.15 symfony/mailer:8.1.15 symfony/mime:8.1.15 symfony/routing:8.1.15 symfony/serializer:8.1.15 --with-dependencies --minimal-changes --no-install --no-scripts --no-plugins --no-interaction
+          composer validate --strict
+          composer audit --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finai-security-lock-candidate
+          path: backend/composer.lock
+          retention-days: 3
