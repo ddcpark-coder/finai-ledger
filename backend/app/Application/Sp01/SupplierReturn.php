@@ -28,7 +28,7 @@ final class SupplierReturn
         $document=DB::table('sp01_procurement')->where('company_id',$company)->where('category','receipt')
             ->where('reference',$receipt)->value('document');
         $doc=app(DocumentRegister::class)->run($company,$actor,compact('document'),'sp01.document');
-        $r=array_column($doc['snapshot']['order']['receipts'],'receipt')[$receipt] ?? null;
+        $r=array_column($doc['snapshot']['order']['receipts'],null,'receipt')[$receipt] ?? null;
         $note=array_column($doc['notes'],'key')['RT_'.$credit] ?? null;
         $invoice=json_decode($note['note'] ?? '',true)['invoice'] ?? null;
         self::check(is_string($invoice) && $r && $r['source']===$origin && $r['sku']===$row->sku &&
@@ -64,7 +64,7 @@ final class SupplierReturn
             $before=$preview->report($company,$actor,$period,[]);
             self::check(hash_equals($before['digest'],$input['digest']) && count($before['sources'])===$posted->count());
             $order=app(Procurement::class)->run($company,$actor,compact('document'),'sp01.procurement');
-            $r=array_column($order['receipts'],'receipt')[$receipt] ?? null;
+            $r=array_column($order['receipts'],null,'receipt')[$receipt] ?? null;
             self::check($r && $r['sku']===$sku && $r['lot']===$lot && $r['source']==='GR:'.$receipt &&
                 ($r['serial'] ?? null)===($input['serial'] ?? null) && $quantity<=$r['quantity']);
             $lots=DB::table('sp01_lots')->where('company_id',$company)->where(compact('sku','lot'));
