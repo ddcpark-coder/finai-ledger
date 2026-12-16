@@ -297,6 +297,13 @@ final class Sp02IntegratedJournalTest extends TestCase
         $this->postJson('/api/companies/9999/demo/sp01/supplierReturn',$request)->assertForbidden();
         $this->postJson($url,['quantity'=>3]+$request)->assertStatus(409);
         $this->postJson($url,['lot'=>'L2']+$request)->assertStatus(409);
+        // Reserved stock cannot be returned; failed requests must not create credits.
+        $lot=DB::table('sp01_lots')->where('company_id',$c)->where('sku','P')->where('lot','L');
+        $lot->update(['reserved'=>2]);
+        $this->postJson($url,$request)->assertStatus(409);
+        $this->assertDatabaseCount('sp01_invoices',2);
+        $this->assertDatabaseCount('sp01_document_notes',0);
+        $lot->update(['reserved'=>0]);
         $account=DB::table('accounts')->where('company_id',$c)->where('code','SP02:inventory');
         $account->update(['active'=>false]);
         $this->postJson($url,$request)->assertStatus(409);
@@ -306,6 +313,11 @@ final class Sp02IntegratedJournalTest extends TestCase
         $account->update(['active'=>true]);
         $result=app(\App\Application\Sp01\SupplierReturn::class)->run($c,$a,$request);
         self::assertSame(2,$result['new_journals']);
+        self::assertSame($this->m,$result['period']);
+        self::assertTrue($result['demo_only']);
+        self::assertTrue($result['persistent']);
+        self::assertSame($result['debit_cents'],$result['credit_cents']);
+        self::assertSame($result['assets_cents'],$result['liabilities_cents']+$result['result_cents']);
         $this->postJson($url,$request)->assertStatus(409);
         $mid=$this->preview();
         self::assertSame(1000,$mid['assets']['inventory']);
