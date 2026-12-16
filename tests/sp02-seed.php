@@ -67,4 +67,29 @@ foreach (['P'=>'received','S'=>'issued'] as $document=>$kind) {
 }
 app(BankBook::class)->run($c,$a,compact('period')+['statement'=>'M','lines'=>[
     ['reference'=>'P','direction'=>'out','amount_cents'=>12200],['reference'=>'S','direction'=>'in','amount_cents'=>18300]]],'sp01.statement');
-echo json_encode(compact('c','period','order'),JSON_THROW_ON_ERROR);
+// Separate tenant for the return scenario, leaving the paid-sale fixture unchanged.
+$returnCompany=Company::create(['name'=>'SP02 Return QA','active'=>true])->id;
+foreach ($actors as $actor) {
+    User::findOrFail($actor)->companies()->attach($returnCompany,['role_id'=>$role,'status'=>'active','joined_at'=>now()]);
+}
+$returnYear=DB::table('fiscal_years')->insertGetId(['company_id'=>$returnCompany,'year'=>now()->year,'starts_on'=>now()->format('Y-01-01'),'ends_on'=>now()->format('Y-12-31')]);
+DB::table('accounting_periods')->insert(['fiscal_year_id'=>$returnYear,'period_no'=>now()->month,'starts_on'=>$period.'-01','ends_on'=>now()->format('Y-m-t')]);
+foreach (['bank','receivable','payable','inventory','cost_of_sales','revenue','input_tax','output_tax'] as $name) {
+    DB::table('accounts')->insert(['company_id'=>$returnCompany,'code'=>'SP02:'.$name,'name'=>$name,'type'=>'sp02_'.$name,
+        'requires_open_item'=>in_array($name,['receivable','payable'],true)]);
+}
+$proc=app(\App\Application\Sp01\Procurement::class);
+$plan=app(\App\Application\Sp01\MaterialPlan::class);
+$doc=['document'=>'RETPO'];
+$bom=['units'=>2,'lines'=>[['sku'=>'RETBOX','per_unit'=>1]]];
+$digest=$plan->run($returnCompany,$a,$bom,'sp01.plan')['digest'];
+$plan->run($returnCompany,$a,$bom+$doc+compact('digest'),'sp01.savePlan');
+$proc->run($returnCompany,$a,['partner'=>'RETV','kind'=>'supplier'],'sp01.partner');
+app(\App\Application\Sp01\WorkDocument::class)->run($returnCompany,$a,$doc,'sp01.purchase');
+$proc->run($returnCompany,$a,$doc+['partner'=>'RETV'],'sp01.purchaseOrder');
+$proc->run($returnCompany,$a,$doc+['receipt'=>'RETR','sku'=>'RETBOX','lot'=>'RETL','quantity'=>2,'unit_cents'=>500],'sp01.goodsReceipt');
+app(FinanceBook::class)->run($returnCompany,$a,compact('period')+['kind'=>'received','document'=>'RETP','net_cents'=>1000,'vat_bps'=>2200],'sp01.invoice');
+$links=[['stock'=>'GR:RETR','invoice'=>'RETP']];
+$preview=app(\App\Application\Sp01\UnifiedFinancialPreview::class)->report($returnCompany,$a,$period,$links);
+app(\App\Application\Sp01\UnifiedJournal::class)->run($returnCompany,$a,$period,$links,$preview['digest']);
+echo json_encode(compact('c','period','order','returnCompany'),JSON_THROW_ON_ERROR);

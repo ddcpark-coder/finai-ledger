@@ -7,10 +7,10 @@ const password = require('node:crypto').randomBytes(32).toString('hex');
 const expected = require('./fixtures/sp02-paid-sale.json').expected;
 const base = 'http://127.0.0.1:8765';
 (async()=>{
-  const {c,period,order} = JSON.parse(execFileSync('php',[__dirname+'/sp02-seed.php'],{input:password,encoding:'utf8'}));
+  const {c,period,order,returnCompany} = JSON.parse(execFileSync('php',[__dirname+'/sp02-seed.php'],{input:password,encoding:'utf8'}));
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   try {
-    async function login(who,width) {
+    async function login(who,width,tenant=c) {
       const page = await browser.newPage({viewport:{width,height:844}});
       page.setDefaultTimeout(10000);
       await page.goto(base+'/up');
@@ -23,7 +23,7 @@ const base = 'http://127.0.0.1:8765';
         }
         return [await send('GET','/sanctum/csrf-cookie'),await send('POST','/login',{email:who+'@example.test',password}),
           await send('GET','/sanctum/csrf-cookie'),await send('PUT','/api/me/active-company',{company_id:c})];
-      },{who,password,c});
+      },{who,password,c:tenant});
       assert.deepEqual(statuses,[204,200,204,200]);
       await page.goto(base+'/sp01/index.html');
       await page.locator('#workspace').waitFor();
@@ -149,6 +149,29 @@ const base = 'http://127.0.0.1:8765';
     assert.equal(response.status(),200);
     assert.equal((await response.json()).data.items[0].required,12);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    const returns=await login('one',390,returnCompany);
+    await returns.locator('#financePeriod').fill(period);
+    await returns.locator('#purchaseKey').fill('RETPO');
+    await returns.getByRole('button',{name:'Odpri nabavno naročilo'}).click();
+    await returns.getByLabel('Izvorni knjiženi račun').fill('RETP');
+    await returns.getByLabel('Oznaka dobropisa').fill('RETCN');
+    await returns.getByLabel('Količina za vračilo').fill('1');
+    await returns.getByRole('button',{name:'Pripravi vračilo'}).click();
+    await returns.getByRole('button',{name:'Potrdi vračilo in knjiženje'}).waitFor();
+    const returned=returns.waitForResponse(r=>r.url().endsWith('/supplierReturn'));
+    await returns.getByRole('button',{name:'Potrdi vračilo in knjiženje'}).press('Enter');
+    const rr=await returned;
+    assert.equal(rr.status(),200);
+    const rd=(await rr.json()).data;
+    assert.equal(rd.assets.inventory,500);
+    assert.equal(rd.open_items.payable,610);
+    assert.equal(rd.new_journals,2);
+    await returns.getByText('Vračilo knjiženo · RETCN').waitFor();
+    assert.equal(await returns.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    await returns.getByRole('button',{name:'Odpri arhiv naročila'}).click();
+    await returns.locator('#docView').getByText(/RETCN/).first().waitFor();
+    await returns.close();
+    console.log('SP02 supplier return browser PASS');
     console.log('SP03 PASS: nested BOM, refund toggle, filtered KPI subtotal');
     console.log('SP02 PASS: signed Shopify, warehouse reservation and independent approval, two signed-in Chromium sessions 390/1366, MariaDB replay [0,5], 5000/6100/1100 cents, lock');
   } finally { await browser.close(); }
