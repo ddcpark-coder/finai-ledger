@@ -1,11 +1,15 @@
 name: FinAI security lock candidate
 on:
+  pull_request:
+    branches: [integration/sp01-4]
+    paths: ['.github/workflows/finai-security-lock-candidate.yml']
   push:
     branches: [feature/security-symfony-8115]
 permissions:
   contents: read
 jobs:
   resolve:
+    if: github.ref == 'refs/heads/feature/security-symfony-8115' || github.head_ref == 'feature/security-symfony-8115'
     runs-on: ubuntu-latest
     defaults:
       run:
