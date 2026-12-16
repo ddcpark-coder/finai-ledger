@@ -360,6 +360,24 @@ function showPurchase(data) {
   }
   for (const entry of data.receipts) {
     add(procurement,'p',[entry.receipt,entry.sku,entry.lot,entry.quantity + ' × ' + money(entry.unit_cents),entry.source].join(' · '));
+    if (data.status !== 'received') continue;
+    const {box,group} = orderForm('Vračilo dobavitelju · ' + entry.receipt,procurement);
+    if (entry.serial) add(group,'p','Serijska številka: ' + entry.serial);
+    const invoice = codeField(group,'Izvorni knjiženi račun');
+    const credit = codeField(group,'Oznaka dobropisa');
+    credit.maxLength = 60;
+    const qty = add(add(group,'label','Količina za vračilo'),'input','');
+    Object.assign(qty,{type:'number',min:1,max:Math.min(entry.quantity,10000),required:true,value:1});
+    add(group,'button','Pripravi vračilo');
+    box.onsubmit = event => {
+      event.preventDefault();
+      if (!period.reportValidity()) return;
+      const request = {document:data.document,receipt:entry.receipt,sku:entry.sku,lot:entry.lot,
+        invoice:invoice.value,credit:credit.value,quantity:Number(qty.value),period:period.value};
+      if (entry.serial) request.serial = entry.serial;
+      run('/supplierReturnPreview',request);
+    };
+    add(procurement,'button','Odpri arhiv naročila').onclick = () => run('/document',{document:data.document});
   }
 }
 byId('ledger').onclick = () => run('/ledger');
@@ -941,12 +959,34 @@ async function run(path, body, after = cursor, expectedUser) {
     byId('company').textContent = company.name + ' · ID ' + company.id;
     const api = '/api/companies/' + company.id + '/demo/sp01';
     const shopPath = ['/shopPreview','/shopReserve','/shopApprove','/shopReturn'].includes(path);
-    if (unifiedPaths.includes(path) || shopPath) {
+    if (unifiedPaths.includes(path) || shopPath || ['/supplierReturnPreview','/supplierReturn'].includes(path)) {
       const me = await call('/api/me');
       if (!Number.isSafeInteger(me.id) || (expectedUser && expectedUser !== me.id)) throw new Error('changed');
-      const result = await call(api + path,body);
+      const returning = ['/supplierReturnPreview','/supplierReturn'].includes(path);
+      if (returning && !['orders.read','orders.write','ledger.read','ledger.post'].every(p=>company.permissions?.includes(p))) throw new Error('forbidden');
+      const result = path === '/supplierReturnPreview'
+        ? await call(api + '/unifiedPreview',{period:body.period,links:[]})
+        : await call(api + path,body);
       const current = await call('/api/me/active-company');
       if (current?.id!==company.id || (await call('/api/me')).id!==me.id) throw new Error('changed');
+      if (path === '/supplierReturnPreview') {
+        add(procurement,'h3','Potrditev vračila');
+        add(procurement,'p',[body.receipt,body.sku,body.lot,body.serial,body.quantity,body.invoice,body.credit].filter(x=>x!=null).join(' · '));
+        if (!result.closed) add(procurement,'button','Potrdi vračilo in knjiženje').onclick = () =>
+          run('/supplierReturn',{...body,digest:result.digest},cursor,me.id);
+        else add(procurement,'p','Obdobje je zaključeno.');
+        procurement.focus();
+        return;
+      }
+      if (path === '/supplierReturn') {
+        add(procurement,'h3','Vračilo knjiženo · ' + body.credit);
+        add(procurement,'button','Odpri arhiv naročila').onclick = () => run('/document',{document:body.document});
+        add(procurement,'button','Odprte postavke').onclick = () => run('/openItems',{period:body.period});
+        add(procurement,'button','Osveži naročilo').onclick = () => run('/procurement',{document:body.document});
+        procurement.focus();
+        byId('status').textContent = 'Vračilo zaključeno.';
+        return;
+      }
       if (shopPath) {
         showShop(result,current,me.id);
         byId('status').textContent = 'Spletno naročilo je preverjeno.';
