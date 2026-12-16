@@ -11,7 +11,8 @@ final class MaterialPlan
     /** A preview never consumes material. Saving requires an unchanged preview. */
     public function run(int $company, int $actor, array $input, string $action): array
     {
-        if (!app()->environment('local','testing') ||
+        if (!in_array($action, ['sp01.plan','sp01.savePlan','sp01.reviewPlan'], true) ||
+            !app()->environment('local','testing') ||
             !config('finai.synthetic_commerce_staging_enabled', false)) {
             throw new DomainException('Planning disabled.');
         }

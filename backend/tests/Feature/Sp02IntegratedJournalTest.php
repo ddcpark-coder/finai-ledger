@@ -142,6 +142,26 @@ final class Sp02IntegratedJournalTest extends TestCase
         $this->denied(fn()=>$method->invoke($plan,$this->c,2,[['sku'=>'F','per_unit'=>1]]));
     }
 
+    public function test_mrp_rejects_unknown_action_and_requires_write_permission(): void
+    {
+        $plan=app(MaterialPlan::class);
+        $reader=$this->member('planning-reader',false)->id;
+        $role=DB::table('company_user')->where('company_id',$this->c)->where('user_id',$reader)->value('role_id');
+        DB::table('permission_role')->where('role_id',$role)
+            ->where('permission_id',DB::table('permissions')->where('key','orders.write')->value('id'))->delete();
+        $bom=['units'=>1,'lines'=>[['sku'=>'P','per_unit'=>1]]];
+        $preview=$plan->run($this->c,$reader,$bom,'sp01.plan');
+        $input=$bom+['document'=>'MRP-ACL','digest'=>$preview['digest']];
+        $this->denied(fn()=>$plan->run($this->c,$reader,$input,'sp01.unknown'));
+        $this->denied(fn()=>$plan->run($this->c,$this->a,$input,'sp01.unknown'));
+        $this->denied(fn()=>$plan->run($this->c,$reader,$input,'sp01.savePlan'));
+        $this->assertDatabaseCount('sp01_plans',0);
+        $plan->run($this->c,$this->a,$input,'sp01.savePlan');
+        $this->assertDatabaseCount('sp01_plans',1);
+        $this->denied(fn()=>$plan->run($this->c,$reader,$input,'sp01.unknown'));
+        $this->assertDatabaseCount('sp01_plans',1);
+    }
+
     private function manufacture(): void
     {
         $c=$this->c; $a=$this->a; $b=$this->member('inspector',false)->id;
