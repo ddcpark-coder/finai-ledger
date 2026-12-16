@@ -1,0 +1,51 @@
+name: FinAI isolated e-SLOG schema compatibility
+on:
+  push:
+    branches: [feature/sp03-eslog-schema-probe]
+permissions:
+  contents: read
+jobs:
+  schema:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check published files against local synthetic data
+        run: |
+          set -eu
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          from io import BytesIO
+          import hashlib,subprocess,re
+          for name in ['e-SLOG-2.0-08-2020-SL.zip','eSLOG20_INVOIC_v200.xsd']:
+              url='https://epos.si/assets/docs/'+name
+              p=subprocess.run(['curl','-fsS','--proto','=https','--max-time','25','--max-filesize','30000000',url],capture_output=True)
+              raw=p.stdout
+              print(name,p.returncode,len(raw))
+              if p.returncode: continue
+              if raw.startswith(b'PK'):
+                  with ZipFile(BytesIO(raw)) as z:
+                      files=[x for x in z.infolist() if x.filename.lower().endswith('.xsd') and x.file_size<5000000]
+                      print([x.filename for x in files][:30])
+                      raw=next((z.read(x) for x in files if 'INVOIC' in x.filename.upper()),b'')
+              if b'http://www.w3.org/2001/XMLSchema' not in raw or b'urn:eslog:2.00' not in raw: continue
+              print('Schema',len(raw),hashlib.sha256(raw).hexdigest())
+              if re.search(rb'<!DOCTYPE|<!ENTITY|<(?:[\w.-]+:)?(?:import|include|redefine)\b',raw,re.I):
+                  print('external dependencies');continue
+              open('schema.xsd','wb').write(raw)
+              break
+          PY
+          test -f schema.xsd
+          php <<'PHP'
+          <?php
+          require 'backend/tests/Fixtures/SyntheticEslogFixture.php';
+          $fixture=new class {use \Tests\Fixtures\SyntheticEslogFixture;public function sample(){return $this->fixture();}};
+          libxml_use_internal_errors(true);
+          $doc=new DOMDocument();
+          $doc->loadXML($fixture->sample(),LIBXML_NONET);
+          $ok=$doc->schemaValidate('schema.xsd');
+          foreach (array_slice(libxml_get_errors(),0,15) as $e) echo substr($e->message,0,350)."\n";
+          echo "XSD result ".(int)$ok."\n";
+          PHP
