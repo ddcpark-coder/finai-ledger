@@ -40,11 +40,18 @@ final class FinancialStatements
                 -$balances['payable'] !== $open['payable_cents']) {
                 throw new DomainException('Unreconciled financial statement.');
             }
+            $refunds=['in'=>0,'out'=>0];
+            foreach ($open['items'] as $item) {
+                if (isset($item['refund_of'])) {
+                    $refunds[$item['kind']==='issued'?'in':'out']+=$item['open_cents'];
+                }
+            }
             $accounts = [];
             foreach ($balances as $account=>$balance) {
                 $accounts[] = ['account'=>$account,'balance_cents'=>$balance];
             }
             return compact('period','accounts') + [
+                'refund_receivable_cents'=>$refunds['in'],'refund_payable_cents'=>$refunds['out'],
                 'assets_cents'=>$assets,'liabilities_cents'=>$liabilities,'equity_cents'=>$equity,
                 'prior_result_cents'=>$equity-$income['result_cents'],
                 'revenue_cents'=>$income['revenue_cents'],'expense_cents'=>$income['expense_cents'],

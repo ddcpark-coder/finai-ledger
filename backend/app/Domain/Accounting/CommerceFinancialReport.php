@@ -35,6 +35,7 @@ final class CommerceFinancialReport
             $key=$invoice['kind']==='issued'?'receivable':'payable';
             $open[$key]+=$r['outstanding'][$invoice['id']];
         }
+        foreach ($r['refunds'] ?? [] as $id=>$account) $open[$account]+=$r['outstanding'][$id];
         if ($open['receivable']!==$assets['receivable'] || $open['payable']!==$liabilities['payable']) {
             throw new DomainException('Open items mismatch.');
         }

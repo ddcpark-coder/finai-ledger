@@ -162,6 +162,108 @@ final class Sp02IntegratedJournalTest extends TestCase
         $this->assertDatabaseCount('sp01_plans',1);
     }
 
+    public function test_paid_credits_refund_both_directions_replay_and_recovery(): void
+    {
+        $this->invoice('S','issued',1000);
+        $this->invoice('P','received',400);
+        $path='/api/companies/'.$this->c.'/demo/sp01/';
+        $this->actingAs($this->user,'web')->withHeader('Origin','http://localhost:3000');
+        $statement=function(string $statement,array $lines) use ($path) {
+            return $this->postJson($path.'statement',['period'=>$this->m]+compact('statement','lines'));
+        };
+        $line=fn($reference,$direction,$amount_cents)=>compact('reference','direction','amount_cents');
+        $statement('PAY',[$line('S','in',900),$line('P','out',488)])->assertOk();
+        $original=$this->commitBatch();
+        self::assertSame(320,$original['open_items']['receivable']);
+        $credit=['kind'=>'credit','document'=>'CS','source'=>'S','period'=>$this->m,'net_cents'=>500,'vat_bps'=>2200];
+        $this->postJson($path.'invoice',$credit)->assertStatus(409);
+        $credit['refund']=true;
+        $this->postJson($path.'invoice',$credit+['refund_cents'=>999])->assertStatus(422);
+        $this->postJson($path.'invoice',['vat_bps'=>900]+$credit)->assertStatus(409);
+        $this->postJson('/api/companies/9999/demo/sp01/invoice',$credit)->assertForbidden();
+        $reader=$this->member('refund-reader',false)->id;
+        $this->denied(fn()=>app(FinanceBook::class)->run($this->c,$reader,$credit,'sp01.invoice'));
+        $this->postJson($path.'invoice',$credit)->assertOk()->assertJsonPath('data.refund_cents',290);
+        $this->postJson($path.'invoice',$credit)->assertOk()->assertJsonPath('data.refund_cents',290);
+        $this->invoice('CP','credit',400,['source'=>'P','refund'=>true]);
+        $this->assertDatabaseCount('sp01_invoices',4);
+        $this->denied(fn()=>$this->commitBatch([],$original['digest']));
+        $mid=$this->commitBatch();
+        self::assertSame(['receivable'=>488,'payable'=>290],$mid['open_items']);
+        self::assertSame(110,$mid['tax_due_cents']);
+        self::assertSame(500,$mid['result_cents']);
+        self::assertSame(412,$mid['net_cash_cents']);
+        $this->assertDatabaseHas('open_items',['reference'=>'SP02:CS','open_amount'=>'2.90']);
+        $this->assertDatabaseHas('open_items',['reference'=>'SP02:S','status'=>'closed']);
+        $statement('BAD',[$line('CS','in',1)])->assertStatus(409);
+        $statement('BAD',[$line('CP','in',488),$line('CS','out',291)])->assertStatus(409);
+        $this->assertDatabaseCount('sp01_statements',1);
+        $part=[$line('CS','out',100),$line('CP','in',488)];
+        $statement('PART',$part)->assertOk();
+        $statement('PART',$part)->assertOk();
+        $statement('PART',[$line('CS','out',1)])->assertStatus(409);
+        $this->postJson($path.'statements',['period'=>$this->m])->assertOk()
+            ->assertJsonPath('data.refund_payable_cents',190)->assertJsonPath('data.refund_receivable_cents',0);
+        $statement('REST',[$line('CS','out',190)])->assertOk();
+        $final=$this->commitBatch();
+        self::assertSame(['receivable'=>0,'payable'=>0],$final['open_items']);
+        self::assertSame(610,$final['net_cash_cents']);
+        self::assertSame($final['debit_cents'],$final['credit_cents']);
+        self::assertSame(0,$this->commitBatch()['new_journals']);
+        $this->assertDatabaseHas('audit_logs',['event_type'=>'sp02.recognized',
+            'entity_id'=>(string)$final['journals']['refundDue:CS']]);
+        $this->portable($final);
+    }
+
+    public function test_refund_after_locked_sale_keeps_historical_cutoff(): void
+    {
+        $first=$this->m;
+        $this->invoice('S','issued',500);
+        $bank=app(BankBook::class);
+        $record=fn($period,$statement,$reference,$direction)=>$bank->run($this->c,$this->a,
+            compact('period','statement')+['lines'=>[compact('reference','direction')+['amount_cents'=>610]]],'sp01.statement');
+        $record($first,'B1','S','in');
+        $origin=$this->commitBatch();
+        $this->commitBatch([],null,true);
+        $this->denied(fn()=>$this->invoice('C','credit',500,['source'=>'S','refund'=>true]));
+        $next=now()->addMonthNoOverflow();
+        $this->m=$next->format('Y-m');
+        $year=DB::table('fiscal_years')->where('company_id',$this->c)->where('year',$next->year)->value('id')
+            ?? DB::table('fiscal_years')->insertGetId(['company_id'=>$this->c,'year'=>$next->year,
+                'starts_on'=>$next->format('Y-01-01'),'ends_on'=>$next->format('Y-12-31')]);
+        DB::table('accounting_periods')->insert(['fiscal_year_id'=>$year,'period_no'=>$next->month,
+            'starts_on'=>$this->m.'-01','ends_on'=>$next->format('Y-m-t')]);
+        $this->invoice('C','credit',500,['source'=>'S','refund'=>true]);
+        $this->denied(fn()=>$record($first,'B2','C','out'));
+        $record($this->m,'B2','C','out');
+        $final=$this->commitBatch();
+        self::assertSame(-500,$final['month_result_cents']);
+        self::assertSame(-110,$final['tax_register'][0]['output_tax_cents']);
+        self::assertSame([0,0,0],[$final['result_cents'],$final['net_cash_cents'],$final['tax_due_cents']]);
+        $before=app(UnifiedFinancialPreview::class)->report($this->c,$this->a,$first,[]);
+        self::assertSame($origin['digest'],$before['digest']);
+        self::assertSame(610,$before['net_cash_cents']);
+        self::assertTrue($before['closed']);
+    }
+
+    public function test_nested_materials_use_free_lots_once_and_reject_cross_branch_cycle(): void
+    {
+        $stock=app(StockLedger::class);
+        $stock->receive($this->c,$this->a,'RA','X','A',5,100);
+        $stock->receive($this->c,$this->a,'RB','X','B',6,120);
+        $stock->sell($this->c,$this->a,'HOLD','X','A',2,300,true);
+        $plan=app(MaterialPlan::class);
+        $node=fn($sku,$child)=>['sku'=>$sku,'per_unit'=>2,'components'=>[['sku'=>$child,'per_unit'=>2]]];
+        $run=fn($lines)=>$plan->run($this->c,$this->a,['units'=>2,'lines'=>$lines],'sp01.plan');
+        $this->denied(fn()=>$run([$node('A','B'),$node('B','A')]));
+        $r=$run([$node('KIT','X'),['sku'=>'X','per_unit'=>1]]);
+        self::assertCount(1,$r['items']);
+        $x=$r['items'][0];
+        self::assertSame([10,9,1,1020],[$x['required'],$x['allocated'],$x['shortage'],$r['cost_cents']]);
+        self::assertSame([3,6],array_column($x['lots'],'quantity'));
+        $this->assertDatabaseCount('sp01_movements',3);
+    }
+
     private function manufacture(): void
     {
         $c=$this->c; $a=$this->a; $b=$this->member('inspector',false)->id;
@@ -457,15 +559,33 @@ final class Sp02IntegratedJournalTest extends TestCase
         $payload=['id'=>7010,'demoOnly'=>true,'issuedAt'=>gmdate('Y-m-d\TH:i:s\Z'),'currency'=>'EUR','total'=>'5.00',
             'line_items'=>[['sku'=>'SYN-BOX','quantity'=>2,'price'=>'2.00','total'=>'4.00'],
                 ['sku'=>'SYN-BAG','quantity'=>1,'price'=>'1.00','total'=>'1.00']]];
-        $send=function($body,$delivery,$wrong=false) use ($secret,$shop,$c,$a,$wh) {
+        $send=function($body,$delivery,$wrong=false,?callable $ack=null) use ($secret,$shop,$c,$a,$wh) {
             $raw=json_encode($body,JSON_THROW_ON_ERROR);
             $headers=['Content-Type'=>'application/json','X-WC-Webhook-Topic'=>'order.created',
                 'X-WC-Webhook-Resource'=>'order','X-WC-Webhook-Delivery-ID'=>$delivery,
                 'X-WC-Webhook-Signature'=>base64_encode(hash_hmac('sha256',$raw,$secret,true))];
+            if ($ack) return $shop->stageAndAcknowledge($c,$a,'woocommerce',$raw.($wrong?' ':''),$headers,
+                $secret,'SYN-WOO-01',$wh['A'],$ack);
             return $shop->stage($c,$a,'woocommerce',$raw.($wrong?' ':''),$headers,$secret,'SYN-WOO-01',$wh['A']);
         };
         $this->denied(fn()=>$send($payload,'7001',true));
-        $id=(int)$send($payload,'7001')['id'];
+        $keys=[];
+        $delivery=$send($payload,'7001',false,function($key,$attempt) use (&$keys) {
+            $keys[]=$key;
+            return [1=>0,2=>503,3=>204][$attempt];
+        });
+        self::assertSame('acknowledged',$delivery['acknowledgement']);
+        self::assertSame([0,503,204],$delivery['attempt_codes']);
+        self::assertSame([$delivery['ack_key']],array_unique($keys));
+        $id=(int)$delivery['id'];
+        foreach ([400=>'rejected',429=>'deferred',502=>'exhausted'] as $code=>$state) {
+            $again=$send($payload,'7001',false,fn()=>$code);
+            self::assertSame($state,$again['acknowledgement']);
+            self::assertSame($delivery['ack_key'],$again['ack_key']);
+            self::assertCount($code===502?3:1,$again['attempt_codes']);
+            self::assertTrue($again['replayed']);
+        }
+        $this->assertDatabaseCount('commerce_order_events',1);
         self::assertTrue($send($payload,'7002')['replayed']);
         $changed=$payload;
         $changed['line_items'][1]['price']=$changed['line_items'][1]['total']='1.01';

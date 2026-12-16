@@ -94,9 +94,11 @@ final class CommercePostingBridge
             }
         }
 
-        $outstanding=$remaining=$advances=[];
+        $outstanding=$remaining=$advances=$refunds=$cutoffs=$months=[];
+        $period=static fn(array $r)=>$r['period'] ?? '0000-00';
         foreach ($f as $id=>$row) {
             $kind=$row['kind'] ?? '';
+            $months[$id]=$period($row);
             $net=self::amount($row,'net_cents');
             $tax=self::amount($row,'tax_cents');
             $source='invoice:'.$id;
@@ -110,12 +112,20 @@ final class CommercePostingBridge
             }
             if ($kind==='credit') {
                 $ref=$row['source'] ?? null;
-                self::check(is_string($ref) && isset($remaining[$ref]) &&
+                $refund=self::amount($row+['refund_cents'=>0],'refund_cents',2000000000);
+                self::check(is_string($ref) && isset($remaining[$ref]) && $months[$ref]<=$months[$id] &&
                     $remaining[$ref][0]>=$net && $remaining[$ref][1]>=$tax &&
-                    $outstanding[$ref]>=$net+$tax);
+                    $refund<=$net+$tax && ($refund>0)===(($row['refund'] ?? false)===true) &&
+                    $outstanding[$ref]>=$net+$tax-$refund);
                 $remaining[$ref][0]-=$net;
                 $remaining[$ref][1]-=$tax;
-                $outstanding[$ref]-=$net+$tax;
+                $outstanding[$ref]-=$net+$tax-$refund;
+                if ($refund) {
+                    $cutoffs[$ref] ??= $months[$id];
+                    $refunds[$id]=$f[$ref]['kind']==='issued'?'payable':'receivable';
+                    $outstanding[$id]=$refund;
+                    $emit('refundDue:'.$id,'receivable','payable',$refund);
+                }
                 if ($f[$ref]['kind']==='issued') {
                     $emit($source,'revenue','receivable',$net);
                     if ($tax) $emit($source,'output_tax','receivable',$tax);
@@ -154,10 +164,13 @@ final class CommercePostingBridge
             $value=self::amount($row,'amount_cents',2000000000);
             self::check(is_string($ref) && isset($outstanding[$ref]) && $value>0 && $value<=$outstanding[$ref]);
             $outstanding[$ref]-=$value;
-            $in=$f[$ref]['kind']==='issued';
+            $in=isset($refunds[$ref])?$refunds[$ref]==='receivable':$f[$ref]['kind']==='issued';
+            self::check($period($row)>=$months[$ref] && (!isset($cutoffs[$ref]) || $period($row)<=$cutoffs[$ref]) &&
+                (!array_key_exists('direction',$row) || $row['direction']===($in?'in':'out')));
             $emit('payment:'.$id,$in?'bank':'payable',$in?'receivable':'bank',$value);
         }
-        return UnifiedPostingControl::summarize($entries)+compact('outstanding','entries','reversals')+
+        foreach ($cutoffs as $ref=>$month) self::check($outstanding[$ref]===0);
+        return UnifiedPostingControl::summarize($entries)+compact('outstanding','entries','reversals','refunds')+
             ['links'=>$matched,'scope'=>'synthetic_reconciliation'];
     }
 }

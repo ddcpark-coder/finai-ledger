@@ -49,3 +49,9 @@ body[data-theme=Svetla] :is(fieldset,details,input,textarea,select){background:w
 body[data-theme=Svetla] :is(p,li,header,strong,output,#status){color:#174c55}
 body[data-theme=Svetla] button{background:#006557;color:white}
 body[data-theme=Svetla] :focus-visible{outline-color:#884908}
+
+#refundCredit{display:inline-block;width:1.3rem;height:1.3rem;vertical-align:middle;margin:.35rem}
+#materials .components{flex:1 1 100%;min-width:0}
+#materials .components:empty{display:none}
+#materials .components fieldset{padding:clamp(.3rem,1vw,.8rem);border-inline-start:3px solid #599995}
+#metricSources [hidden]{display:none}

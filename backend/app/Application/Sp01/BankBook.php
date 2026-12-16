@@ -53,7 +53,7 @@ final class BankBook
             // Includes read permissions, invoice and closed-period integrity checks.
             $finance = app(FinanceBook::class)->run($company,$actor,compact('period'),'sp01.finance');
             $read = fn ($table) => DB::table($table)->where('company_id',$company)->orderBy('id')->lockForUpdate();
-            $items = $remaining = $months = $directions = $entries = [];
+            $refundCutoff = $items = $remaining = $months = $directions = $entries = [];
             // All periods constrain backdated payments; displayed amounts stop at the cutoff.
             foreach ($read('sp01_invoices')->get() as $row) {
                 $invoice = json_decode($row->snapshot,true,32,JSON_THROW_ON_ERROR);
@@ -65,10 +65,22 @@ final class BankBook
                 }
                 if ($kind === 'credit') {
                     $ref = $invoice['source'];
+                    $refund=$invoice['refund_cents'] ?? 0;
+                    $due_cents += $refund;
                     $remaining[$ref] += $due_cents;
                     $this->check($remaining[$ref] >= 0);
                     if ($row->period <= $period) {
                         $items[$ref]['due_cents'] += $due_cents;
+                    }
+                    if ($refund>0) {
+                        $refundCutoff[$ref] ??= $row->period;
+                        $months[$document]=$row->period;
+                        $remaining[$document]=$refund;
+                        $directions[$document]=$directions[$ref]==='in'?'out':'in';
+                        if ($row->period<=$period) {
+                            $items[$document]=['document'=>$document,'kind'=>$directions[$document]==='in'?'issued':'received',
+                                'refund_of'=>$ref,'due_cents'=>$refund,'paid_cents'=>0];
+                        }
                     }
                     continue;
                 }
@@ -80,13 +92,14 @@ final class BankBook
                 $directions[$document] = $kind === 'issued' ? 'in' : 'out';
             }
 
-            $apply = function ($statement,$month,$lines) use ($period,$months,$directions,
+            $apply = function ($statement,$month,$lines) use ($period,$months,$directions,$refundCutoff,
                 &$remaining,&$items,&$entries) {
                 $batch = [];
                 foreach ($lines as $line) {
                     $reference = $line['reference'];
                     $amount_cents = $line['amount_cents'];
                     $this->check(isset($months[$reference]) && $months[$reference] <= $month
+                        && (!isset($refundCutoff[$reference]) || $month<=$refundCutoff[$reference])
                         && $line['direction'] === $directions[$reference] && $remaining[$reference] >= $amount_cents);
                     $remaining[$reference] -= $amount_cents;
                     [$debit,$credit] = $line['direction'] === 'in' ? ['bank','receivable'] : ['payable','bank'];
@@ -125,7 +138,10 @@ final class BankBook
                 }
             }
             $this->check($stored->isEmpty());
+            // An excess is valid only when prior evidence fully settles the adjusted original.
+            foreach ($refundCutoff as $ref=>$cutoff) $this->check($remaining[$ref]===0);
             if ($write && !$replay) {
+                FinanceBook::requireWritableMonth($company,$period);
                 $this->check(!$finance['closed']);
                 $statement = $request;
                 $batch = $apply($statement,$period,$lines);
@@ -141,6 +157,7 @@ final class BankBook
             foreach ($items as $key=>$item) {
                 $open = $item['due_cents'] - $item['paid_cents'];
                 $items[$key]['open_cents'] = $open;
+                $this->check($open>=0);
                 if ($item['kind'] === 'issued') {
                     $receivable_cents += $open;
                 } else {
