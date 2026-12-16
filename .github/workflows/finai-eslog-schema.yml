@@ -1,0 +1,53 @@
+name: FinAI e-SLOG synthetic document chain
+on:
+  pull_request:
+    paths:
+      - 'backend/app/Domain/Accounting/SyntheticEslog*.php'
+      - 'backend/app/Application/Accounting/SyntheticEslogIssuedExport.php'
+      - 'backend/tests/Fixtures/SyntheticEslogFixture.php'
+      - 'backend/tests/eslog-schema.php'
+      - '.github/workflows/finai-eslog-schema.yml'
+permissions:
+  contents: read
+jobs:
+  schema:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch public schema bundle and verify synthetic XML offline
+        run: |
+          set -eu
+          tmp=$(mktemp -d)
+          trap 'rm -rf -- "$tmp"' EXIT
+          python3 - "$tmp" <<'PY'
+          import hashlib, io, pathlib, subprocess, sys, zipfile
+          root = pathlib.Path(sys.argv[1])
+          pins = {
+              'eSLOG20_INVOIC_v200.xsd': (70866, 'cc6cd50a390e0f5db72f42a532e2fc6947d7346c52f71c54be86db0c0f9c9fce'),
+              'xmldsig-core-schema.xsd': (10292, '95662daef3f30b699409017fac9e210e8f8870e9268de7496fed3d0d75ab058f')
+          }
+          def fetch(name):
+              url = 'https://epos.si/assets/docs/' + name
+              p = subprocess.run(['curl', '-fsS', '--proto', '=https', '--max-time', '25',
+                                  '--max-filesize', '10000000', url], capture_output=True)
+              return p.stdout if p.returncode == 0 else b''
+          def save(name, value):
+              if (len(value), hashlib.sha256(value).hexdigest()) != pins[name]:
+                  raise SystemExit('Missing or changed public schema: ' + name)
+              (root/name).write_bytes(value)
+          bundle = io.BytesIO(fetch('e-SLOG-2.0-08-2020-SL.zip'))
+          if zipfile.is_zipfile(bundle):
+              with zipfile.ZipFile(bundle) as archive:
+                  for name, (size, _) in pins.items():
+                      member = archive.getinfo(name)
+                      if member.file_size != size:
+                          raise SystemExit('Schema bundle changed, review before replacing pins')
+                      save(name, archive.read(member))
+          else:
+              for name in pins:
+                  save(name, fetch(name))
+          PY
+          php backend/tests/eslog-schema.php "$tmp/eSLOG20_INVOIC_v200.xsd" "$tmp/xmldsig-core-schema.xsd"

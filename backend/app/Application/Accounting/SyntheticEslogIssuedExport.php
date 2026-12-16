@@ -3,6 +3,7 @@
 namespace App\Application\Accounting;
 
 use App\Domain\Accounting\SyntheticEslogInvoice;
+use App\Domain\Accounting\SyntheticEslogSchema;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 
@@ -155,6 +156,16 @@ final class SyntheticEslogIssuedExport
                 'officialSchemaValidated'=>false,'deliveryAllowed'=>false,'postingAllowed'=>false,'submissionAllowed'=>false];
             return $body+['snapshot'=>hash('sha256',json_encode($body,JSON_THROW_ON_ERROR)),'qaXml'=>$xml];
         });
+    }
+
+    /** Always recheck access, live source and the expected preview before reviewing XML. */
+    public function reviewQaXml(int $company,int $actor,int $invoiceId,string $expected,
+        array $creditXml,string $invoiceXsd,string $signatureXsd): array
+    {
+        $xml=$this->exportQaXml($company,$actor,$invoiceId,$expected);
+        $review=SyntheticEslogSchema::review($xml,$creditXml,$invoiceXsd,$signatureXsd);
+        return ['sourceSnapshot'=>$expected,'schemaReview'=>$review,
+            'evidenceSha256'=>hash('sha256',$expected.$review['snapshot'])];
     }
 
     public function exportQaXml(int $company,int $actor,int $invoiceId,string $expected): string
