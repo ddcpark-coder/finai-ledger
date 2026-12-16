@@ -645,6 +645,16 @@ final class Sp02IntegratedJournalTest extends TestCase
             self::assertCount($code===502?3:1,$again['attempt_codes']);
             self::assertTrue($again['replayed']);
         }
+        $deferred=$send($payload,'7001',false,fn()=>429);
+        self::assertSame('deferred',$deferred['acknowledgement']);
+        $recovered=$send($payload,'7001',false,function($key,$attempt) use ($deferred) {
+            self::assertSame($deferred['ack_key'],$key);
+            if ($attempt===1) throw new \App\Application\Sp01\AcknowledgementTimeout();
+            return $attempt===2?408:204;
+        });
+        self::assertSame('acknowledged',$recovered['acknowledgement']);
+        self::assertSame([0,408,204],$recovered['attempt_codes']);
+        self::assertTrue($recovered['replayed']);
         $this->assertDatabaseCount('commerce_order_events',1);
         self::assertTrue($send($payload,'7002')['replayed']);
         $changed=$payload;
