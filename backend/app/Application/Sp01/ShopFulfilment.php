@@ -97,7 +97,13 @@ final class ShopFulfilment
         $codes=[];
         for ($attempt=1;$attempt<=3;$attempt++) {
             // The test transport reports 0 for a timeout. Validation errors never enter this loop.
-            $code=$acknowledge($key,$attempt);
+            // A transport may explicitly report a lost connection using this typed exception.
+            // Other exceptions remain programming/validation errors and must propagate.
+            try {
+                $code=$acknowledge($key,$attempt);
+            } catch (\App\Application\Sp01\AcknowledgementTimeout $e) {
+                $code=0;
+            }
             $this->check(is_int($code) && ($code===0 || ($code>=200 && $code<=599)));
             $codes[]=$code;
             $state=match(true) {
