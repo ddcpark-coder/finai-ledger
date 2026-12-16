@@ -172,6 +172,19 @@
       ],
       "conclusion": "success",
       "scope": "Exact consolidated PR head; 212 Laravel tests/4716 assertions, 21 successful workflow conclusions. Main merge aeea05114bcc35bbf34169bb79d8d23a7bde293c protected synthetic API and web publish PASS in 49920161495/49920161335; no real-data approval."
+    },
+    {
+      "pr": 408,
+      "head": "d309367bc33d1ef854a29748f64d0e03bc4e0160",
+      "runs": [
+        49924891876,
+        49924891852,
+        49924891845,
+        49924891860,
+        49924891819
+      ],
+      "conclusion": "success",
+      "scope": "Exact PR head; 213 Laravel tests/4786 assertions, 9 focused arithmetic/scheduling/allocation tests; both full CRM-to-cash approval policies; authenticated 390/1366 dark/light numeric contrast text min 7.0021, focus min 6.6545; three forbidden writes 403. Integration merge 1e314840a8ed7def0875a0c5e697f1c359fa09f7. Full accessibility still incomplete."
     }
   ]
 }
