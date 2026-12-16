@@ -165,7 +165,10 @@ const base = 'http://127.0.0.1:8765';
     const rd=(await rr.json()).data;
     assert.equal(rd.assets.inventory,500);
     assert.equal(rd.open_items.payable,610);
-    assert.equal(rd.new_journals,2,'Supplier return: new journal count');
+    // Unpaid purchase: one credit-note journal; refundDue is only created for paid amounts.
+    assert.equal(rd.new_journals,1,'Unpaid supplier return: new journal count');
+    assert.equal(rd.debit_cents,rd.credit_cents,'Supplier return: balanced ledger');
+    assert.equal(rd.assets_cents,rd.liabilities_cents+rd.result_cents,'Supplier return: accounting equation');
     await returns.getByText('Vračilo knjiženo · RETCN').waitFor();
     assert.equal(await returns.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     await returns.getByRole('button',{name:'Odpri arhiv naročila'}).click();
