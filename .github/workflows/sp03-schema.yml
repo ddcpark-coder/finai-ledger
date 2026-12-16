@@ -28,33 +28,11 @@ jobs:
               if raw.startswith(b'PK'):
                   with ZipFile(BytesIO(raw)) as z:
                       files=[x for x in z.infolist() if x.filename.lower().endswith('.xsd') and x.file_size<5000000]
-                      print([x.filename for x in files][:30])
-                      zdata=z.read('xmldsig-core-schema.xsd')
-                      raw=next((z.read(x) for x in files if 'INVOIC' in x.filename.upper()),b'')
-              if b'http://www.w3.org/2001/XMLSchema' not in raw or b'urn:eslog:2.00' not in raw: continue
-              print('Schema',len(raw),hashlib.sha256(raw).hexdigest())
-              assert hashlib.sha256(raw).hexdigest()=='cc6cd50a390e0f5db72f42a532e2fc6947d7346c52f71c54be86db0c0f9c9fce'
-              ds=zdata
-              print('Signature',len(ds),hashlib.sha256(ds).hexdigest())
-              print([x[:250] for x in raw.decode('utf-8-sig').splitlines() if 'import ' in x or 'schemaLocation' in x])
-              print([x[:250] for x in ds.decode('utf-8-sig').splitlines() if '<!' in x and not '<!--' in x][:8])
-              if b'<!DOCTYPE' in ds:
-                  ds=re.sub(rb'<!DOCTYPE.*?\]>',b'',ds,flags=re.S)
-              assert not re.search(rb'<!DOCTYPE|<!ENTITY|<(?:[\w.-]+:)?(?:import|include|redefine)\b',ds,re.I)
-              assert re.findall(rb'schemaLocation="([^"]*)"',raw)==[b'xmldsig-core-schema.xsd']
-              open('xmldsig-core-schema.xsd','wb').write(ds)
-              open('schema.xsd','wb').write(raw)
-              break
+                      print([x.filename for x in z.infolist()][:35])
+                      for x in z.infolist():
+                          if x.filename.lower().endswith('.pdf') and x.file_size < 16000000:
+                              t=subprocess.run(['pdftotext','-layout','-','-'],input=z.read(x),capture_output=True,check=True).stdout.decode()
+                              for line in t.splitlines():
+                                  if re.search(r'\b(381|IV|BT-25|BT-26)\b',line) and re.search(r'račun|dobropis|D_1153|381|BT-2[56]',line,re.I):
+                                      print(' '.join(line.split())[:120])
           PY
-          test -f schema.xsd
-          php <<'PHP'
-          <?php
-          require 'backend/tests/Fixtures/SyntheticEslogFixture.php';
-          $fixture=new class {use \Tests\Fixtures\SyntheticEslogFixture;public function sample(){return $this->fixture();}};
-          libxml_use_internal_errors(true);
-          $doc=new DOMDocument();
-          $doc->loadXML($fixture->sample(),LIBXML_NONET);
-          $ok=$doc->schemaValidate('schema.xsd');
-          foreach (array_slice(libxml_get_errors(),0,15) as $e) echo substr($e->message,0,350)."\n";
-          echo "XSD result ".(int)$ok."\n";
-          PHP
