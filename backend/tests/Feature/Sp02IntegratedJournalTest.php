@@ -173,7 +173,7 @@ final class Sp02IntegratedJournalTest extends TestCase
             DB::table('permissions')->where('key','orders.write')->value('id'))->delete();
         $path='/api/companies/'.$this->c.'/demo/sp01/';
         $request=['attempt'=>'SYN-TIMEOUT','amount_cents'=>610,'outcome'=>'timeout'];
-        $this->actingAs($this->user,'web')->withHeader('Origin','http://localhost:3000');
+        $this->flushSession()->actingAs($this->user,'web')->withHeader('Origin','http://localhost:3000');
         $this->postJson($path.'posObserve',['amount_cents'=>'610']+$request)->assertStatus(422);
         $first=$this->postJson($path.'posObserve',$request)->assertOk()
             ->assertJsonPath('data.next_action','reconcile_original')
@@ -182,7 +182,7 @@ final class Sp02IntegratedJournalTest extends TestCase
         $this->postJson($path.'posObserve',['amount_cents'=>611]+$request)->assertStatus(409);
         $proof=['attempt'=>'SYN-TIMEOUT','outcome'=>'approved','evidence'=>'SYN-READBACK'];
         $this->postJson($path.'posReconcile',$proof)->assertForbidden();
-        $this->actingAs($reader,'web');
+        $this->flushSession()->actingAs($reader,'web');
         $this->postJson($path.'posAttempt',['attempt'=>'SYN-TIMEOUT'])->assertOk()
             ->assertJsonPath('data.status','pending_review');
         $this->postJson($path.'posObserve',$request)->assertForbidden();
@@ -191,7 +191,7 @@ final class Sp02IntegratedJournalTest extends TestCase
         $this->postJson('/api/companies/'.$other.'/demo/sp01/posAttempt',['attempt'=>'SYN-TIMEOUT'])->assertForbidden();
         $reader->companies()->attach($other,['role_id'=>$role,'status'=>'active','joined_at'=>now()]);
         $this->postJson('/api/companies/'.$other.'/demo/sp01/posAttempt',['attempt'=>'SYN-TIMEOUT'])->assertStatus(409);
-        $this->actingAs($reviewer,'web');
+        $this->flushSession()->actingAs($reviewer,'web');
         $this->postJson($path.'posObserve',['attempt'=>'SYN-SELF','outcome'=>'unknown']+$request)->assertOk();
         $this->postJson($path.'posReconcile',['attempt'=>'SYN-SELF']+$proof)->assertStatus(409);
         $result=$this->postJson($path.'posReconcile',$proof)->assertOk()
@@ -201,11 +201,11 @@ final class Sp02IntegratedJournalTest extends TestCase
         self::assertSame($first['history'][0]['digest'],$result['history'][1]['previous']);
         $this->postJson($path.'posReconcile',$proof)->assertOk()->assertJsonPath('data',$result);
         $this->postJson($path.'posReconcile',['outcome'=>'declined']+$proof)->assertStatus(409);
-        $this->actingAs($this->user,'web');
+        $this->flushSession()->actingAs($this->user,'web');
         $this->postJson($path.'posObserve',$request)->assertOk()->assertJsonPath('data',$result);
         $this->postJson($path.'posObserve',['attempt'=>'SYN-DECLINED','outcome'=>'declined']+$request)
             ->assertOk()->assertJsonPath('data.status','closed');
-        $this->actingAs($reviewer,'web');
+        $this->flushSession()->actingAs($reviewer,'web');
         $this->postJson($path.'posReconcile',['attempt'=>'SYN-DECLINED']+$proof)->assertStatus(409);
         $this->assertDatabaseCount('audit_logs',4);
         foreach (['sp01_events','sp01_movements','sp01_invoices','sp01_bank_entries','journals','sp02_postings'] as $table)
