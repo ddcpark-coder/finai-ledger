@@ -989,8 +989,46 @@ function showShop(data,company,user) {
   shopDetails.focus();
 }
 
+const posPanel = byId('posPanel');
+const posResult = byId('posResult');
+const posKey = byId('posKey');
+const posOutcomes = {approved:'Odobreno (test)',declined:'Zavrnjeno',cancelled:'Preklicano',disconnected:'Prekinjena povezava',timeout:'Časovna omejitev',unknown:'Neznan izid'};
+const posStates = {pending_review:'Čaka na neodvisni pregled',closed:'Zaključeno',synthetic_approval_verified:'Testna odobritev preverjena'};
+const posActions = {verify_approval:'Preverite prvotno odobritev.',reconcile_original:'Uskladite prvotni poskus.',none:'Nadaljnja obdelava ni predvidena.'};
+const posAllowed = company => ['orders.read','ledger.read'].every(p => company?.permissions?.includes(p));
+function showPosAttempt(data, attempt) {
+  if (data?.attempt!==attempt || data.demo_only!==true || data.posting_authorized!==false ||
+      data.automatic_payment_retry!==false || !Number.isSafeInteger(data.amount_cents) ||
+      data.amount_cents<1 || !Object.hasOwn(posStates,data.status) ||
+      !Object.hasOwn(posActions,data.next_action) || !Array.isArray(data.history) ||
+      data.history.length<1 || data.history.length>2 ||
+      data.history.some(row=>!Number.isSafeInteger(row.actor) || row.actor<1 ||
+        !Object.hasOwn(posOutcomes,row.outcome) || !/^[a-f0-9]{64}$/.test(row.digest))) throw new Error('document');
+  add(posResult,'h3',attempt + ' · ' + posStates[data.status]);
+  add(posResult,'p','Znesek testnega poskusa · ' + money(data.amount_cents));
+  add(posResult,'p',posActions[data.next_action]);
+  add(posResult,'p','Plačilo, samodejna ponovitev in knjiženje niso dovoljeni.');
+  const history=add(posResult,'ol','');
+  for (const [index,row] of data.history.entries()) {
+    const item=add(history,'li',(index===0?'Prvotni izid: ':'Neodvisni pregled: ') + posOutcomes[row.outcome]);
+    const technical=add(item,'details','');
+    add(technical,'summary','Revizijski podatki');
+    add(technical,'p','Uporabnik ID ' + row.actor);
+    if (row.evidence) add(technical,'p','Dokazilo · ' + row.evidence);
+    add(technical,'p','SHA256 · ' + row.digest);
+  }
+  posResult.focus();
+}
+byId('posLookup').onsubmit = event => {
+  event.preventDefault();
+  if (busy || !/^SYN-[A-Z0-9_-]{1,48}$/.test(posKey.value)) return;
+  return run('/posAttempt',{attempt:posKey.value});
+};
+
 async function run(path, body, after = cursor, expectedUser, expectedCompany, focusCredit) {
   if (busy) return;
+  posResult.replaceChildren();
+  byId('posFields').disabled = true;
   shopDetails.replaceChildren();
   shopId.disabled = true;
   clearUnified();
@@ -1019,6 +1057,19 @@ async function run(path, body, after = cursor, expectedUser, expectedCompany, fo
     companyId = company.id;
     byId('company').textContent = company.name + ' · ID ' + company.id;
     const api = '/api/companies/' + company.id + '/demo/sp01';
+    posPanel.hidden = !posAllowed(company);
+    if (path === '/posAttempt') {
+      if (!posAllowed(company)) throw new Error('403');
+      const me = await call('/api/me');
+      if (!Number.isSafeInteger(me.id)) throw new Error('changed');
+      const result = await call(api + path,body);
+      const current = await call('/api/me/active-company');
+      if (current?.id!==company.id || (await call('/api/me')).id!==me.id) throw new Error('changed');
+      if (!posAllowed(current)) throw new Error('403');
+      showPosAttempt(result,body.attempt);
+      byId('status').textContent = 'Testni poskus pregledan.';
+      return;
+    }
     const shopPath = ['/shopPreview','/shopReserve','/shopApprove','/shopReturn'].includes(path);
     if (unifiedPaths.includes(path) || shopPath || ['/supplierReturnPreview','/supplierReturn'].includes(path)) {
       const me = await call('/api/me');
@@ -1209,6 +1260,9 @@ async function run(path, body, after = cursor, expectedUser, expectedCompany, fo
     byId('partnerForm').reset();
     procurement.replaceChildren();
     journal.replaceChildren();
+    posResult.replaceChildren();
+    posKey.value = '';
+    posPanel.hidden = true;
     shopId.value = '';
     byId('warehouseId').value = '';
     shopEnabled = false;
@@ -1226,6 +1280,7 @@ async function run(path, body, after = cursor, expectedUser, expectedCompany, fo
     }
     if (error.message === 'changed') { companyId = undefined; cursor = 0; }
   } finally {
+    byId('posFields').disabled = false;
     shopId.disabled = false;
     byId('linkFields').disabled = false;
     byId('refresh').disabled = form.querySelector('fieldset').disabled = byId('financeFields').disabled = byId('docFields').disabled = byId('procurementFields').disabled = byId('lookupFields').disabled = byId('planFields').disabled = busy = false;
