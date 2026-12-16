@@ -7,9 +7,9 @@
     "total": 20,
     "percent": 40
   },
-  "last_verified_business_merge": "5fdd28925f798ae904d5813d81b61a7fd9a7221e",
+  "last_verified_business_merge": "aeea05114bcc35bbf34169bb79d8d23a7bde293c",
   "next_issue": 382,
   "production_approval": false,
-  "evidence_scope": "PR #405 exact head a8288682ea475482699282cfe7707b4bb8793e0f, three workflows PASS including authenticated POS browser audit on MariaDB 10.11.14. Integration merge 5fdd28925f798ae904d5813d81b61a7fd9a7221e; no exact merge-head certification or formal acceptance.",
-  "deployment": "No hosted changes; user monitors quota manually. Current #382 scope excludes hosting; separate release preflight and approval guards remain."
+  "evidence_scope": "PR #407 exact head 7cd34a4ffdf0fd993b537a298ca954450bcf796a 21/21 workflows PASS; foundation 212 tests, 4716 assertions. Package acceptance pending. Final acceptance candidate not yet verified.",
+  "deployment": "Protected synthetic Hiper M main aeea05114bcc35bbf34169bb79d8d23a7bde293c; API 49920161495, web 49920161335 retry PASS, issue #382 comment 7787813041. No live-data approval; no routine quota check."
 }

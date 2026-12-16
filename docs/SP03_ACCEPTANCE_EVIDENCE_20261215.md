@@ -25,3 +25,19 @@ All 35 returned workflow runs completed successfully. This is workflow metadata,
 - Storage: PR377 synthetic rotation is not hosted activation.
 
 Formal baseline remains 8/20 (40%). Next: inspect actual test assertions against each gate, implement missing cases, verify integration-to-main diff and exact candidate CI before merging. No real data, hosted migrations, deployment or other-project changes. Do not rerun unchanged successful tests unnecessarily.
+
+## Consolidated release checkpoint — 2026-12-16
+PR #407 exact head 7cd34a4ffdf0fd993b537a298ca954450bcf796a: 21/21 workflow conclusions success.
+Main merge aeea05114bcc35bbf34169bb79d8d23a7bde293c. Protected synthetic Hiper M API stage/promotion 49920161495 and web publish 49920161335 (retry, exact marker and HTTPS) PASS; evidence in issue #382 comment 7787813041. This is not live-data approval.
+
+| Package | Verified internal evidence at #407 | Remaining acceptance boundary |
+|---|---|---|
+| P09 | Laravel 49919098980: advance, paid credit/refund, partial settlement, period lock and source-linked return; 49919099009 pinned synthetic 380/381 XSD, 49919099036 procurement/DMS | Official EN 16931 validation and independent signature acceptance; review complete document chain against official scope |
+| P10 | Laravel 49919098980: nested BOM/free lots/cross-branch cycle; procurement, subcontracting, independent inspection, serial valuation, balanced GL, replay, encrypted portable restore, approval-based CRM-to-cash; platform QA 49919099036/49919099113/49919099159 | Direct CRM-to-cash full-path candidate and package acceptance review |
+| P11 | Laravel 49919098980 and browser 49919099054: signed synthetic WooCommerce/Shopify, two warehouses, retry/deferred acknowledgement, concurrency, linked returns; synthetic POS reconciliation/audit | External provider/device acceptance (no actual payment or provider traffic) |
+| P12 | Browser 49919099054: signed-in Chromium 390/1366, nine KPI keyboard drill-downs, source filter, permissions-dependent archive/POS UI, light/dark axe scan | Targeted computed contrast and server-side browser-session denial candidates; independent accessibility and official document gate |
+
+Foundation run 49919098980 reported 212 tests and 4716 assertions. This checkpoint does not count unexecuted tests as PASS.
+
+## Final acceptance candidate
+Add the same full persistent CRM/manufacturing/financial workflow for direct approval mode, retain the two-person approval path, and reject superfluous approval in direct mode. Add numeric contrast samples independent of axe's incomplete assessments and explicit authenticated viewer write/cross-tenant rejection. Candidate CI pending; no new Hiper M publish requested for these targeted QA and small preview styling changes. Formal baseline 8/20 remains pending complete package evidence.

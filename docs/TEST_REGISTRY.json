@@ -143,6 +143,35 @@
       ],
       "conclusion": "success",
       "scope": "Final PR head; native disposable hosted-runner MariaDB 10.11.14, authenticated read-only POS audit, refund trace and concurrent commerce PASS. Prior 49896626966 failed before test launch due Docker pull. No formal certification."
+    },
+    {
+      "pr": 407,
+      "head": "7cd34a4ffdf0fd993b537a298ca954450bcf796a",
+      "runs": [
+        49919099170,
+        49919098993,
+        49919099009,
+        49919099419,
+        49919099113,
+        49919099115,
+        49919099336,
+        49919099205,
+        49919099038,
+        49919098952,
+        49919099420,
+        49919099036,
+        49919099045,
+        49919099057,
+        49919099054,
+        49919099109,
+        49919099280,
+        49919099159,
+        49919098997,
+        49919099072,
+        49919098980
+      ],
+      "conclusion": "success",
+      "scope": "Exact consolidated PR head; 212 Laravel tests/4716 assertions, 21 successful workflow conclusions. Main merge aeea05114bcc35bbf34169bb79d8d23a7bde293c protected synthetic API and web publish PASS in 49920161495/49920161335; no real-data approval."
     }
   ]
 }

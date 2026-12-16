@@ -13,12 +13,12 @@
       ],
       "acceptance": "See MASTER_PLAN_V4.md and SP03_ACCEPTANCE_EVIDENCE_20261215.md",
       "remaining": {
-        "P09": "Targeted refund drill-down verified in #403; EN 16931/signatures remain open.",
-        "P10": "Repeated partial credits, cumulative rounding and locked calendar regression passed in #402; package-level acceptance remains open.",
-        "P11": "Persistent synthetic POS reconciliation/audit #404 and authenticated read-only POS audit UI #405 verified and merged. Device/provider and independent acceptance remain open.",
-        "P12": "Keyboard focus and read-only archive access verified in #403; independent contrast and remaining permissions acceptance open."
+        "P09": "Consolidated release internal advances, refunds, DMS and pinned XSD checks PASS; official EN 16931 and signature acceptance pending.",
+        "P10": "Consolidated release nested BOM, serial/LOT, quality, subcontracting, approval-mode CRM-to-cash, GL and portable restore PASS. Direct-mode full workflow candidate pending CI/package review.",
+        "P11": "Signed synthetic Shopify/WooCommerce, retry/concurrency, POS read-only audit PASS. Actual provider/device acceptance pending.",
+        "P12": "Authenticated keyboard KPI, source and archive checks PASS. Numeric contrast and authenticated mutation-denial candidate pending CI; independent review and official documents remain."
       },
-      "next": "Close remaining independent contrast/permissions gates, official EN 16931/signature and device/provider gates; map P10 complete acceptance evidence."
+      "next": "Verify final acceptance candidate CI; resolve any failures, record exact head and assess formal package acceptance; obtain official signature/format, device/provider and independent accessibility evidence without real transactions."
     }
   ]
 }
