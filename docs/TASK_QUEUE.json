@@ -15,10 +15,10 @@
       "remaining": {
         "P09": "Targeted refund drill-down verified in #403; EN 16931/signatures remain open.",
         "P10": "Repeated partial credits, cumulative rounding and locked calendar regression passed in #402; package-level acceptance remains open.",
-        "P11": "Synthetic fail-closed POS outcome contract integrated in #400; persistent reconciliation, audit and device acceptance remain open.",
+        "P11": "Persistent synthetic POS reconciliation and audit merged in #404; read-only audit UI candidate pending exact-head CI, device/provider and independent acceptance remain open.",
         "P12": "Keyboard focus and read-only archive access verified in #403; independent contrast and remaining permissions acceptance open."
       },
-      "next": "Implement durable synthetic POS reconciliation/audit, then UI and device acceptance; P09 official formats and P12 independent contrast remain."
+      "next": "Verify new POS audit UI exact-head CI, then close independent contrast/permission, official EN 16931/signature and device/provider gates; map P10 complete acceptance evidence."
     }
   ]
 }
