@@ -77,7 +77,16 @@ final class SupplierReturn
                 $bill['net_cents']===$r['quantity']*$r['unit_cents'] && isset($bill['vat_bps']));
             $net=$quantity*$r['unit_cents'];
             $rate=$bill['vat_bps'];
-            $tax=intdiv($net*$rate+5000,10000);
+            // The preview has verified every existing invoice snapshot under the company lock.
+            $remaining=[$bill['net_cents'],$bill['tax_cents']];
+            foreach (DB::table('sp01_invoices')->where('company_id',$company)->orderBy('id')->get() as $row) {
+                $previous=json_decode($row->snapshot,true,32,JSON_THROW_ON_ERROR);
+                if ($previous['kind']==='credit' && $previous['source']===$invoice) {
+                    $remaining[0]-=$previous['net_cents'];
+                    $remaining[1]-=$previous['tax_cents'];
+                }
+            }
+            $tax=FinanceBook::allocatedCreditTax($bill,$remaining,$net);
             $items=app(BankBook::class)->run($company,$actor,compact('period'),'sp01.openItems')['items'];
             $open=array_column($items,'open_cents','document')[$invoice] ?? null;
             self::check(is_int($open));
@@ -85,7 +94,8 @@ final class SupplierReturn
             $register=app(DocumentRegister::class);
             $doc=$register->run($company,$actor,compact('document'),'sp01.document');
             self::check($doc['snapshot']['order']===$order && !in_array('RT_'.$credit,array_column($doc['notes'],'key'),true));
-            $data=['period'=>$period,'kind'=>'credit','document'=>$credit,'source'=>$invoice,'net_cents'=>$net,'vat_bps'=>$rate];
+            $data=['period'=>$period,'kind'=>'credit','document'=>$credit,'source'=>$invoice,'net_cents'=>$net,'vat_bps'=>$rate,
+                'tax_cents'=>$tax,'allocated_tax'=>true];
             if ($net+$tax>$open) $data['refund']=true;
             app(FinanceBook::class)->run($company,$actor,$data,'sp01.invoice');
             $source='SR:'.$credit;
