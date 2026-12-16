@@ -963,7 +963,7 @@ async function run(path, body, after = cursor, expectedUser, expectedCompany) {
       const me = await call('/api/me');
       if (!Number.isSafeInteger(me.id) || (expectedUser && expectedUser !== me.id)) throw new Error('changed');
       const returning = ['/supplierReturnPreview','/supplierReturn'].includes(path);
-      if (returning && !['orders.read','orders.write','ledger.read','ledger.post'].every(p=>company.permissions?.includes(p))) throw new Error('forbidden');
+      if (returning && !['orders.read','orders.write','ledger.read','ledger.post'].every(p=>company.permissions?.includes(p))) throw new Error('403');
       const result = path === '/supplierReturnPreview'
         ? await call(api + '/unifiedPreview',{period:body.period,links:[]})
         : await call(api + path,body);
@@ -1157,8 +1157,11 @@ async function run(path, body, after = cursor, expectedUser, expectedCompany) {
     byId('net').textContent = '';
     const notices = {recovery:'Preizkus obnove ni uspel.',company:'Najprej izberite podjetje.',changed:'Podjetje se je spremenilo. Osvežite podatke.',
       401:'Prijavite se.',403:'Dostop zavrnjen.',404:'Preverite dostopnost testnega modula.',
-      409:unifiedPaths.includes(path) ? 'Preverite povezave, konto in odprto obdobje. Ponovite predogled.' : financePaths.includes(path) ? 'Preverite obdobje, zneske in povezane listine.' : docPaths.includes(path) ? 'Preverite različico dokumenta in ključ opombe.' : ['/trialBalance','/postLedger','/recovery'].includes(path) ? 'Preverjanje ni uspelo. Preverite skladnost knjižb in podatkov.' : procurementPaths.includes(path) ? 'Preverite dokument, partnerja in preostanek naročila.' : orderPaths.includes(path) ? 'Preverite izdajo, stanje naloga in uporabnika kontrole.' : ['/savePlan','/purchase','/issue'].includes(path) ? 'Preverite oznako načrta in ponovno izračunajte potrebe.' : path === '/plan' ? 'Preverite oznake materialov in količine.' : path === '/reconcile' ? 'Zaloga in knjižbe se ne ujemajo. Preverite izvorne premike.' : 'Konflikt dogodka. Preverite ključ in podatke.',422:'Preverite vnesene podatke.',429:'Počakajte pred ponovnim poskusom.'};
+      409:['/supplierReturn','/supplierReturnPreview'].includes(path) ? 'Vračilo ni potrjeno. Preverite dobropis, razpoložljivo zalogo in odprto obdobje; pred ponovitvijo preverite obstoječe knjižbe.' : unifiedPaths.includes(path) ? 'Preverite povezave, konto in odprto obdobje. Ponovite predogled.' : financePaths.includes(path) ? 'Preverite obdobje, zneske in povezane listine.' : docPaths.includes(path) ? 'Preverite različico dokumenta in ključ opombe.' : ['/trialBalance','/postLedger','/recovery'].includes(path) ? 'Preverjanje ni uspelo. Preverite skladnost knjižb in podatkov.' : procurementPaths.includes(path) ? 'Preverite dokument, partnerja in preostanek naročila.' : orderPaths.includes(path) ? 'Preverite izdajo, stanje naloga in uporabnika kontrole.' : ['/savePlan','/purchase','/issue'].includes(path) ? 'Preverite oznako načrta in ponovno izračunajte potrebe.' : path === '/plan' ? 'Preverite oznake materialov in količine.' : path === '/reconcile' ? 'Zaloga in knjižbe se ne ujemajo. Preverite izvorne premike.' : 'Konflikt dogodka. Preverite ključ in podatke.',422:'Preverite vnesene podatke.',429:'Počakajte pred ponovnim poskusom.'};
     byId('status').textContent = receipt + ' ' + (notices[error.message] || 'Preverite sejo in povezavo. Pred ponovitvijo osvežite stanje.');
+    if (path === '/supplierReturn' && !['403','409','422'].includes(error.message)) {
+      byId('status').textContent += ' Izid vračila ni potrjen; pred ponovnim vnosom preverite dobropis in arhiv naročila.';
+    }
     if (error.message === 'changed') { companyId = undefined; cursor = 0; }
   } finally {
     shopId.disabled = false;
