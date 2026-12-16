@@ -72,6 +72,13 @@ $returnCompany=Company::create(['name'=>'SP02 Return QA','active'=>true])->id;
 foreach ($actors as $actor) {
     User::findOrFail($actor)->companies()->attach($returnCompany,['role_id'=>$role,'status'=>'active','joined_at'=>now()]);
 }
+$readerRole=DB::table('roles')->insertGetId(['key'=>'sp02-ci-reader','name'=>'CI reader','system'=>true]);
+foreach (['orders.read','ledger.read'] as $key) {
+    DB::table('permission_role')->insert(['role_id'=>$readerRole,'permission_id'=>DB::table('permissions')->where('key',$key)->value('id')]);
+}
+$reader=User::create(['name'=>'reader','email'=>'reader@example.test','password'=>$phrase,'active'=>true]);
+$reader->markEmailAsVerified();
+$reader->companies()->attach($returnCompany,['role_id'=>$readerRole,'status'=>'active','joined_at'=>now()]);
 $returnYear=DB::table('fiscal_years')->insertGetId(['company_id'=>$returnCompany,'year'=>now()->year,'starts_on'=>now()->format('Y-01-01'),'ends_on'=>now()->format('Y-12-31')]);
 DB::table('accounting_periods')->insert(['fiscal_year_id'=>$returnYear,'period_no'=>now()->month,'starts_on'=>$period.'-01','ends_on'=>now()->format('Y-m-t')]);
 foreach (['bank','receivable','payable','inventory','cost_of_sales','revenue','input_tax','output_tax'] as $name) {
@@ -89,6 +96,9 @@ app(\App\Application\Sp01\WorkDocument::class)->run($returnCompany,$a,$doc,'sp01
 $proc->run($returnCompany,$a,$doc+['partner'=>'RETV'],'sp01.purchaseOrder');
 $proc->run($returnCompany,$a,$doc+['receipt'=>'RETR','sku'=>'RETBOX','lot'=>'RETL','quantity'=>2,'unit_cents'=>500],'sp01.goodsReceipt');
 app(FinanceBook::class)->run($returnCompany,$a,compact('period')+['kind'=>'received','document'=>'RETP','net_cents'=>1000,'vat_bps'=>2200],'sp01.invoice');
+// Pay only half: first return offsets the unpaid amount, the second creates a refund receivable.
+app(BankBook::class)->run($returnCompany,$a,compact('period')+['statement'=>'RETPAY','lines'=>[
+    ['reference'=>'RETP','direction'=>'out','amount_cents'=>610]]],'sp01.statement');
 $links=[['stock'=>'GR:RETR','invoice'=>'RETP']];
 $preview=app(\App\Application\Sp01\UnifiedFinancialPreview::class)->report($returnCompany,$a,$period,$links);
 app(\App\Application\Sp01\UnifiedJournal::class)->run($returnCompany,$a,$period,$links,$preview['digest']);

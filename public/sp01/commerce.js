@@ -451,7 +451,7 @@ function showDocuments(data) {
   }
   if (data.next_cursor) add(docView,'button','Naslednji dokumenti').onclick = () => searchDocuments(data.next_cursor);
 }
-function showArchived(data) {
+function showArchived(data,company) {
   add(docView,'h3',data.document + ' · različica ' + data.version);
   add(docView,'p',data.created_at + ' · ' + data.digest);
   const details = add(docView,'details','');
@@ -463,15 +463,17 @@ function showArchived(data) {
     add(docView,'strong',note.version + ' · ' + note.key + ' · uporabnik ' + note.actor + ' · ' + note.created_at);
     add(docView,'p',note.note);
   }
-  const {box,group} = orderForm('Nova opomba',docView);
-  const key = codeField(group,'Enolični ključ opombe');
-  const note = add(add(group,'label','Testna opomba (do 500 znakov)'),'textarea','');
-  Object.assign(note,{required:true,maxLength:500});
-  add(group,'button','Dodaj opombo');
-  box.onsubmit = event => {
-    event.preventDefault();
-    run('/annotate',{document:data.document,key:key.value,version:data.version,note:note.value.trim()});
-  };
+  if (company?.permissions?.includes('orders.write')) {
+    const {box,group} = orderForm('Nova opomba',docView);
+    const key = codeField(group,'Enolični ključ opombe');
+    const note = add(add(group,'label','Testna opomba (do 500 znakov)'),'textarea','');
+    Object.assign(note,{required:true,maxLength:500});
+    add(group,'button','Dodaj opombo');
+    box.onsubmit = event => {
+      event.preventDefault();
+      run('/annotate',{document:data.document,key:key.value,version:data.version,note:note.value.trim()});
+    };
+  }
   add(docView,'button','Nazaj na zadetke').onclick = () => searchDocuments();
 }
 const financeView = byId('financeView');
@@ -551,13 +553,19 @@ function showStatements(data) {
   const list = add(financeView,'ul','');
   for (const row of data.accounts) add(list,'li',row.account + ' · saldo ' + money(row.balance_cents));
 }
-function showOpenItems(data) {
+function showOpenItems(data,company) {
   add(financeView,'h3','Odprte postavke · ' + data.period);
   add(financeView,'strong','Terjatve ' + money(data.receivable_cents) + ' · obveznosti ' + money(data.payable_cents));
   for (const item of data.items) {
     add(financeView,'p',item.document + ' · ' + (item.refund_of ?
       (item.kind==='issued'?'Vračilo dobavitelja (in)':'Vračilo kupcu (out)')+' · račun '+item.refund_of : kinds[item.kind]) + ' · dolgovano ' + money(item.due_cents) +
       ' · plačano ' + money(item.paid_cents) + ' · odprto ' + money(item.open_cents));
+    if (item.refund_of && ['orders.read','ledger.read'].every(p=>company?.permissions?.includes(p))) {
+      add(financeView,'button','Sled vračila '+item.document).onclick=()=> {
+        if (period.value===data.period && companyId===company.id)
+          run('/unifiedPreview',{period:data.period,links:[]},cursor,undefined,company.id,item.document);
+      };
+    }
   }
   const list = add(financeView,'ul','');
   for (const row of data.entries) add(list,'li',[row.statement,row.reference,'breme ' + row.debit,'dobro ' + row.credit,money(row.amount_cents)].join(' · '));
@@ -743,7 +751,59 @@ function reconcileMetrics(data) {
   return {details,receipts,payments,settled};
 }
 
-function showUnified(data,body,company,user) {
+function refundTrace(data,credit) {
+  const refund=data.sources.find(r=>r.event==='refundDue:'+credit);
+  if (!refund || !['receivable','payable'].includes(refund.refund_account)) throw new Error('document');
+  const original=data.sources.find(r=>r.event==='invoice:'+refund.reference);
+  const correction=data.sources.find(r=>r.event==='invoice:'+credit);
+  if (!original || !correction || correction.reference!==refund.reference) throw new Error('document');
+  const total=refund.entries.reduce((sum,line)=>sum+line.amount_cents,0);
+  const payments=data.sources.filter(r=>r.event.startsWith('payment:') && r.reference===credit);
+  const paid=payments.reduce((sum,r)=>sum+r.entries.reduce((n,line)=>n+line.amount_cents,0),0);
+  if (!Number.isSafeInteger(total) || total<=0 || !Number.isSafeInteger(paid) || paid<0 || paid>total)
+    throw new Error('document');
+  return {refund,original,correction,payments,total,paid};
+}
+
+function showRefundTraces(parent,data,company,user,focusCredit) {
+  const refunds=data.sources.filter(r=>r.event.startsWith('refundDue:'));
+  if (!refunds.length && !focusCredit) return;
+  const section=add(parent,'section','');
+  section.id='refundTraces';
+  const heading=add(section,'h4','Sled vračil');
+  heading.tabIndex=-1;
+  let focused=false;
+  for (const row of refunds) {
+    const credit=row.credit_note;
+    const {refund,original,correction,payments,total,paid}=refundTrace(data,credit);
+    const card=add(section,'details','');
+    const summary=add(card,'summary','Vračilo '+credit+' · '+money(total-paid)+' odprto');
+    add(card,'p',refund.refund_account==='receivable'?'Terjatev do dobavitelja':'Obveznost do kupca');
+    add(card,'p','Prvotni račun '+original.document+' · '+original.period);
+    add(card,'p','Dobropis '+correction.document+' · '+correction.period);
+    add(card,'p','Za vračilo '+money(total)+' · poravnano '+money(paid)+' · odprto '+money(total-paid));
+    for (const payment of payments) {
+      add(card,'p','Bančni izpisek '+payment.statement+' / '+payment.line+' · '+payment.period+' · '+
+        money(payment.entries.reduce((n,line)=>n+line.amount_cents,0)));
+    }
+    const proof=correction.link?.supplier_return;
+    if (proof && company.permissions?.includes('orders.read')) {
+      add(card,'button','Odpri arhiv naročila '+proof.document).onclick=()=>
+        run('/document',{document:proof.document},cursor,user,company.id);
+    }
+    if (credit===focusCredit) {
+      card.open=true;
+      summary.focus();
+      focused=true;
+    }
+  }
+  if (focusCredit && !focused) {
+    add(section,'p','Izbrano vračilo ni v preverjenem poročilu za to obdobje.');
+    heading.focus();
+  }
+}
+
+function showUnified(data,body,company,user,focusCredit) {
   if (!Number.isSafeInteger(user) || data.period!==body.period || data.demo_only!==true ||
       !/^[0-9a-f]{64}$/.test(data.digest) || data.debit_cents!==data.credit_cents ||
       data.assets_cents!==data.liabilities_cents+data.result_cents ||
@@ -865,6 +925,7 @@ function showUnified(data,body,company,user) {
       (accountNames[line.credit] || line.credit)+' · '+amount(line.amount_cents));
     add(doc,'code',row.event+' · '+row.period).className='technical';
   }
+  showRefundTraces(integrated,data,company,user,focusCredit);
   add(integrated,'code',data.digest).className='technical';
   add(integrated,'p','Samo sintetične listine. Brez oddaje na banko ali FURS.');
   const canWrite = ['orders.write','ledger.post'].every(p=>company.permissions?.includes(p));
@@ -883,7 +944,7 @@ function showUnified(data,body,company,user) {
         run(action,{period:id,links:data.persistent ? [] : body.links,digest:data.digest},cursor,user);
     };
   }
-  integrated.focus();
+  if (!focusCredit) integrated.focus();
 }
 
 const shopDetails = byId('shopDetails');
@@ -928,7 +989,7 @@ function showShop(data,company,user) {
   shopDetails.focus();
 }
 
-async function run(path, body, after = cursor, expectedUser, expectedCompany) {
+async function run(path, body, after = cursor, expectedUser, expectedCompany, focusCredit) {
   if (busy) return;
   shopDetails.replaceChildren();
   shopId.disabled = true;
@@ -999,14 +1060,15 @@ async function run(path, body, after = cursor, expectedUser, expectedCompany) {
         byId('status').textContent = 'Spletno naročilo je preverjeno.';
         return;
       }
-      showUnified(result,body,current,me.id);
+      showUnified(result,body,current,me.id,focusCredit);
       byId('status').textContent = 'Uskladitev zaključena.';
       return;
     }
     if (['/archive','/restoreCheck','/traceSerial','/plan','/savePlan','/purchase','/issue','/workDocument','/ledger','/recovery','/trialBalance','/postLedger',...financePaths,...docPaths,...procurementPaths,...orderPaths].includes(path)) {
+      if (expectedUser && (await call('/api/me')).id!==expectedUser) throw new Error('changed');
       const result = await call(api + path, body);
       const current = await call('/api/me/active-company');
-      if (current?.id !== company.id) {
+      if (current?.id !== company.id || (expectedUser && (await call('/api/me')).id!==expectedUser)) {
         form.reset();
         plan.reset();
         materials.replaceChildren();
@@ -1035,7 +1097,7 @@ async function run(path, body, after = cursor, expectedUser, expectedCompany) {
           invoiceMode();
         } else if (path === '/statements') showStatements(result);
         else if (path === '/statement' || path === '/openItems') {
-          showOpenItems(result);
+          showOpenItems(result,current);
           if (path === '/statement') bankForm.reset();
         } else showFinance(result,current);
         financeView.focus();
@@ -1046,7 +1108,7 @@ async function run(path, body, after = cursor, expectedUser, expectedCompany) {
         if (path === '/documents') showDocuments(result);
         else {
           if (result.document !== body.document) throw new Error('document');
-          showArchived(result);
+          showArchived(result,current);
         }
         docView.focus();
         byId('status').textContent = 'Arhiv osvežen.';
