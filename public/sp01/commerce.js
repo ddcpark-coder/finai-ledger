@@ -928,7 +928,7 @@ function showShop(data,company,user) {
   shopDetails.focus();
 }
 
-async function run(path, body, after = cursor, expectedUser) {
+async function run(path, body, after = cursor, expectedUser, expectedCompany) {
   if (busy) return;
   shopDetails.replaceChildren();
   shopId.disabled = true;
@@ -947,7 +947,7 @@ async function run(path, body, after = cursor, expectedUser) {
   try {
     const company = await call('/api/me/active-company');
     if (!company || !Number.isSafeInteger(company.id)) throw new Error('company');
-    if (companyId && companyId !== company.id) {
+    if ((expectedCompany && expectedCompany !== company.id) || (companyId && companyId !== company.id)) {
       form.reset();
       plan.reset();
       materials.replaceChildren();
@@ -970,15 +970,22 @@ async function run(path, body, after = cursor, expectedUser) {
       const current = await call('/api/me/active-company');
       if (current?.id!==company.id || (await call('/api/me')).id!==me.id) throw new Error('changed');
       if (path === '/supplierReturnPreview') {
+        if (result.period!==body.period || result.demo_only!==true ||
+            !/^[0-9a-f]{64}$/.test(result.digest) || result.debit_cents!==result.credit_cents ||
+            result.assets_cents!==result.liabilities_cents+result.result_cents) throw new Error('document');
+        byId('status').textContent = 'Predogled glavne knjige pripravljen; zaloga in dobropis se preverita ob potrditvi.';
         add(procurement,'h3','Potrditev vračila');
         add(procurement,'p',[body.receipt,body.sku,body.lot,body.serial,body.quantity,body.invoice,body.credit].filter(x=>x!=null).join(' · '));
         if (!result.closed) add(procurement,'button','Potrdi vračilo in knjiženje').onclick = () =>
-          run('/supplierReturn',{...body,digest:result.digest},cursor,me.id);
+          run('/supplierReturn',{...body,digest:result.digest},cursor,me.id,company.id);
         else add(procurement,'p','Obdobje je zaključeno.');
         procurement.focus();
         return;
       }
       if (path === '/supplierReturn') {
+        if (result.period!==body.period || result.demo_only!==true || !result.persistent ||
+            result.debit_cents!==result.credit_cents || result.assets_cents!==result.liabilities_cents+result.result_cents)
+          throw new Error('document');
         add(procurement,'h3','Vračilo knjiženo · ' + body.credit);
         add(procurement,'button','Odpri arhiv naročila').onclick = () => run('/document',{document:body.document});
         add(procurement,'button','Odprte postavke').onclick = () => run('/openItems',{period:body.period});
