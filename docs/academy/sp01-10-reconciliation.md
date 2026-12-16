@@ -1,0 +1,2 @@
+# SP01.10 synthetic reconciliation
+Explicit one-to-one stock/invoice links; invoice owns revenue, payable and tax; stock owns cost and WIP. No production writes or statutory tax defaults. Unlinked, duplicate, mismatched and unsupported documents fail closed. Partial shipments, returns, advances, posting persistence, tenant-scoped adapter and period locking remain open. Synthetic example purchase 100 EUR + 22 tax, sale 150 EUR + 33 tax; both paid, bank 61 EUR, tax liability 11 EUR, net result 50 EUR.

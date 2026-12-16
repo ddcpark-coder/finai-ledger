@@ -1,5 +1,5 @@
 {
-  "version": "1.2-draft",
+  "version": "1.8-draft",
   "clients": [
     "web",
     "windows",
@@ -119,7 +119,8 @@
       "digest",
       "units",
       "lines"
-    ]
+    ],
+    "components": "optional recursive lines per assembly, 5 levels and 100 nodes total"
   },
   "POST /savePlan": [
     "document",
@@ -135,5 +136,156 @@
       "changed",
       "document"
     ]
+  },
+  "POST /purchase": [
+    "document"
+  ],
+  "POST /issue": {
+    "required": [
+      "document"
+    ],
+    "optional": [
+      "labor_cents",
+      "overhead_cents"
+    ],
+    "rounding": "extra_cent_units receive base_unit_cents + 1"
+  },
+  "POST /workDocument": [
+    "document"
+  ],
+  "POST /startOrder": {
+    "required": [
+      "document",
+      "sku"
+    ],
+    "optional": [
+      "partner",
+      "external_cents"
+    ]
+  },
+  "POST /inspectOrder": [
+    "document",
+    "decision (pass or hold)",
+    "reference"
+  ],
+  "POST /finishOrder": [
+    "document",
+    "serials (one unique code per unit)"
+  ],
+  "POST /order": [
+    "document"
+  ],
+  "POST /traceSerial": [
+    "serial"
+  ],
+  "POST /partner": [
+    "partner",
+    "kind (supplier or subcontractor)"
+  ],
+  "POST /purchaseOrder": [
+    "document",
+    "partner"
+  ],
+  "POST /goodsReceipt": [
+    "document",
+    "receipt",
+    "sku",
+    "lot",
+    "quantity",
+    "unit_cents"
+  ],
+  "POST /procurement": [
+    "document"
+  ],
+  "GET /ledger": [
+    "accounts",
+    "sources",
+    "debit_cents",
+    "credit_cents"
+  ],
+  "POST /archive": [
+    "document"
+  ],
+  "POST /restoreCheck": [
+    "document"
+  ],
+  "serialSale": "events with serial, lot, quantity=1; RMA requires same serial and source_key, omit lot",
+  "GET /trialBalance": [
+    "posted",
+    "pending",
+    "accounts",
+    "sources",
+    "debit_cents",
+    "credit_cents"
+  ],
+  "POST /postLedger": {
+    "input": {},
+    "permission": "ledger.post + ledger.read + orders.read"
+  },
+  "POST /documents": [
+    "q?",
+    "after_id?"
+  ],
+  "POST /document": [
+    "document"
+  ],
+  "POST /annotate": [
+    "document",
+    "version",
+    "key",
+    "note"
+  ],
+  "POST /recovery": {
+    "output": [
+      "tables",
+      "rows",
+      "digest",
+      "verified"
+    ]
+  },
+  "POST /invoice": [
+    "period YYYY-MM",
+    "document",
+    "kind: issued|received|advance|credit",
+    "net_cents",
+    "tax_cents or vat_bps (0..10000)",
+    "source?",
+    "advance?",
+    "refund? true only to open an excess credit as a separate refund item"
+  ],
+  "POST /finance": [
+    "period"
+  ],
+  "POST /closePeriod": [
+    "period"
+  ],
+  "portableRecovery": {
+    "tables": 18,
+    "cipher": "XChaCha20-Poly1305",
+    "target": "isolated SQLite"
+  },
+  "POST /statement": {
+    "period": "YYYY-MM",
+    "statement": "unique id",
+    "lines": "1..100 x {reference,direction:in|out,amount_cents}",
+    "refund": "Use credit note reference. Customer out, supplier in. Cannot exceed remaining refund."
+  },
+  "POST /openItems": [
+    "period"
+  ],
+  "POST /statements": [
+    "period"
+  ],
+  "POST /unifiedPreview": {
+    "period": "YYYY-MM",
+    "links": "explicit stock source / invoice document pairs",
+    "scope": "read-only synthetic cumulative preview; rejects unsupported states; no writes"
+  },
+  "paidCredit": {
+    "source": "issued or received invoice",
+    "currency": "EUR",
+    "refund_cents": "computed on server in integer cents, only on confirmed excess",
+    "payment": "separate statement required",
+    "scope": "synthetic only"
   }
 }

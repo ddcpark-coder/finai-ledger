@@ -17,6 +17,13 @@ final class StockLedger
         return $this->apply($companyId, $actorId, 'receipt', $source, $sku, $lot, $qty, $unitCost);
     }
 
+    /** Issue unreserved material to production at the verified receipt cost. */
+    public function issue(int $companyId, int $actorId, string $source, string $sku,
+        string $lot, int $qty): array
+    {
+        return $this->apply($companyId, $actorId, 'issue', $source, $sku, $lot, $qty);
+    }
+
     public function sell(int $companyId, int $actorId, string $source, string $sku,
         string $lot, int $qty, int $totalCents, bool $dual = false): array
     {
@@ -32,6 +39,87 @@ final class StockLedger
     public function reverse(int $companyId, int $actorId, string $source, string $returnSource): array
     {
         return $this->apply($companyId, $actorId, 'return', $returnSource, original: $source);
+    }
+
+    private static function finishedLot(string $document, int $index): string
+    {
+        $label = preg_match('/^[A-Za-z0-9_-]{1,59}$/D',$document)
+            ? $document : substr(hash('sha256',$document),0,59);
+        return "FG_{$label}_{$index}";
+    }
+
+    public function finish(int $companyId, int $actorId, string $document, string $sku,
+        int $units, int $material, int $labor, int $overhead, int $external): array
+    {
+        $charges = compact('labor','overhead','external');
+        if (! preg_match('/^[A-Za-z0-9._:-]{1,80}$/D', $document)
+            || ! preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $sku)
+            || $units < 1 || $units > 10000 || min($charges) < 0 || max($charges) > 1000000000
+            || $material < 1 || $material > 9007199254740991 - array_sum($charges)) {
+            throw new DomainException('Invalid completion.');
+        }
+        $total = $material + array_sum($charges);
+        if ($total < $units) {
+            throw new DomainException('Sub-cent unit cost.');
+        }
+
+        return DB::transaction(function () use ($companyId,$actorId,$document,$sku,
+            $units,$material,$charges,$total) {
+            $this->reconcile($companyId, $actorId);
+            $this->requireOpen($companyId);
+            CompanyWorkflowAccess::requirePermission($companyId,$actorId,'orders.write');
+            $docs = DB::table('sp01_movements')->where('company_id',$companyId);
+            $issued = 0;
+            foreach ((clone $docs)->where('kind','issue')->lockForUpdate()->get() as $row) {
+                if (preg_match('/^WIP:'.preg_quote($document,'/').':[1-9][0-9]*$/D',$row->source)) {
+                    $issued += (int) $row->cost_cents;
+                }
+            }
+            if ($issued !== $material) {
+                throw new DomainException('Work in progress mismatch.');
+            }
+
+            $post = function ($source,$kind,$lot,$qty,$amount,$debit,$credit)
+                use ($docs,$companyId,$actorId,$sku) {
+                if ((clone $docs)->where('source',$source)->lockForUpdate()->first()) {
+                    throw new DomainException('Duplicate production source.');
+                }
+                $id = ['company_id'=>$companyId,'actor_id'=>$actorId,'source'=>$source];
+                DB::table('sp01_movements')->insert($id + [
+                    'sku'=>$sku,'lot'=>$lot,'quantity'=>$qty,'cost_cents'=>$amount,
+                    'total_cents'=>$amount,'kind'=>$kind,'status'=>'posted','created_at'=>now(),
+                ]);
+                DB::table('sp01_journal')->insert($id + [
+                    'debit'=>$debit,'credit'=>$credit,'amount_cents'=>$amount,'posted_at'=>now(),
+                ]);
+            };
+            foreach ($charges as $name=>$amount) {
+                if ($amount > 0) {
+                    $post("COST:$document:$name",$name,$document,1,$amount,'wip',$name);
+                }
+            }
+            $base = intdiv($total,$units);
+            $extra = $total % $units;
+            $lots = [];
+            foreach ([1=>$units-$extra,2=>$extra] as $index=>$qty) {
+                if (!$qty) {
+                    continue;
+                }
+                $source = "FG:$document:$index";
+                $lot = self::finishedLot($document,$index);
+                $unit = $base + $index - 1;
+                if (DB::table('sp01_lots')->where('company_id',$companyId)->where('sku',$sku)
+                    ->where('lot',$lot)->lockForUpdate()->first()) {
+                    throw new DomainException('Finished lot already exists.');
+                }
+                $post($source,'finish',$lot,$qty,$unit*$qty,'inventory','wip');
+                DB::table('sp01_lots')->insert(['company_id'=>$companyId,'sku'=>$sku,
+                    'lot'=>$lot,'on_hand'=>$qty,'unit_cost'=>$unit]);
+                $lots[] = ['lot'=>$lot,'source'=>$source,'quantity'=>$qty,'unit_cents'=>$unit];
+            }
+            $this->reconcile($companyId,$actorId);
+            return ['lots'=>$lots,'total_cents'=>$total,'base_unit_cents'=>$base,'extra_cent_units'=>$extra];
+        });
     }
 
     private function apply(int $company, int $actor, string $action, string $source,
@@ -58,7 +146,11 @@ final class StockLedger
             $approval = $action === 'approve';
             $return = $action === 'return';
             $receipt = $action === 'receipt';
+            $issue = $action === 'issue';
             $reserve = $action === 'reserve';
+            if (!$reserve) {
+                $this->requireOpen($company);
+            }
 
             if ($approval || $return) {
                 if (! $previous || $previous->source !== ($original ?? $source)
@@ -72,10 +164,16 @@ final class StockLedger
                 $lot = $previous->lot;
                 $qty = (int) $previous->quantity;
                 $amount = (int) $previous->total_cents;
-            } elseif ($previous || $qty < 1 || $qty > 1000000 || $amount < 1 || $amount > 1000000000) {
+            } elseif ($previous || $qty < 1 || $qty > 1000000
+                || (! $issue && ($amount < 1 || $amount > 1000000000))) {
                 throw new DomainException('Duplicate source or invalid quantity/amount.');
             }
 
+            if (($reserve || $issue) && (clone $docs)->where('kind','finish')
+                ->where('sku',$sku)->where('lot',$lot)->exists() &&
+                DB::table('sp01_serials')->where('company_id',$company)->where('lot',$lot)->exists()) {
+                throw new DomainException('Serialized stock requires individual tracking.');
+            }
             $lots = DB::table('sp01_lots')->where('company_id', $company)
                 ->where('sku', $sku)->where('lot', $lot);
             $stock = $lots->lockForUpdate()->first();
@@ -96,7 +194,20 @@ final class StockLedger
                     || (! $return && ! $approval && $stock->on_hand - $stock->reserved < $qty)) {
                     throw new DomainException('Insufficient available stock.');
                 }
+                if ($issue) {
+                    $origin = (clone $docs)->whereIn('kind', ['receipt','finish'])->where('status', 'posted')
+                        ->where('sku', $sku)->where('lot', $lot)->lockForUpdate()->first();
+                    if (! $origin || $origin->quantity < $stock->on_hand || $stock->reserved < 0
+                        || $stock->unit_cost < 1 || $stock->unit_cost > 9007199254740991
+                        || (int) $origin->cost_cents !== (int) $origin->total_cents
+                        || (int) $origin->cost_cents !== $origin->quantity * $stock->unit_cost) {
+                        throw new DomainException('Invalid material receipt valuation.');
+                    }
+                }
                 $cost = $qty * (int) $stock->unit_cost;
+                if ($issue) {
+                    $amount = $cost;
+                }
                 if (($return || $approval) && $cost !== (int) $previous->cost_cents) {
                     throw new DomainException('Lot valuation mismatch.');
                 }
@@ -119,8 +230,11 @@ final class StockLedger
                 ]);
             }
             if (! $reserve) {
-                $pairs = $receipt ? [['inventory', 'payable', $amount]] :
-                    [['receivable', 'revenue', $amount], ['cost_of_sales', 'inventory', $cost]];
+                $pairs = match ($action) {
+                    'receipt' => [['inventory', 'payable', $amount]],
+                    'issue' => [['wip', 'inventory', $cost]],
+                    default => [['receivable', 'revenue', $amount], ['cost_of_sales', 'inventory', $cost]],
+                };
                 foreach ($pairs as [$debit, $credit, $value]) {
                     DB::table('sp01_journal')->insert($identity + [
                         'debit' => $return ? $credit : $debit,
@@ -185,7 +299,7 @@ final class StockLedger
             $lots = $read('sp01_lots');
             $docs = $read('sp01_movements');
             $entries = $read('sp01_journal');
-            $balances = $pairs = $reversed = [];
+            $balances = $pairs = $reversed = $wip = $outputs = $charged = [];
             foreach ($docs as $doc) {
                 $key = $doc->sku.'|'.$doc->lot;
                 $qty = (int) $doc->quantity;
@@ -193,7 +307,37 @@ final class StockLedger
                 $total = (int) $doc->total_cents;
                 $check($qty > 0 && $qty <= 1000000 && $cost > 0 && $total > 0);
                 $check(($doc->kind === 'return') === ($doc->original !== null));
+                if (in_array($doc->kind, ['labor','overhead','external'], true)) {
+                    $check($doc->source === 'COST:'.$doc->lot.':'.$doc->kind
+                        && $doc->status === 'posted' && $qty === 1 && $cost === $total
+                        && $cost <= 1000000000 && isset($wip[$doc->lot]) && !isset($outputs[$doc->lot]));
+                    $wip[$doc->lot] += $cost;
+                    $charged[$doc->lot] = true;
+                    $pairs[$doc->source]['wip'] = [$doc->kind,$cost];
+                    continue;
+                }
+                if ($doc->kind === 'finish') {
+                    $check($doc->status === 'posted'
+                        && !isset($balances[$key]) && $cost === $total && $cost % $qty === 0
+                        && $cost <= 9007199254740991
+                        && preg_match('/^FG:(.+):([12])$/D',$doc->source,$parts) === 1);
+                    $ref = $parts[1];
+                    $check($doc->lot === self::finishedLot($ref,(int)$parts[2]));
+                    $unit = intdiv($cost,$qty);
+                    $check(isset($wip[$ref]) && $wip[$ref] >= $cost);
+                    if ($parts[2] === '1') {
+                        $check(!isset($outputs[$ref]));
+                        $outputs[$ref] = [$doc->sku,$unit];
+                    } else {
+                        $check(($outputs[$ref] ?? null) === [$doc->sku,$unit-1]);
+                    }
+                    $wip[$ref] -= $cost;
+                    $balances[$key] = [$qty,0,$unit];
+                    $pairs[$doc->source]['inventory'] = ['wip',$cost];
+                    continue;
+                }
                 if ($doc->kind === 'receipt') {
+                    $receipts[$key]=true;
                     $check(! isset($balances[$key]) && $cost === $total && $cost % $qty === 0
                         && $doc->status === 'posted' && intdiv($cost, $qty) <= 1000000000);
                     $balances[$key] = [$qty, 0, intdiv($cost, $qty)];
@@ -201,8 +345,22 @@ final class StockLedger
                     continue;
                 }
                 $check(isset($balances[$key]) && $cost === $qty * $balances[$key][2]
-                    && $total <= 1000000000);
-                if ($doc->kind === 'sale') {
+                    && ($doc->kind === 'issue' || $total <= 1000000000));
+                if ($doc->kind === 'issue') {
+                    $check($doc->status === 'posted' && $cost === $total);
+                    $balances[$key][0] -= $qty;
+                    $pairs[$doc->source] = ['wip' => ['inventory', $cost]];
+                    if (preg_match('/^WIP:(.+):[1-9][0-9]*$/D',$doc->source,$parts)) {
+                        $ref = $parts[1];
+                        $check(!isset($outputs[$ref]));
+                        $wip[$ref] = ($wip[$ref] ?? 0) + $cost;
+                    }
+                } elseif ($doc->kind === 'supplier_return') {
+                    $check(isset($receipts[$key]) && $doc->status==='posted' && $cost===$total
+                        && str_starts_with($doc->source,'SR:'));
+                    $balances[$key][0]-=$qty;
+                    $pairs[$doc->source]=['payable'=>['inventory',$cost]];
+                } elseif ($doc->kind === 'sale') {
                     $check(in_array($doc->status, ['posted', 'reserved', 'reversed'], true));
                     if ($doc->status === 'reserved') {
                         $balances[$key][1] += $qty;
@@ -224,6 +382,9 @@ final class StockLedger
                 }
                 $check($balances[$key][0] >= $balances[$key][1]);
             }
+            foreach ($outputs + $charged as $ref => $_) {
+                $check($wip[$ref] === 0);
+            }
             foreach ($lots as $lot) {
                 $key = $lot->sku.'|'.$lot->lot;
                 $check(($balances[$key] ?? null) === [(int) $lot->on_hand,
@@ -242,5 +403,13 @@ final class StockLedger
             return ['lots' => $lots->count(), 'movements' => $docs->count(),
                 'entries' => $entries->count()];
         });
+    }
+
+    private function requireOpen(int $company): void
+    {
+        if (DB::getSchemaBuilder()->hasTable('sp01_closed_periods') &&
+            FinanceBook::closed($company,now()->format('Y-m'))) {
+            throw new DomainException('Closed posting period.');
+        }
     }
 }

@@ -1,4 +1,5 @@
 "use client";
+import PaidWork from "./PaidWork";
 import OfflinePurchaseReview from "../procurement/OfflinePurchaseReview";
 import OfflineAdvanceReview from "../documents/OfflineAdvanceReview";
 import OfflineProductionReview from "../documents/OfflineProductionReview";
@@ -538,6 +539,7 @@ export default function FieldDemo(){
     po izklopu omrežja in ponovnem odprtju aplikacije. Diagnostično
     poročilo ne vsebuje podpisov, lokalnih gesel ali identifikatorjev dokazil.</p>
   </section>
+  <PaidWork key={"work-"+companyId} company={companyId} proof={proof}/>
   <OfflinePurchaseReview/>
         <OfflineAdvanceReview/>
         <OfflineProductionReview/>

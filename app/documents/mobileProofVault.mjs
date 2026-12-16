@@ -28,7 +28,7 @@ const password=text=>{
    throw new Error("Lokalno geslo mora vsebovati 12–128 znakov.");
  return text;
 };
-async function derive(passphrase,salt){
+export async function deriveFieldKey(passphrase,salt){
  const material=await crypto.subtle.importKey("raw",encoder.encode(password(passphrase)),
   "PBKDF2",false,["deriveKey"]);
  return crypto.subtle.deriveKey({name:"PBKDF2",hash:"SHA-256",iterations:ITERATIONS,salt},
@@ -45,7 +45,7 @@ export async function encryptDemoProof(proof,companyId,passphrase){
  if(raw.length<1||raw.length>MAX_BYTES)throw new Error("Demo dokazilo presega dovoljeno velikost.");
  const salt=crypto.getRandomValues(new Uint8Array(16));
  const iv=crypto.getRandomValues(new Uint8Array(12));
- const key=await derive(passphrase,salt);
+ const key=await deriveFieldKey(passphrase,salt);
  const cipher=await crypto.subtle.encrypt({
   name:"AES-GCM",iv,additionalData:aad(companyId,doc.id),tagLength:128
  },key,raw);
@@ -64,7 +64,7 @@ export async function decryptDemoProof(envelope,companyId,passphrase){
    const ciphertext=unbase64(envelope.ciphertext,1300000);
    if(salt.length!==16||iv.length!==12||ciphertext.length<16)
      throw new Error("Bad encrypted payload");
-   const key=await derive(passphrase,salt);
+   const key=await deriveFieldKey(passphrase,salt);
    const plain=await crypto.subtle.decrypt({
      name:"AES-GCM",iv,additionalData:aad(companyId,doc.id),tagLength:128
    },key,ciphertext);

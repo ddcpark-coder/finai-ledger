@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="screen.css">
 <script src="commerce.js" defer></script>
 <main>
-<header><strong>FinAI &nbsp; / &nbsp; SP01</strong><span>Testno okolje · samo sintetični podatki</span></header>
+<header><strong>FinAI &nbsp; / &nbsp; SP02</strong><span>Testno okolje · samo sintetični podatki</span></header>
 <h1>Prodaja in vračila</h1>
 <p id="company"></p>
 <button type="button" id="refresh">Osveži podatke</button>
@@ -20,7 +20,9 @@
 <label>Kanal<select name="channel"><option value="commerce">Spletna trgovina</option><option value="pos">Blagajna</option><option value="rma">Vračilo</option><option value="receive">Prevzem zaloge</option></select></label>
 <label>Ključ dogodka<input name="event_key" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64" required></label>
 <label>LOT (obvezen pri prevzemu)<input name="lot" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64"></label>
+<label id="warehouseLabel" hidden>ID skladišča za spletna naročila (neobvezno)<input disabled type="number" id="warehouseId" name="warehouse_id" min="1" max="999999999999"></label>
 <label>Artikel (SKU)<input name="sku" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64" required></label>
+<label>Serijska oznaka (za serijsko prodajo in vračilo)<input id="serial" name="serial" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64"></label>
 <label>Količina<input name="quantity" type="number" min="1" max="10000" required></label>
 <label>Cena enote (centi EUR)<input name="unit_cents" type="number" min="1" max="100000000" required></label>
 <label hidden>Ključ izvorne prodaje<input name="source_key" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64" required disabled></label>
@@ -28,12 +30,96 @@
 </div>
 </fieldset>
 </form>
+<section id="posPanel" hidden aria-labelledby="posHeading">
+<h2 id="posHeading">Revizija testnih poskusov plačila</h2>
+<p>Samo pregled sintetičnih zapisov. Ta prikaz ne sproži plačila, ponovitve ali knjiženja.</p>
+<form id="posLookup" autocomplete="off">
+<fieldset id="posFields">
+<legend>Poiščite poskus</legend>
+<label>Oznaka testnega poskusa<input id="posKey" pattern="SYN-[A-Z0-9_\-]{1,48}" maxlength="52" required></label>
+<button>Preglej testni poskus</button>
+</fieldset>
+</form>
+<div id="posResult" tabindex="-1" aria-live="polite"></div>
+</section>
+<section id="shopPanel" hidden aria-labelledby="shopHeading">
+<h2 id="shopHeading">Spletna naročila po skladiščih</h2>
+<p>Odprite pregledano testno naročilo. Rezervirajte LOT iz navedenega skladišča. Izdajo nato potrdi druga pooblaščena oseba.</p>
+<form id="shopForm" autocomplete="off">
+<label>ID pregledanega naročila<input type="number" min="1" max="999999999999" id="shopId" required></label>
+<button>Odpri spletno naročilo</button>
+</form>
+<div id="shopDetails" aria-live="polite" tabindex="-1"></div>
+</section>
 <button type="button" id="reconcile">Preveri zalogo in knjižbe</button>
+<button type="button" id="ledger">Prikaži glavno knjigo</button>
+<h2>Računi in obdobja</h2>
+<fieldset id="financeFields">
+<legend>Testni dokumenti</legend>
+<label>Obračunsko obdobje (LLLL-MM)<input type="month" id="financePeriod" pattern="[0-9]{4}-(0[1-9]|1[0-2])" required></label>
+<p><button id="finance" type="button">Preglej obdobje</button>
+<button type="button" id="statements">Finančni izkazi</button>
+<button type="button" id="openItems">Odprte postavke</button></p>
+<form id="invoiceForm" autocomplete="off">
+<div class="grid">
+<label>Vrsta listine<select id="invoiceKind">
+<option value="issued">Izdani račun</option>
+<option value="received">Prejeti račun</option>
+<option value="advance">Predplačilo</option>
+<option value="credit">Dobropis</option>
+</select></label>
+<label>Oznaka listine<input id="invoiceId" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64" required></label>
+<label>Osnova (centi EUR)<input id="invoiceNet" type="number" min="1" max="1000000000" required></label>
+<label>Obračun DDV<select id="taxMode"><option value="manual">Ročni znesek</option><option value="auto">Izračun po stopnji</option></select></label>
+<label id="rateLabel" hidden>Stopnja DDV (%)<input type="number" id="vatRate" min="0" max="100" step="0.01" disabled required></label>
+<label id="taxLabel">DDV (centi EUR)<input id="invoiceTax" type="number" min="0" max="1000000000" required></label>
+<label id="creditLabel" hidden>Oznaka prvotnega računa<input id="creditSource" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64" disabled required></label>
+<label id="refundLabel" hidden><input type="checkbox" id="refundCredit" disabled> Za že plačani del odpri vračilo. Uporabi isto stopnjo DDV kot na računu. Bančno vračilo evidentiraj posebej.</label>
+<label id="advanceLabel">Oznaka predplačila (neobvezno, uporabi celotno)<input id="advanceKey" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64"></label>
+<button>Knjiži testno listino</button>
+</div>
+</form>
+<h3>Uvoz testnega bančnega izpiska</h3>
+<form id="bankForm" autocomplete="off">
+<label>Oznaka izpiska<input id="bankKey" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64" required></label>
+<p id="bankHelp">Prilepite do 100 plačil, vsako v svoji vrstici brez glave. Ločite oznako računa, smer (in za priliv ali out za odliv) in znesek v centih s podpičjem. Primer <code>IS;in;427</code>. Pri vračilu uporabi oznako dobropisa in nasprotno smer plačila.</p>
+<label>Vrstice izpiska<textarea id="bankLines" rows="3" aria-describedby="bankHelp" required></textarea></label>
+<button>Uvozi izpisek</button>
+</form>
+</fieldset>
+<div id="financeView" tabindex="-1" aria-live="polite"></div>
+<section id="unified" aria-labelledby="unifiedTitle">
+<h2 id="unifiedTitle">Od dogodka do bilance</h2>
+<p>Uporabite zgornje obračunsko obdobje. Povežite le nove prevzeme, prodaje, vračila in storitve kooperantov. Za vsako povezavo vnesite svojo vrstico. Že poknjižene povezave se naložijo samodejno.</p>
+<fieldset id="linkFields">
+<legend>Povezave z računi</legend>
+<label for="sourceLinks">Premik in listina, ločena s podpičjem</label>
+<textarea id="sourceLinks" rows="3" placeholder="GR:R1;N1&#10;SP01:POS1;S1" maxlength="25000" spellcheck="false"></textarea>
+<button type="button" id="unifiedPreview">Uskladi in prikaži bilanco</button>
+</fieldset>
+<div id="integratedReport" tabindex="-1" aria-live="polite"></div>
+</section>
+<h2>Preizkus knjiženja in obnove</h2>
+<div class="grid">
+<button id="trialBalance">Prikaži bruto bilanco</button>
+<button id="postLedger">Poknjiži čakajoče testne zapise</button>
+<button id="recovery">Preizkusi obnovo podatkov</button>
+</div>
+<div id="journal" tabindex="-1" aria-live="polite"></div>
+<h2>Dokumentni sistem</h2>
+<form id="searchDocs" autocomplete="off">
+<fieldset id="docFields" class="grid">
+<legend>Arhiv SP01</legend>
+<label>Del oznake dokumenta (neobvezno)<input id="docQuery" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64"></label>
+<button>Poišči dokumente</button>
+</fieldset>
+</form>
+<div id="docView" tabindex="-1" aria-live="polite"></div>
 <h2>Načrtovanje materiala</h2>
 <form id="plan" autocomplete="off">
 <fieldset id="planFields">
 <legend>Potrebe po materialu (MRP)</legend>
-<p>Vnesite do 30 različnih materialov. Izračun ne rezervira zaloge. Stroški zajemajo samo razpoložljive količine.</p>
+<p>Vnesite do 30 osnovnih vrstic in največ 100 vrstic na petih ravneh. Pri sestavu se porabijo le končne komponente. Količina velja za eno enoto nadrejene vrstice. Izračun ne rezervira zaloge. Stroški zajemajo samo razpoložljive količine.</p>
 <label>Število izdelkov<input id="units" type="number" min="1" max="10000" required></label>
 <div id="materials"></div>
 <div class="grid">
@@ -43,6 +129,37 @@
 </fieldset>
 </form>
 <div id="planResult" tabindex="-1" aria-live="polite"></div>
+<h2>Nabava in prevzemi</h2>
+<fieldset id="procurementFields">
+<legend>Poslovni partnerji in naročila</legend>
+<form class="grid" autocomplete="off" id="partnerForm">
+<label>Šifra partnerja<input id="partnerKey" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64" required></label>
+<label>Vloga partnerja<select id="partnerKind"><option value="supplier">Dobavitelj</option><option value="subcontractor">Kooperant</option></select></label>
+<button>Dodaj partnerja</button>
+</form>
+<p>Za novo naročilo odprite osnutek nabave in izberite registriranega dobavitelja.</p>
+<form class="grid" autocomplete="off" id="purchaseLookup">
+<label>Nabavni dokument<input id="purchaseKey" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64" required></label>
+<button value="/workDocument">Prikaži osnutek</button>
+<button value="/procurement">Odpri nabavno naročilo</button>
+</form>
+</fieldset>
+<div id="procurementResult" tabindex="-1" aria-live="polite"></div>
+<h2>Proizvodni nalog</h2>
+<form id="lookup" autocomplete="off">
+<fieldset id="lookupFields">
+<legend>Iskanje po oznaki izdaje materiala</legend>
+<p>Za začetek izberite izdajo. Za nadzor kakovosti naj drug uporabnik odpre že začeti nalog v istem podjetju.</p>
+<div class="grid">
+<label>Oznaka izdaje<input id="documentKey" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64" required></label>
+<button value="/workDocument">Prikaži izdajo</button>
+<button value="/order">Odpri nalog</button>
+<button value="/archive">Arhiviraj dokumente</button>
+<button value="/restoreCheck">Preveri obnovitev</button>
+</div>
+</fieldset>
+</form>
+<div id="production" tabindex="-1" aria-live="polite"></div>
 <h2>Prodaja po vračilih na tej strani <output id="net"></output></h2>
 <p>Razprite posamezni dogodek za pregled postavke in povezave z izvorom.</p>
 <button id="first">Prva stran</button> <button id="next">Naslednja stran</button>

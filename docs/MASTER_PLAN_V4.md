@@ -38,3 +38,21 @@ Dodani so paketna rezervacija in odobritev, neodvisna rekonstrukcija LOT in knji
 
 ### SP01.3 • P10 • enonivojski MRP
 Kosovnica → uskladitev dnevnika → prosti LOT po prevzemih → strošek in primanjkljaj → primerjava shranjenega predloga z aktualnim. Uporablja izolirane testne tabele. Odprti ostajajo izvedba nabavnega naloga, dejanska izdaja v proizvodnjo, večnivojska kosovnica in prevzemna merila prejšnjih sklopov. Formalno 8/20.
+
+### SP01.4 • proizvodnja in nabava
+Testna pot povezuje večnivojsko kosovnico, predlog nabave, sledljive izdaje LOT in kalkulacijo s sintetičnim dnevnikom. Izolirana migracija database/sp01/2026_12_14_000004_create_sp01_work_documents.php ostaja izven rednih migracij. Odprti so naročanje pri dobavitelju, prevzem gotovih izdelkov, obračun dela in režije v poslovni GL, uradni DMS, serijske številke, kakovost, kooperanti in prenosna obnova. Formalno 8/20.
+
+### SP01.5 • proizvodni nalogi in prevzem
+Izdaja materiala → nalog z oznako kooperanta → neodvisna kontrola → prevzem po vrednostnih serijah → sledenje po serijski številki. Stroški se uskladijo v sintetičnem dnevniku. Izhodni LOT je na voljo za naslednjo kosovnico. Integracijska veja brez namestitve. Odprti so register in dokumenti kooperantov, izhodna sled serij pri prodaji, poslovna GL, uradni dokumenti, prenosna obnova in prevzem na napravah. Formalno 8/20.
+
+### SP01.6 • povezave med nabavo, prodajo in evidencami
+Dobavitelj → naročilo → delni prevzemi → zaloga. Kooperant → izdelava → serijska številka → prodaja → vračilo. Pomožna knjiga in posnetki zaključenih dokumentov imajo preverjanje obnove v pomnilniku. Za izdelke s serijskimi številkami je nadaljnja izdaja prek splošne rezervacije ali proizvodnje omejena do uvedbe izbire serije pri porabi. Odprti so poslovna GL, uradni DMS, zunanje naročanje, prenosna obnova in celoviti preizkusi platform. Formalno 8/20.
+
+### SP01.7 • testna glavna knjiga in dokumentni register
+Pomožna knjiga → preverjanje premikov → par knjižb po viru → bruto bilanca. Arhiv → različice opomb → kontrola verige. Obnova SP01 → neodvisna SQLite → primerjava vrstic, relacij in zneskov. Formalno 8/20. Preostajajo povezava s poslovnim kontnim načrtom in obdobji, uradni dokumenti, prenosna šifrirana obnova in integrirani E2E.
+
+### SP01.8 • testni mesečni obračun
+Avans → izdani račun → dobropis. Prejeti računi → stroški. Pregled po osmih testnih kontih → uskladitev → zaprtje obdobja. Šifriran prenos 16 tabel SP01 in obnova v ločen SQLite. Ostajajo potrjen poslovni kontni načrt, davčni izračun, poenotenje poročanja z zalogami, hramba ključev in trajna obnova na napravi. Formalno 8/20.
+
+### SP01.9 • finančna evidenca in poravnave
+Stopnja → izračun DDV in register → račun → ujemanje po oznaki in smeri → delna ali celotna poravnava → odprte postavke in finančni izkazi. Šifrirani preizkus vključuje 18 tabel SP01. Odprti so plačilne datoteke dejanskih bank, zakonska davčna pravila, povezava poslovnih knjig in preizkus na napravah. Formalno 8/20.

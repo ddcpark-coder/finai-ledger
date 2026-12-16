@@ -1,0 +1,148 @@
+{
+  "schema": 1,
+  "evidence": "SP03_ACCEPTANCE_EVIDENCE_20261215.md",
+  "verified_pr_head_runs": 35,
+  "failed": 0,
+  "scope": "PRs 374–381; not exact current merge head certification",
+  "additional_pr_evidence": [
+    {
+      "pr": 384,
+      "head": "264910056db92c3e67311e488b8a7d0069b28c04",
+      "runs": [
+        49672932542,
+        49672932533,
+        49672932543
+      ],
+      "conclusion": "success",
+      "scope": "workflow-level"
+    },
+    {
+      "pr": 385,
+      "head": "4c04ce9e987e3632b924753ae46d2d43c1895de8",
+      "runs": [
+        49744185096,
+        49744185665,
+        49744185650,
+        49744185196
+      ],
+      "conclusion": "success",
+      "scope": "PR head only. MRP invalid action and unauthorized save, dependency lock"
+    },
+    {
+      "pr": 386,
+      "head": "d58bd0c6822521cb2d7fc0f61218f3caf4517dcf",
+      "runs": [
+        49745525455,
+        49745525356,
+        49745525408,
+        49745525635,
+        49745525457,
+        49745525401
+      ],
+      "conclusion": "success",
+      "scope": "PR head only. Credits, bank, tax and GL replay, nested BOM, shop acknowledgements, client and authenticated browser 390/1366. Automated contrast incomplete."
+    },
+    {
+      "pr": 387,
+      "head": "1cafec7ae5d365a37f8f9a2db65786e1f9876251",
+      "runs": [
+        49746600111,
+        49746600093,
+        49746600080
+      ],
+      "conclusion": "success",
+      "scope": "PR head only. Pinned e-SLOG XSD, EUR 380 and linked 381 chain, Laravel and private artifact. No EN 16931 or digital signature certification."
+    },
+    {
+      "pr": 389,
+      "head": "c3a8183cc71ddd38fef424b60b896edaf4fe7e7f",
+      "runs": [
+        49753739720,
+        49753739313,
+        49753739467,
+        49753739570,
+        49753739379,
+        49753739652
+      ],
+      "conclusion": "success",
+      "scope": "Final PR head only. Supplier returns, serial receipt, stock, DMS, GL, settlement, rollback and portable recovery. Earlier runs 49752926719 and 49753233326 exposed receipt indexing failure."
+    },
+    {
+      "pr": 391,
+      "head": "44c361df72ec549624890e3250e7aef34551733d",
+      "runs": [
+        49759990308,
+        49759990546
+      ],
+      "conclusion": "success",
+      "scope": "PR head workflow-level; dedicated return UI scenario remains open."
+    },
+    {
+      "pr": 392,
+      "head": "a50bad50391ec67277fa8ccae2ccf5f58a83c137",
+      "runs": [
+        49760463429,
+        49760463868,
+        49760463637
+      ],
+      "conclusion": "success",
+      "scope": "PR head; deferred acknowledgement replay and typed timeout; no live POS."
+    },
+    {
+      "pr": 396,
+      "head": "8c42a674e1c9c7039049c5c7e6b62996bdae9030",
+      "runs": [
+        49778181460
+      ],
+      "conclusion": "success",
+      "scope": "Directly verified workflow metadata; exact PR head only, not formal package or merged candidate certification."
+    },
+    {
+      "pr": 402,
+      "head": "92242cbee731a040331c1d245cee40df5b468eed",
+      "runs": [
+        49808141138,
+        49808141265,
+        49808141189
+      ],
+      "conclusion": "success",
+      "scope": "Directly verified workflow metadata; exact PR head only, not formal package or merged candidate certification."
+    },
+    {
+      "pr": 403,
+      "head": "ba287b09ec41acc4c5ef382a22e352036fbba59f",
+      "runs": [
+        49810107812,
+        49810107406,
+        49810107066
+      ],
+      "conclusion": "success",
+      "scope": "Directly verified workflow metadata; exact PR head only, not formal package or merged candidate certification."
+    },
+    {
+      "pr": 404,
+      "head": "bb560fd1ebbbe2db1af423b4df7425d01043a4f0",
+      "runs": [
+        49857770148,
+        49857770379,
+        49857770349,
+        49857770370,
+        49857770175,
+        49857770182
+      ],
+      "conclusion": "success",
+      "scope": "Directly verified workflow metadata; exact PR head only, not formal package or merged candidate certification."
+    },
+    {
+      "pr": 405,
+      "head": "a8288682ea475482699282cfe7707b4bb8793e0f",
+      "runs": [
+        49903056042,
+        49903056096,
+        49903056104
+      ],
+      "conclusion": "success",
+      "scope": "Final PR head; native disposable hosted-runner MariaDB 10.11.14, authenticated read-only POS audit, refund trace and concurrent commerce PASS. Prior 49896626966 failed before test launch due Docker pull. No formal certification."
+    }
+  ]
+}

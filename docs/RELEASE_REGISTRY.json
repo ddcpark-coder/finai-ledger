@@ -1,0 +1,5 @@
+{
+  "schema": 1,
+  "releases": [],
+  "note": "Live release inventory not verified in this cycle; do not infer deployment from CI."
+}

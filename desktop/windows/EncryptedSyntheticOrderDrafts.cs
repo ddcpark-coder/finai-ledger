@@ -317,6 +317,7 @@ internal sealed partial class EncryptedLedgerStore
                 var record=store.ListSyntheticOrderDrafts(viewer,companyA)[0];
                 if(record.DraftId!=draftId || record.TotalCents!=37500)
                     return false;
+                if(!VerifyPaidSale(store,admin,viewer,companyA,companyB))return false;
                 SyntheticOrderQaPhase = 4;
                 PortableEncryptedLedgerBackup.Export(store,backup,backupPassword);
             }
@@ -334,8 +335,10 @@ internal sealed partial class EncryptedLedgerStore
                 var admin=ledger.Authenticate("qa.order.admin",adminPassword);
                 if(admin is null||!ledger.VerifyRecoveryIntegrity())return false;
                 var records=ledger.ListSyntheticOrderDrafts(admin,companyA);
-                if(records.Count!=1 || records[0].DraftId!=draftId ||
-                    records[0].TotalCents!=37500 ||
+                if(records.Count!=2 || !records.Any(d=>d.DraftId==draftId && d.TotalCents==37500) ||
+                    ledger.ReadJournalHistory(admin,companyA).Count!=1 ||
+                    ledger.ReadTrialBalance(admin,companyA).DebitCents!=71000 ||
+                    !ledger.VerifyAudit(admin,companyA) ||
                     ledger.ListSyntheticOrderDrafts(admin,companyB).Count!=0)
                     return false;
                 admin.Revoke();

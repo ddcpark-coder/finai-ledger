@@ -1,0 +1,42 @@
+name: FinAI development memory
+on:
+  pull_request:
+    branches: [integration/sp01-4, main]
+    paths: ['AGENTS.md', 'docs/PROJECT_STATE.json', 'docs/TASK_QUEUE.json', 'docs/TEST_REGISTRY.json', 'docs/RELEASE_REGISTRY.json', 'docs/DEVELOPMENT_HANDOFF.md', 'docs/DECISION_LOG.md', 'docs/APPROVALS.md', '.github/workflows/finai-development-memory.yml']
+  push:
+    branches: [integration/sp01-4, main]
+permissions:
+  contents: read
+jobs:
+  memory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate registries and record exact revision
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, subprocess
+          d = pathlib.Path('docs')
+          for name in ('DEVELOPMENT_HANDOFF.md','DECISION_LOG.md','APPROVALS.md'):
+              assert (d/name).read_text().strip(), name
+          records = {n: json.loads((d/(n+'.json')).read_text()) for n in ('PROJECT_STATE','TASK_QUEUE','TEST_REGISTRY','RELEASE_REGISTRY')}
+          assert all(v['schema']==1 for v in records.values())
+          f = records['PROJECT_STATE']['formal']
+          assert 0 <= f['accepted'] <= f['total'] and f['total'] > 0
+          assert f['percent'] == 100*f['accepted']/f['total']
+          assert isinstance(records['TASK_QUEUE']['tasks'], list)
+          assert isinstance(records['RELEASE_REGISTRY']['releases'], list)
+          sha = subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
+          report = {'commit':sha,'event':os.environ['GITHUB_EVENT_NAME'],'run_id':os.environ['GITHUB_RUN_ID'],'registry_validation':'pass','formal_snapshot':f,'business_acceptance_verified':False}
+          pathlib.Path('memory-evidence.json').write_text(json.dumps(report,indent=2))
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out:
+              out.write('Development memory validation PASS; revision '+sha+'; no business acceptance inferred.\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: development-memory-evidence
+          path: memory-evidence.json
+          retention-days: 30

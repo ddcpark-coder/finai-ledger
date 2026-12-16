@@ -240,6 +240,7 @@
     {
       "id": "B11",
       "name": "DMS",
+      "syntheticQa": "academy/sp01.md",
       "category": "business",
       "activation": "selectable",
       "scope": "Arhiv, priloge, iskanje in dokazila",

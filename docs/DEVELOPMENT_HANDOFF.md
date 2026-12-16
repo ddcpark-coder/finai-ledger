@@ -1,0 +1,65 @@
+# FinAI persistent development handoff
+Updated: 2026-12-16
+
+## Read before development
+Read this file, docs/MASTER_PLAN_V4.md, docs/FINAI_MODULE_CATALOG_V4.json, docs/SP03_ACCEPTANCE_EVIDENCE_20261215.md and GitHub issue #382. Inspect current branch HEAD, open PRs and CI before acting; this snapshot is not a substitute for live repository state.
+
+## Current baseline
+Integration branch: integration/sp01-4. PRs #374–381 merged into integration branch, 35 successful PR-head workflow runs verified. Formal baseline 8/20 (40%); P09–P12 not accepted. Evidence commit f8594db13110d5f24b1f70fbbf31ad440e48db7c. Later checkpoints below supersede this historical snapshot. Next implementation issue: #382.
+
+## Next work
+Use the latest SP03 checkpoint below and docs/TASK_QUEUE.json. Next under #382 is the supplier return UI and authorized archive navigation. Keep feature PRs on integration/sp01-4. Verify the candidate before main integration.
+
+## Safety
+FinAI/e-integrator.si only. User confirms dedicated independent einteg86 cPanel account; do not repeat general isolation proof unnecessarily, but retain per-deployment target identity, paths, database, integrity, tests and rollback checks. Never touch Laskoteka, STNG, shared cPanel/SSH or laskot48 (read-only). Synthetic data only until formal QA. No public production without explicit approval. Issue #382 excludes hosted deployment. No secrets in repository or logs.
+
+## Mandatory handoff after each cycle (proposed operational convention)
+Record UTC date, agent, branch, exact commit and PR, implemented behavior, test run IDs and outcomes, remaining acceptance gaps, next actionable task, blockers, approvals and deployment status. Update this document and relevant issue/master plan in the same PR where practical. Do not mark untested work PASS. New agents must read latest handoff and reconcile against live GitHub state before editing. NN means continue approved work, not approve restricted operations.
+
+## Development Memory 1.1 checkpoint
+PR #383 merged at 516c60476a12ed4439394a8b9979d5fe4f64c781; PR-head workflow 49672088370 PASS. Read-only validation and revision evidence artifacts enabled. Persistent registry auto-write and stale-record detection remain open; do not confuse artifacts with durable registry updates. Next business task remains #382. Formal acceptance remains 8/20. No hosting or business code changes.
+
+## Historical SP03 P10 work before PR #385
+PR #384, feature/sp03-mrp-safe-cost, head 264910056db92c3e67311e488b8a7d0069b28c04: pre-multiplication exact-integer cost guard and regression test. Ready for review; CI not yet verified. Do not merge until targeted test passes. Existing multi-level BOM and cycle detection already implemented. Next: verify CI, then P09 paid invoice correction. Formal 8/20 unchanged.
+
+## P10 arithmetic integration
+PR #384 merged at 75ecbd814583c2fbe4ac77b3313fedc9ee2c6c0f. PR-head CI runs 49672932542, 49672932533, 49672932543 succeeded. Exact merge-head CI not yet verified. Next P09; P10 formal acceptance remains open.
+
+## Historical P09 boundary before PR #386
+Reviewed FinanceBook, BankBook, UnifiedFinancialPreview and CommercePostingBridge. Existing credit guard prevents credit exceeding unpaid balance; retain until coordinated refund support is tested. BankBook replays invoices before bank statements; historical payment/refund validation must respect event chronology and cutoff. Bridge currently accepts positive settlements only. Inspect UnifiedJournal, FinancialStatements and open-item persistence before changes. Require partial/full paid credit, refund direction and cap, replay/idempotency, cross-period and locked-period tests, tenant isolation, balanced GL and tax reconciliation. No implementation or new tests yet. Issue #382 remains next; formal 8/20 unchanged.
+
+## 2026-12-16 UTC • SP03 #382 • Codex
+PR #385 merged into integration/sp01-4 at 85e43bed0bfb2d72463a89c5eed20a8ed1a80e52. The MRP permission regression ran after upgrading only vlucas/phpdotenv to 5.8.1. All four checks on 4c04ce9e987e3632b924753ae46d2d43c1895de8 passed.
+
+PR #386, feature/sp03-paid-credits-and-operations, implementation 2ab23e1b71292225af44a6dfc0bc04961e1ea569. The synthetic bank and GL paths now support confirmed credits exceeding open balances. Refunds have distinct references, opposite settlement direction, separate recognition journals and source evidence. A subsequent month can correct a paid invoice without reopening history. The UI accepts nested assemblies and filters KPI sources. The internal signed order adapter bounds acknowledgements with a stable key. See docs/academy/sp01.md.
+
+First CI on #386: Laravel 49745113337 passed (209 feature tests, 4593 assertions), authenticated MariaDB and browser 49745113382 passed (390/1366, automated contrast assessment incomplete), storage/posting 49745113580 and artifact 49745113409 passed. SP01 client 49745113484 failed because its DOM stub lacked selectors. The fixture update exercises nested input serialization. Final checks are recorded below.
+
+### Integrated SP03 results on 2026-12-16 UTC
+
+#386 merged at f179f6b98b134cab7633bdde01c20981f6855721 from d58bd0c6822521cb2d7fc0f61218f3caf4517dcf. All six PR checks passed, including SP01 client 49745525457 and authenticated browser 49745525401. Laravel 49745525455 confirmed both refund directions, cutoff protection, replay, nested material allocation and the synthetic shop flow. See TEST_REGISTRY.json for all final PR runs.
+
+#387, feature/sp03-eslog-linked-credits, implementation 99e9a114755436d170e65cda057d491b26578f31, final head 1cafec7ae5d365a37f8f9a2db65786e1f9876251, merge f4ac3ef0aa25169bdfccefca6a0f016425222b17. Pinned offline XSD review and separate linked 381 reconciliation for the restricted synthetic invoice profile. The public ZIP was unavailable as a valid archive during 49746502690. The workflow now also accepts identical pinned schema bytes from individual EPOS files. Targeted check 49746600111 passed, including split credits of EUR 48.80 and EUR 128.02 against EUR 176.82. Laravel 49746600093 and private artifact 49746600080 passed. See [schema QA](SP03_ESLOG_QA.md).
+
+The final PR runs are evidence for their respective heads only. No hosted deployment, production approval, live business data, migration or package-level acceptance. P09–P12 remain open at 8/20 overall. XSD alone does not establish EN 16931 compliance. Remaining gates include DMS evidence, selected physical returns, transport/device acceptance, independent contrast review and the formal acceptance checklist. Next task in #382 and TASK_QUEUE.json.
+
+## 2026-12-16 · Supplier returns · #389
+Integration merge af2100b47f8c34624f26bffda6ecf9ae8837a012. Six checks passed on PR head c3a8183cc71ddd38fef424b60b896edaf4fe7e7f. See TEST_REGISTRY.json. Formal acceptance remains 8/20. Synthetic local/testing only.
+
+POST /api/companies/{company}/demo/sp01/supplierReturn requires orders.read, orders.write, ledger.read and ledger.post. Supply document (fully received purchase order), receipt, sku, lot, quantity (integer 1–10000), invoice (linked posted purchase with explicit VAT rate), credit (unused identifier up to 60 characters), current period and fresh unified preview digest. Include serial when recorded on a single-unit goodsReceipt. Resolve other pending postings first.
+
+The transaction reduces unreserved stock at receipt cost and records a credit against inventory and input tax. A paid excess becomes a receivable until settled by an incoming bank line. The credit posting binds the archive and RT_ note digests. Refresh the preview after a conflict and check the existing credit before resubmission.
+
+The integrated scenario returns EUR 5.00 net from a paid lot and EUR 5.00 net from an unpaid serialized receipt. The EUR 6.10 refund clears the receivable. EUR 5.00 inventory remains after settlement. No deployment, migration or formal package acceptance. See TASK_QUEUE.json for remaining work.
+
+## 2026-12-16 • SP02 integration checkpoint
+PR #391 merged at 4611fb41e5c8d9e135f5b74ea8704922c0e07289; #392 merged at 49c66ee96d77e6a83d8a97da257ea8dd1c54abd1. Final PR-head checks recorded in TEST_REGISTRY.json. Supplier return confirmation and archive navigation integrated; deferred acknowledgement recovery uses stable key and explicit timeout. Dedicated return browser scenario and POS failure contract remain open. No hosted changes. Formal 8/20. Next: TASK_QUEUE.json.
+
+## 2026-12-16 • SP03 supplier return browser checkpoint
+PR #396 merged at c801ba0f73845d5ebff20cc2e53c32666fad2c37. Exact PR head 8c42a674e1c9c7039049c5c7e6b62996bdae9030, workflow 49778181460 PASS. Unpaid partial return creates one credit journal; paid excess requires a separate refund recognition journal. Browser scenario verifies inventory 500 cents, payable 610 cents, balanced ledger, accounting equation, keyboard confirmation and archive navigation. No runtime changes in the final test correction. Automated contrast remains incomplete. Formal acceptance 8/20; no hosting. Next: POS failure contract and remaining #382 gates. Do not rerun unchanged successful tests solely for this documentation update.
+
+## 2026-12-16 • SP03 consolidated evidence / POS audit UI candidate
+Live integration baseline verified unchanged at 5a16ed8af866ab23ae79a3eac73d220e7a9471a6 (#404). #396, #402, #403 and #404 have 13 successful exact PR-head workflow runs verified directly; see TEST_REGISTRY.json. Main remains 125 commits behind integration. #404 adds durable synthetic POS observations and independent reconciliation; this candidate adds a tenant- and user-checked read-only lookup in the existing authenticated workspace, no real payments, retries or posting controls. Local Node syntax for both JS files and client fixture PASS; authenticated browser scenario added for read-only permission, keyboard focus, amount, evidence and refresh. CI pending. No new hosting, schema, main integration or formal acceptance; 8/20 remains pending complete gates. User manages quota manually. Next tasks: issue #382 and TASK_QUEUE.json.
+
+## 2026-12-16 • SP03 CI recovery and POS audit integration
+PR #405 merged at 5fdd28925f798ae904d5813d81b61a7fd9a7221e; exact PR head a8288682ea475482699282cfe7707b4bb8793e0f, workflows 49903056042, 49903056096, 49903056104 all PASS. The blocked Docker image pull was replaced by the Ubuntu distribution MariaDB 10.11 package on GitHub-hosted disposable runners; dedicated temporary datadir/socket, loopback 33306 and scoped synthetic DB. Logs confirm MariaDB 10.11.14, authenticated POS read-only browser audit, refund trace, concurrent commerce PASS. No deployment, hosting, migrations or main integration. Formal 8/20, next gates in TASK_QUEUE.json. Do not repeat business CI for this documentation-only checkpoint.

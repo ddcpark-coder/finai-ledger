@@ -1,0 +1,9 @@
+{
+  "syntheticOnly": true, "currency": "EUR",
+  "quantity": 2, "unit_cost_cents": 5000, "unit_price_cents": 7500, "vat_bps": 2200,
+  "expected": {
+    "purchase_cents": 10000, "revenue_cents": 15000, "input_tax_cents": 2200,
+    "output_tax_cents": 3300, "tax_due_cents": 1100, "net_cash_cents": 6100,
+    "result_cents": 5000, "debit_cents": 71000, "credit_cents": 71000
+  }
+}

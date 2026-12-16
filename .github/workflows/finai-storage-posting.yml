@@ -1,0 +1,35 @@
+name: FinAI targeted storage and posting controls
+on:
+  pull_request:
+    paths:
+      - 'ops/finai_storage_policy.py'
+      - 'tests/test_finai_storage_policy.py'
+      - 'backend/app/Domain/Accounting/UnifiedPostingControl.php'
+      - 'backend/tests/Unit/Accounting/UnifiedPostingControlTest.php'
+      - 'backend/app/Domain/Accounting/CommercePostingBridge.php'
+      - 'backend/tests/Unit/Accounting/CommercePostingBridgeTest.php'
+      - 'backend/app/Domain/Accounting/CommerceFinancialReport.php'
+      - 'backend/tests/Unit/Accounting/CommerceFinancialReportTest.php'
+      - '.github/workflows/finai-storage-posting.yml'
+permissions:
+  contents: read
+jobs:
+  targeted:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Storage policy tests
+        run: python3 -m unittest discover -s tests -p test_finai_storage_policy.py -v
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          coverage: none
+          tools: composer:v2
+      - name: Posting control tests
+        working-directory: backend
+        run: |
+          composer install --no-interaction --prefer-dist --no-progress
+          vendor/bin/phpunit tests/Unit/Accounting/UnifiedPostingControlTest.php tests/Unit/Accounting/CommercePostingBridgeTest.php tests/Unit/Accounting/CommerceFinancialReportTest.php

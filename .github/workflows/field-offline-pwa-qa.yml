@@ -46,7 +46,7 @@ jobs:
       - name: Verify manual sync protocol and conflict behavior
         run: node --test tests/syntheticSyncClient.test.mjs
       - name: Verify local mobile diagnostics, privacy and no network dependency
-        run: node --test tests/fieldDeviceReadiness.test.mjs
+        run: node --test tests/fieldDeviceReadiness.test.mjs tests/fieldPaidWork.test.mjs
       - name: Verify encrypted outbox retry and conflict invariants
         run: node --test tests/demoReceiptOutbox.test.mjs
       - name: Verify encrypted portable mobile outbox company and checksum guards

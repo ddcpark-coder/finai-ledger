@@ -8,7 +8,8 @@ use Illuminate\Support\Facades\DB;
 final class ReverseJournal
 {
     public function execute(int $journalId, int $userId, string $reversalNumber,
-        string $postingDate, ?string $managedSnapshot=null): int
+        string $postingDate, ?string $managedSnapshot=null,
+        ?\App\Application\Sp01\UnifiedJournal $batch=null): int
     {
         $reversalNumber = trim($reversalNumber);
         $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $postingDate);
@@ -17,7 +18,7 @@ final class ReverseJournal
             throw new \InvalidArgumentException('Invalid reversal number or date.');
         }
         return DB::transaction(function () use ($journalId, $userId,
-            $reversalNumber, $postingDate, $managedSnapshot): int {
+            $reversalNumber, $postingDate, $managedSnapshot, $batch): int {
             $original = DB::table('journals')->lockForUpdate()->find($journalId);
             if (! $original || $original->status !== 'posted'
                 || $original->reversal_of_id !== null) {
@@ -25,6 +26,12 @@ final class ReverseJournal
             }
 
             LedgerPostingGuard::requireWriter((int) $original->company_id, $userId);
+            if ((str_starts_with((string)$original->number,'SP02-') ||
+                str_starts_with((string)$original->document_ref,'SP02-') ||
+                str_starts_with($reversalNumber,'SP02-')) &&
+                !$batch?->consumeReversal($journalId,$userId,$reversalNumber,$postingDate)) {
+                throw new \DomainException('Linked return and credit required.');
+            }
             if (str_starts_with($reversalNumber,'SYN-PROD-') ||
                 str_starts_with((string)$original->number,'SYN-PROD-') ||
                 str_starts_with((string)$original->document_ref,'SYN-PROD-') ||

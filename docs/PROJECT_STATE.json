@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "as_of": "2026-12-16",
+  "integration_branch": "integration/sp01-4",
+  "formal": {
+    "accepted": 8,
+    "total": 20,
+    "percent": 40
+  },
+  "last_verified_business_merge": "5fdd28925f798ae904d5813d81b61a7fd9a7221e",
+  "next_issue": 382,
+  "production_approval": false,
+  "evidence_scope": "PR #405 exact head a8288682ea475482699282cfe7707b4bb8793e0f, three workflows PASS including authenticated POS browser audit on MariaDB 10.11.14. Integration merge 5fdd28925f798ae904d5813d81b61a7fd9a7221e; no exact merge-head certification or formal acceptance.",
+  "deployment": "No hosted changes; user monitors quota manually. Current #382 scope excludes hosting; separate release preflight and approval guards remain."
+}

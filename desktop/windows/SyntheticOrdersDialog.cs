@@ -10,7 +10,7 @@ namespace EIntegrator.Desktop;
 /// <summary>
 /// NEXT13C: native WinForms QA-only interface. Sensitive local passphrases,
 /// SQLite3MC keys, tenant membership and recovery never enter WebView2 messages.
-/// No real order data, accounting posting, background sync or remote network.
+/// SP02 permits only confirmed synthetic local journals. No network.
 /// </summary>
 internal sealed class SyntheticOrdersDialog : Form
 {
@@ -57,7 +57,7 @@ internal sealed class SyntheticOrdersDialog : Form
     {
         Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
         ForeColor = Accent, AutoEllipsis = true,
-        Text = "Samo sintetični podatki. Brez interneta in brez knjiženja."
+        Text = "Samo sintetični podatki. Knjiženje je lokalno in zahteva potrditev."
     };
 
     private readonly Button initialize = ActionButton("Ustvari testni trezor");
@@ -70,6 +70,8 @@ internal sealed class SyntheticOrdersDialog : Form
     private readonly Button reviewJournal = ActionButton("Preveri demo temeljnico");
     private readonly Button trialBalance = ActionButton("Bruto bilanca");
     private readonly Button journalHistory = ActionButton("Dnevnik knjiženja");
+    private readonly Button paid = ActionButton("Plačana prodaja · QA");
+    private readonly List<string> draftIds = new();
     private readonly Button manualTransfer = ActionButton("Izvozi demo dogodek");
     private readonly NumericUpDown journalCents = new()
     {
@@ -155,10 +157,12 @@ internal sealed class SyntheticOrdersDialog : Form
         journalBar.Controls.Add(trialBalance);
         journalBar.Controls.Add(journalHistory);
         journalBar.Controls.Add(manualTransfer);
+        journalBar.Controls.Add(paid);
+        paid.Click += (_,_) => Guard(PostPaidOrder,"Preverite izbrani osnutek, pravice in predhodno knjižbo.");
 
         var listing = new GroupBox
         {
-            Text = "Lokalni šifrirani osnutki (samo pregled, brez knjiženja)",
+            Text = "Šifrirani osnutki · za lokalno knjiženje izberite en osnutek",
             Dock = DockStyle.Fill, ForeColor = TextInk,
             BackColor = Surface, Padding = new Padding(12)
         };
@@ -304,6 +308,7 @@ internal sealed class SyntheticOrdersDialog : Form
         save.Enabled = active && companies.SelectedItem is EncryptedLedgerStore.SyntheticCompany;
         prepareAccounts.Enabled = save.Enabled;
         reviewJournal.Enabled = save.Enabled;
+        paid.Enabled = save.Enabled;
         trialBalance.Enabled = active && companies.SelectedItem is EncryptedLedgerStore.SyntheticCompany;
         journalHistory.Enabled = trialBalance.Enabled;
         manualTransfer.Enabled = save.Enabled;
@@ -429,6 +434,8 @@ internal sealed class SyntheticOrdersDialog : Form
         var (store, localSession, company) = ActiveCompany();
         orders.Items.Clear();
         var rows = store.ListSyntheticOrderDrafts(localSession, company);
+        draftIds.Clear();
+        draftIds.AddRange(rows.Select(d=>d.DraftId));
         foreach (var draft in rows)
         {
             var euros = (draft.TotalCents / 100m).ToString("N2",
@@ -449,6 +456,49 @@ internal sealed class SyntheticOrdersDialog : Form
             decimal.ToInt64(priceCents.Value));
         RefreshOrders();
         message.Text = "Sintetični osnutek shranjen v šifrirani zbirki. Ni knjižen ali poslan.";
+    }
+
+    private void PostPaidOrder()
+    {
+        var (store,auth,company) = ActiveCompany();
+        if (orders.SelectedIndex < 0 || orders.SelectedIndex >= draftIds.Count)
+        {
+            message.Text = "Najprej izberite šifriran osnutek prodaje.";
+            return;
+        }
+        string id = draftIds[orders.SelectedIndex];
+        var draft = store.ListSyntheticOrderDrafts(auth,company).Single(d=>d.DraftId==id);
+        using var box = new Form { Text="Lokalna plačana prodaja · sintetično", Width=510, Height=330,
+            StartPosition=FormStartPosition.CenterParent, MinimizeBox=false, MaximizeBox=false, AutoScroll=true };
+        var flow = new FlowLayoutPanel { Dock=DockStyle.Fill, Padding=new Padding(16), AutoScroll=true };
+        box.Controls.Add(flow);
+        flow.Controls.Add(new Label { Width=430,Height=55,Text=$"{draft.Sku} · {draft.Quantity} kos. Celoten prevzem in prodaja z obema plačiloma. Samo testni konti 9101–9108." });
+        var cost = new NumericUpDown { Minimum=1,Maximum=10000000,Value=5000,Width=150,AccessibleName="Nabavna cena v centih" };
+        var rate = new NumericUpDown { Minimum=0,Maximum=100,DecimalPlaces=2,Width=150,AccessibleName="Testna stopnja DDV v odstotkih" };
+        flow.Controls.Add(Labeled("Nabava na kos (centi)",cost));
+        flow.Controls.Add(Labeled("Testni DDV (%)",rate));
+        var summary = new Label {Width=430,Height=55};
+        var post = new Button {Text="Potrdi lokalno knjiženje",Width=245,Height=42,DialogResult=DialogResult.OK};
+        var cancel = new Button {Text="Prekliči",Width=115,Height=42,DialogResult=DialogResult.Cancel};
+        flow.Controls.Add(summary); flow.Controls.Add(post); flow.Controls.Add(cancel);
+        box.CancelButton=cancel;
+        void Preview()
+        {
+            try
+            {
+                var s=EncryptedLedgerStore.CalculatePaidSale(draft.Quantity,(long)cost.Value,draft.UnitPriceCents,(int)(rate.Value*100m));
+                summary.Text=$"Izid {s.Result/100m:N2} EUR · DDV {s.TaxDue/100m:N2} EUR · denar {s.Cash/100m:N2} EUR. Debet in kredit po {s.Turnover/100m:N2} EUR.";
+                post.Enabled=true;
+            }
+            catch (ArgumentOutOfRangeException) { summary.Text="Presežena omejitev dokumenta."; post.Enabled=false; }
+        }
+        cost.ValueChanged+=(_,_)=>Preview(); rate.ValueChanged+=(_,_)=>Preview();
+        Preview();
+        if (box.ShowDialog(this)!=DialogResult.OK) return;
+        var live=ActiveCompany();
+        if (live.CompanyId!=company || live.Session!=auth) throw new UnauthorizedAccessException();
+        var journal=store.PostPaidDraft(auth,company,id,(long)cost.Value,(int)(rate.Value*100m));
+        message.Text="Lokalna testna temeljnica · "+journal;
     }
 
     private void PreparePreviewAccounts()
