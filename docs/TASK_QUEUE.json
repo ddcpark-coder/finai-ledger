@@ -13,12 +13,12 @@
       ],
       "acceptance": "See MASTER_PLAN_V4.md and SP03_ACCEPTANCE_EVIDENCE_20261215.md",
       "remaining": {
-        "P09": "Consolidated release internal advances, refunds, DMS and pinned XSD checks PASS; official EN 16931 and signature acceptance pending.",
-        "P10": "Consolidated release nested BOM, serial/LOT, quality, subcontracting, approval-mode CRM-to-cash, GL and portable restore PASS. Direct-mode full workflow candidate pending CI/package review.",
-        "P11": "Signed synthetic Shopify/WooCommerce, retry/concurrency, POS read-only audit PASS. Actual provider/device acceptance pending.",
-        "P12": "Authenticated keyboard KPI, source and archive checks PASS. Numeric contrast and authenticated mutation-denial candidate pending CI; independent review and official documents remain."
+        "P09": "Internal advances, refunds, DMS, pinned XSD and synthetic signature evidence PASS. External official EN 16931 validation and independent signature acceptance required.",
+        "P10": "Development acceptance PASS: full persistent direct and approval-required CRM-to-cash; MRP, quality, subcontracting, inventory, GL, restore, WEB/mobile and native Windows purchase contracts verified. Clean-device/offline engine gates remain in P13–16/19–20, not P10.",
+        "P11": "Signed synthetic Shopify/WooCommerce, retry/concurrency, POS read-only audit PASS. Actual device/provider acceptance outstanding; no real payments.",
+        "P12": "Authenticated keyboard KPI, source and archive plus computed selected contrast and three denied writes PASS. Full independent accessibility and official document gate outstanding."
       },
-      "next": "Verify final acceptance candidate CI; resolve any failures, record exact head and assess formal package acceptance; obtain official signature/format, device/provider and independent accessibility evidence without real transactions."
+      "next": "External acceptance evidence for P09/P11/P12: official validator report and independently verified signature; provider sandbox/device approval; independent accessibility and official source review. No real data. Continue independent P13/P14 implementation while external evidence is pending, without marking blocked packages accepted."
     }
   ]
 }
