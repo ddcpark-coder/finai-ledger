@@ -51,8 +51,9 @@ final class UnifiedJournal
                 $item=in_array($name,['receivable','payable'],true);
                 $this->check($account && $account->type==='sp02_'.$name && $account->active &&
                     $account->postable && (bool)$account->requires_open_item===$item);
+                $reference=($event['refund_account'] ?? null)===$name?$event['credit_note']:($event['reference'] ?? null);
                 $lines[]=['line_no'=>count($lines)+1,'account_id'=>(int)$account->id,
-                    'open_item_ref'=>$item?'SP02:'.$event['reference']:null,
+                    'open_item_ref'=>$item?'SP02:'.$reference:null,
                     'debit'=>$side==='debit'?$entry['amount_cents']:0,'credit'=>$side==='credit'?$entry['amount_cents']:0];
             }
         }

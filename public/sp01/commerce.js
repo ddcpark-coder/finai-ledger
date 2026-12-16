@@ -113,43 +113,70 @@ const materials = byId('materials');
 function clearPlan() {
   resultPanel.replaceChildren();
 }
-function addMaterial() {
-  if (materials.children.length >= 30) return;
-  clearPlan();
-  const row = add(materials,'fieldset','');
-  row.className = 'grid';
-  const position = materials.children.length;
-  add(row,'legend','Material ' + position);
-  const sku = add(add(row,'label','Oznaka SKU'),'input','');
-  Object.assign(sku,{required:true,maxLength:64,pattern:'[A-Za-z0-9_\\-]{1,64}'});
-  const amount = add(add(row,'label','Poraba na izdelek'),'input','');
-  Object.assign(amount,{required:true,type:'number',min:1,max:10000});
-  if (position > 1) {
-    const remove = add(row,'button','Odstrani material ' + position);
-    remove.type = 'button';
-    remove.onclick = () => {
-      clearPlan();
-      row.remove();
-      Array.from(materials.children).forEach((line,i) => {
-        line.children[0].textContent = 'Material ' + (i+1);
-        if (i) line.children[3].textContent = 'Odstrani material ' + (i+1);
-      });
-      more.disabled = false;
-      more.focus();
-    };
-    sku.focus();
-  }
-  more.disabled = position === 30;
-}
-more.onclick = addMaterial;
-addMaterial();
-plan.oninput = clearPlan;
-plan.onsubmit = event => {
-  event.preventDefault();
-  const lines = Array.from(materials.children, row => {
-    const [sku, amount] = row.querySelectorAll('input');
-    return {sku:sku.value,per_unit:Number(amount.value)};
+function refreshTree(container=materials,prefix='') {
+  const full=materials.querySelectorAll('fieldset').length>=100;
+  more.disabled=full || materials.children.length>=30;
+  Array.from(container.children).forEach((row,i)=>{
+    const code=prefix+(i+1);
+    row.querySelector('legend').textContent=(prefix?'Komponenta ':'Material ')+code;
+    const sub=row.querySelector(':scope > .components');
+    const plus=row.querySelector(':scope > .addPart');
+    if (plus) {
+      plus.disabled=full;
+      plus.setAttribute('aria-label','Dodaj komponento v vrstico '+code);
+    }
+    const remove=row.querySelector(':scope > .removePart');
+    if (remove) remove.textContent=(prefix?'Odstrani komponento ':'Odstrani material ')+code;
+    if (sub) refreshTree(sub,code+'.');
   });
+}
+function addMaterial(container=materials,depth=1,origin=more) {
+  if ((depth===1 && materials.children.length>=30) || materials.querySelectorAll('fieldset').length>=100) return;
+  clearPlan();
+  const row=add(container,'fieldset','');
+  row.className='grid';
+  add(row,'legend','');
+  const sku=add(add(row,'label','Oznaka SKU'),'input','');
+  Object.assign(sku,{required:true,maxLength:64,pattern:'[A-Za-z0-9_\\-]{1,64}'});
+  const amount=add(add(row,'label',depth===1?'Poraba na izdelek':'Poraba na sestav'),'input','');
+  Object.assign(amount,{required:true,type:'number',min:1,max:10000});
+  if (depth>1 || container.children.length>1) {
+    const remove=add(row,'button','');
+    remove.type='button';
+    remove.className='removePart';
+    remove.onclick=()=>{
+      row.remove();
+      clearPlan();
+      refreshTree();
+      origin.focus();
+    };
+  }
+  if (depth<5) {
+    const plus=add(row,'button','Dodaj komponento');
+    plus.type='button';
+    plus.className='addPart';
+    const sub=add(row,'div','');
+    sub.className='components';
+    plus.onclick=()=>addMaterial(sub,depth+1,plus);
+  }
+  refreshTree();
+  if (depth>1 || container.children.length>1) sku.focus();
+}
+function materialLines(container) {
+  return Array.from(container.children,row=>{
+    const [sku,amount]=row.querySelectorAll(':scope > label > input');
+    const line={sku:sku.value,per_unit:Number(amount.value)};
+    const sub=row.querySelector(':scope > .components');
+    if (sub?.children.length) line.components=materialLines(sub);
+    return line;
+  });
+}
+more.onclick=()=>addMaterial();
+addMaterial();
+plan.oninput=clearPlan;
+plan.onsubmit=event=>{
+  event.preventDefault();
+  const lines=materialLines(materials);
   run('/plan',{units:Number(byId('units').value),lines});
 };
 function showPlan(data, saved) {
@@ -442,6 +469,8 @@ function invoiceMode() {
   byId('rateLabel').hidden = byId('vatRate').disabled = !auto;
   byId('taxLabel').hidden = byId('invoiceTax').disabled = auto;
   byId('creditLabel').hidden = byId('creditSource').disabled = kind.value !== 'credit';
+  byId('refundLabel').hidden = byId('refundCredit').disabled = kind.value !== 'credit';
+  if (kind.value !== 'credit') byId('refundCredit').checked=false;
   byId('advanceLabel').hidden = byId('advanceKey').disabled = kind.value !== 'issued';
 }
 kind.onchange = invoiceMode;
@@ -458,7 +487,10 @@ invoice.onsubmit = event => {
     net_cents:Number(byId('invoiceNet').value)};
   if (taxMode.value === 'auto') data.vat_bps = Math.round(Number(byId('vatRate').value) * 100);
   else data.tax_cents = Number(byId('invoiceTax').value);
-  if (kind.value === 'credit') data.source = byId('creditSource').value;
+  if (kind.value === 'credit') {
+    data.source = byId('creditSource').value;
+    if (byId('refundCredit').checked) data.refund=true;
+  }
   if (kind.value === 'issued' && byId('advanceKey').value) data.advance = byId('advanceKey').value;
   run('/invoice',data);
 };
@@ -492,6 +524,10 @@ bankForm.onsubmit = event => {
 function showStatements(data) {
   add(financeView,'h3','Bilanca stanja · ' + data.period);
   add(financeView,'p','Sredstva ' + money(data.assets_cents) + ' · obveznosti ' + money(data.liabilities_cents) + ' · kapital ' + money(data.equity_cents));
+  if (data.refund_receivable_cents || data.refund_payable_cents) {
+    add(financeView,'p','V saldih so vključena vračila dobaviteljev '+money(data.refund_receivable_cents)+
+      ' in vračila kupcem '+money(data.refund_payable_cents)+'.');
+  }
   add(financeView,'h3','Izkaz poslovnega izida');
   add(financeView,'p','Prihodki ' + money(data.revenue_cents) + ' · odhodki ' + money(data.expense_cents) + ' · izid ' + money(data.result_cents));
   const list = add(financeView,'ul','');
@@ -501,7 +537,8 @@ function showOpenItems(data) {
   add(financeView,'h3','Odprte postavke · ' + data.period);
   add(financeView,'strong','Terjatve ' + money(data.receivable_cents) + ' · obveznosti ' + money(data.payable_cents));
   for (const item of data.items) {
-    add(financeView,'p',item.document + ' · ' + kinds[item.kind] + ' · dolgovano ' + money(item.due_cents) +
+    add(financeView,'p',item.document + ' · ' + (item.refund_of ?
+      (item.kind==='issued'?'Vračilo dobavitelja (in)':'Vračilo kupcu (out)')+' · račun '+item.refund_of : kinds[item.kind]) + ' · dolgovano ' + money(item.due_cents) +
       ' · plačano ' + money(item.paid_cents) + ' · odprto ' + money(item.open_cents));
   }
   const list = add(financeView,'ul','');
@@ -513,6 +550,7 @@ function showInvoice(data, expanded) {
   add(panel,'summary',[kinds[data.kind],data.document,money(data.gross_cents)].join(' · '));
   add(panel,'p','Osnova ' + money(data.net_cents) + ' · DDV ' + money(data.tax_cents) + ' · za plačilo ' + money(data.due_cents));
   if (data.source) add(panel,'p','Prvotni račun · ' + data.source);
+  if (data.refund_cents) add(panel,'strong','Za vračilo · '+money(data.refund_cents)+' · sklic '+data.document);
   if (data.advance) add(panel,'p','Predplačilo · ' + data.advance);
   for (const entry of data.entries) {
     add(panel,'p','Breme ' + entry.debit + ' · dobro ' + entry.credit + ' · ' + money(entry.amount_cents));
@@ -655,7 +693,7 @@ function reconcileMetrics(data) {
     ['Denar',data.net_cash_cents,['bank'],1],
     ['Zaloga',data.assets.inventory,['inventory'],1],
     ['Terjatve',data.open_items.receivable,['receivable'],1],
-    ['Obveznosti do dobaviteljev',data.open_items.payable,['payable'],-1],
+    ['Obveznosti iz računov in vračil',data.open_items.payable,['payable'],-1],
     ['Razlika DDV',data.tax_due_cents,['input_tax','output_tax'],-1]
   ];
   let receipts=0, payments=0, turnover=0;
@@ -735,15 +773,34 @@ function showUnified(data,body,company,user) {
       add(detail,'button','Zapri razčlenitev').onclick=closeMetric;
       if (!parts.length) add(detail,'p','Za ta kazalnik ni knjižb.');
       else {
+        const search=add(add(detail,'label','Filtriraj po listini, izpisku, LOT ali temeljnici'),'input','');
+        search.type='search';
+        const summary=add(detail,'p','');
+        summary.setAttribute('role','status');
         const list=add(detail,'ol','');
+        const rows=[];
         for (const {row,line,effect} of parts) {
           const item=add(list,'li','');
           const ref=data.journals?.[row.event];
           add(item,'strong',(effect>0?'+':'')+amount(effect));
-          add(item,'span',' · '+[row.period,row.document,row.statement && (row.statement+' / '+row.line),
-            (row.link||row).stock,ref && ('temeljnica '+ref)].filter(Boolean).join(' · '));
+          const source=row.link||row;
+          const fields=[row.period,row.document,row.credit_note,row.reference!==row.document && row.reference,
+            row.statement && (row.statement+' / '+row.line),source.stock,source.lot,row.crm?.invoice_number,
+            ref && ('temeljnica '+ref)].filter(Boolean).join(' · ');
+          rows.push({item,effect,key:fields.toLowerCase()});
+          add(item,'span',' · '+fields);
           add(item,'div',(accountNames[line.debit] || line.debit)+' → '+(accountNames[line.credit] || line.credit));
         }
+        search.oninput=()=>{
+          const query=search.value.trim().toLowerCase();
+          let count=0,total=0;
+          for (const {item,effect,key} of rows) {
+            item.hidden=!key.includes(query);
+            if (!item.hidden) { count++; total+=effect; }
+          }
+          summary.textContent='Prikazano '+count+' od '+rows.length+' · vpliv izbranih knjižb '+amount(total);
+        };
+        search.oninput();
       }
       detail.hidden=false;
       heading.focus();
@@ -751,7 +808,7 @@ function showUnified(data,body,company,user) {
   }
   add(integrated,'h4','Denarni tok do konca obdobja');
   add(integrated,'p','Prilivi '+amount(receipts)+' · odlivi '+amount(payments)+' · razlika '+amount(data.net_cash_cents));
-  add(integrated,'p','Če bi danes poravnali vse odprte terjatve in obveznosti do dobaviteljev, bi stanje znašalo '+
+  add(integrated,'p','Če bi danes poravnali vse odprte terjatve in obveznosti iz računov in vračil, bi stanje znašalo '+
     amount(settled)+'. Izračun ne vključuje drugih prihodnjih plačil ali poračuna DDV.');
   add(integrated,'p','Sredstva '+amount(data.assets_cents)+' · obveznosti '+amount(data.liabilities_cents)+
     ' · izid '+amount(data.result_cents));
@@ -779,7 +836,7 @@ function showUnified(data,body,company,user) {
   for (const row of data.sources) {
     const doc = add(sources,'details','');
     const source = row.link || row;
-    const label = [row.document,row.statement && (row.statement+' / '+row.line),source.stock,row.reference!==row.document && row.reference].filter(Boolean).join(' · ');
+    const label = [row.document,row.credit_note && ('Vračilo '+row.credit_note),row.statement && (row.statement+' / '+row.line),source.stock,row.reference!==row.document && row.reference].filter(Boolean).join(' · ');
     add(doc,'summary',label+(data.journals?.[row.event] ? ' · temeljnica '+data.journals[row.event] : ''));
     if (source.shop) add(doc,'p',source.shop.provider+' · '+source.shop.external_order_id+
       ' · enota '+source.shop.unit+' · skladišče '+source.shop.warehouse);

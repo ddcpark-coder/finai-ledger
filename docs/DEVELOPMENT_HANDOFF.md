@@ -5,7 +5,7 @@ Updated: 2026-12-16
 Read this file, docs/MASTER_PLAN_V4.md, docs/FINAI_MODULE_CATALOG_V4.json, docs/SP03_ACCEPTANCE_EVIDENCE_20261215.md and GitHub issue #382. Inspect current branch HEAD, open PRs and CI before acting; this snapshot is not a substitute for live repository state.
 
 ## Current baseline
-Integration branch: integration/sp01-4. PRs #374–381 merged into integration branch, 35 successful PR-head workflow runs verified. Formal baseline 8/20 (40%); P09–P12 not accepted. Evidence commit f8594db13110d5f24b1f70fbbf31ad440e48db7c. No new business implementation after PR381 verified in this snapshot. Next implementation issue: #382.
+Integration branch: integration/sp01-4. PRs #374–381 merged into integration branch, 35 successful PR-head workflow runs verified. Formal baseline 8/20 (40%); P09–P12 not accepted. Evidence commit f8594db13110d5f24b1f70fbbf31ad440e48db7c. Later checkpoints below supersede this historical snapshot. Next implementation issue: #382.
 
 ## Next work
 Implement missing P09–P12 acceptance criteria after inspecting existing code: paid invoice corrections and official document formats, multi-level MRP, external adapter retry/failure contracts, KPI traceability and accessibility. Avoid reimplementing existing advance, stock, subcontracting and recovery scenarios. Use feature branch and PR into integration/sp01-4; verify candidate before main integration. Update formal percentage only with evidence.
@@ -27,3 +27,12 @@ PR #384 merged at 75ecbd814583c2fbe4ac77b3313fedc9ee2c6c0f. PR-head CI runs 4967
 
 ## P09 paid invoice corrections — implementation boundary
 Reviewed FinanceBook, BankBook, UnifiedFinancialPreview and CommercePostingBridge. Existing credit guard prevents credit exceeding unpaid balance; retain until coordinated refund support is tested. BankBook replays invoices before bank statements; historical payment/refund validation must respect event chronology and cutoff. Bridge currently accepts positive settlements only. Inspect UnifiedJournal, FinancialStatements and open-item persistence before changes. Require partial/full paid credit, refund direction and cap, replay/idempotency, cross-period and locked-period tests, tenant isolation, balanced GL and tax reconciliation. No implementation or new tests yet. Issue #382 remains next; formal 8/20 unchanged.
+
+## 2026-12-16 UTC • SP03 #382 • Codex
+PR #385 merged into integration/sp01-4 at 85e43bed0bfb2d72463a89c5eed20a8ed1a80e52. The MRP permission regression ran after upgrading only vlucas/phpdotenv to 5.8.1. All four checks on 4c04ce9e987e3632b924753ae46d2d43c1895de8 passed.
+
+PR #386, feature/sp03-paid-credits-and-operations, implementation 2ab23e1b71292225af44a6dfc0bc04961e1ea569. The synthetic bank and GL paths now support confirmed credits exceeding open balances. Refunds have distinct references, opposite settlement direction, separate recognition journals and source evidence. A subsequent month can correct a paid invoice without reopening history. The UI accepts nested assemblies and filters KPI sources. The internal signed order adapter bounds acknowledgements with a stable key. See docs/academy/sp01.md.
+
+First CI on #386: Laravel 49745113337 passed (209 feature tests, 4593 assertions), authenticated MariaDB and browser 49745113382 passed (390/1366, automated contrast assessment incomplete), storage/posting 49745113580 and artifact 49745113409 passed. SP01 client 49745113484 failed because its DOM stub lacked selectors. The fixture update exercises nested input serialization. Check latest head before merge.
+
+Remaining: structured official invoice and credit-note format controls, complete DMS and source trace, coverage of physical supplier returns and serial selection, transport/device acceptance, independent contrast review. No hosted work, real data or formal acceptance. Formal 8/20.

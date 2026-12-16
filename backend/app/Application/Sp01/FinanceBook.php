@@ -22,6 +22,17 @@ final class FinanceBook
         return DB::table('sp01_closed_periods')->where('company_id',$company)->where('period',$period)->exists();
     }
 
+    public static function requireWritableMonth(int $company,string $period): void
+    {
+        if (!\Illuminate\Support\Facades\Schema::hasTable('accounting_periods')) return;
+        $end=(new \DateTimeImmutable($period.'-01'))->format('Y-m-t');
+        $blocked=DB::table('accounting_periods as p')->join('fiscal_years as y','y.id','=','p.fiscal_year_id')
+            ->where('y.company_id',$company)->where('p.starts_on','<=',$end)->where('p.ends_on','>=',$period.'-01')
+            ->where(fn($q)=>$q->where('p.status','!=','open')->orWhere('y.status','!=','open'))
+            ->lockForUpdate()->first();
+        if ($blocked) throw new DomainException('Closed accounting calendar.');
+    }
+
     private function code(mixed $value): string
     {
         if (!is_string($value) || !preg_match('/^[A-Za-z0-9_-]{1,64}$/D',$value)) {
@@ -58,12 +69,16 @@ final class FinanceBook
             (($kind === 'credit') !== ($source !== null)) || ($advance !== null && $kind !== 'issued')) {
             throw new DomainException('Invalid invoice.');
         }
+        if (array_key_exists('refund',$input) && ($kind!=='credit' || $input['refund']!==true)) {
+            throw new DomainException('Refund authorization is valid only on credits.');
+        }
         // Keep pre-rate snapshots byte-compatible during reconstruction.
         return compact('document','period','kind','net_cents','tax_cents','source','advance')
-            + ($rate === null ? [] : ['vat_bps'=>$rate]);
+            + ($rate === null ? [] : ['vat_bps'=>$rate])
+            + (isset($input['refund']) ? ['refund'=>true] : []);
     }
 
-    private function build(array $data,array $prior,array &$remaining,array &$used): array
+    private function build(array $data,array $prior,array &$remaining,array &$used, ?int $refund=null): array
     {
         $net = $data['net_cents'];
         $tax = $data['tax_cents'];
@@ -77,6 +92,18 @@ final class FinanceBook
             if (!isset($remaining[$source]) || $prior[$source]['period'] > $data['period'] ||
                 $net > $remaining[$source][0] || $tax > $remaining[$source][1]) {
                 throw new DomainException('Credit exceeds original invoice.');
+            }
+            if (isset($data['refund'])) {
+                $base=$prior[$source];
+                $manual=!isset($base['vat_bps']);
+                $expectedTax=$net===$remaining[$source][0] ? $remaining[$source][1] :
+                    intdiv($net*$base['tax_cents']+intdiv($base['net_cents'],2),$base['net_cents']);
+                if (!is_int($refund) || $refund<1 || $refund>$gross ||
+                    ($manual ? (isset($data['vat_bps']) || $tax!==$expectedTax) :
+                        (($data['vat_bps'] ?? null)!==$base['vat_bps'] ||
+                         ($net===$remaining[$source][0] && $tax!==$remaining[$source][1])))) {
+                    throw new DomainException('Refund requires a matching rate and amount.');
+                }
             }
             $remaining[$source][0] -= $net;
             $remaining[$source][1] -= $tax;
@@ -106,6 +133,11 @@ final class FinanceBook
                 [$line['debit'],$line['credit']] = [$line['credit'],$line['debit']];
             }
             unset($line);
+            // Shift only the settled excess to the opposite subledger. Cash moves on a statement.
+            if (isset($data['refund'])) {
+                $post('receivable','payable',$refund);
+                $data['refund_cents']=$refund;
+            }
         }
         if ($advance !== null) {
             $a = $prior[$advance] ?? null;
@@ -203,7 +235,7 @@ final class FinanceBook
                     ($data['document'] ?? null) !== $document || ($data['period'] ?? null) !== $row->period) {
                     throw new DomainException('Invoice integrity failure.');
                 }
-                $expected = $this->build($this->normalize($data),$prior,$remaining,$used);
+                $expected = $this->build($this->normalize($data),$prior,$remaining,$used,$data['refund_cents'] ?? null);
                 $stored = $lines->pull($document);
                 if ($data !== $expected + ['company'=>$company,'actor'=>(int)$row->actor_id] ||
                     !$stored || $stored->count() !== count($expected['entries'])) {
@@ -257,18 +289,32 @@ final class FinanceBook
                 if ($closed || isset($names[strtolower($document)]) || count($prior) >= 10000) {
                     throw new DomainException('Closed month or document conflict.');
                 }
-                $invoice = $this->build($request,$prior,$remaining,$used) + compact('company','actor');
-                if ($invoice['kind'] === 'credit') {
-                    $source = $invoice['source'];
-                    $original = $prior[$source];
-                    $allocated = $original['gross_cents'] - $original['due_cents'];
-                    $paid = (int)DB::table('sp01_bank_entries')->where('company_id',$company)
-                        ->where('reference',$source)->sum('amount_cents');
-                    // build already deducted the proposed credit and every prior credit.
-                    if ($paid < 0 || $paid + $allocated > array_sum($remaining[$source])) {
-                        throw new DomainException('Credit exceeds outstanding amount.');
+                self::requireWritableMonth($company,$period);
+                $refund=null;
+                if ($request['kind']==='credit') {
+                    $source=$request['source'];
+                    if (!isset($remaining[$source]) || $prior[$source]['period']>$period) {
+                        throw new DomainException('Invalid credit source.');
                     }
+                    foreach ($prior as $previous) {
+                        if ($previous['source']===$source && $previous['period']>$period) {
+                            throw new DomainException('A later correction exists.');
+                        }
+                    }
+                    if (DB::table('sp01_bank_entries')->where('company_id',$company)
+                        ->where('reference',$source)->where('period','>',$period)->exists()) {
+                        throw new DomainException('A later settlement exists.');
+                    }
+                    $bank=app(BankBook::class)->run($company,$actor,compact('period'),'sp01.openItems');
+                    $open=array_column($bank['items'],'open_cents','document')[$source] ?? null;
+                    if (!is_int($open)) throw new DomainException('Missing open item.');
+                    $excess=$request['net_cents']+$request['tax_cents']-$open;
+                    if (($excess>0)!==isset($request['refund'])) {
+                        throw new DomainException('Confirm only a credit exceeding the outstanding amount.');
+                    }
+                    if ($excess>0) $refund=$excess;
                 }
+                $invoice = $this->build($request,$prior,$remaining,$used,$refund) + compact('company','actor');
                 $snapshot = json_encode($invoice,JSON_THROW_ON_ERROR);
                 $identity = ['company_id'=>$company,'period'=>$period,'document'=>$document];
                 DB::table('sp01_invoices')->insert($identity + ['actor_id'=>$actor,'snapshot'=>$snapshot,

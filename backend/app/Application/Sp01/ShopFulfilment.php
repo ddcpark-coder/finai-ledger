@@ -82,6 +82,35 @@ final class ShopFulfilment
         },3);
     }
 
+    /**
+     * Internal synthetic transport only. Commit the verified inbox once, then
+     * acknowledge by stable key. Never send order contents or the signing key.
+     * A lost acknowledgement can be retried by redelivering the signed envelope.
+     */
+    public function stageAndAcknowledge(int $company,int $actor,string $provider,#[\SensitiveParameter] string $raw,
+        #[\SensitiveParameter] array $headers,#[\SensitiveParameter] string $secret,string $connection,
+        int $warehouse,callable $acknowledge): array
+    {
+        $this->check(DB::transactionLevel()===0);
+        $receipt=$this->stage($company,$actor,$provider,$raw,$headers,$secret,$connection,$warehouse);
+        $key=hash('sha256',json_encode([$company,$provider,$connection,(int)$receipt['id']],JSON_THROW_ON_ERROR));
+        $codes=[];
+        for ($attempt=1;$attempt<=3;$attempt++) {
+            // The test transport reports 0 for a timeout. Validation errors never enter this loop.
+            $code=$acknowledge($key,$attempt);
+            $this->check(is_int($code) && ($code===0 || ($code>=200 && $code<=599)));
+            $codes[]=$code;
+            $state=match(true) {
+                $code>=200 && $code<300=>'acknowledged',
+                in_array($code,[0,408,500,502,503,504],true)=>'exhausted',
+                $code===429=>'deferred',
+                default=>'rejected',
+            };
+            if ($state!=='exhausted') break;
+        }
+        return $receipt+['acknowledgement'=>$state,'attempt_codes'=>$codes,'ack_key'=>$key];
+    }
+
     public function receive(int $company,int $actor,array $data): array
     {
         return DB::transaction(function () use ($company,$actor,$data) {

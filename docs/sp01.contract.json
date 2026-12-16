@@ -250,7 +250,8 @@
     "net_cents",
     "tax_cents or vat_bps (0..10000)",
     "source?",
-    "advance?"
+    "advance?",
+    "refund? true only to open an excess credit as a separate refund item"
   ],
   "POST /finance": [
     "period"
@@ -266,7 +267,8 @@
   "POST /statement": {
     "period": "YYYY-MM",
     "statement": "unique id",
-    "lines": "1..100 x {reference,direction:in|out,amount_cents}"
+    "lines": "1..100 x {reference,direction:in|out,amount_cents}",
+    "refund": "Use credit note reference. Customer out, supplier in. Cannot exceed remaining refund."
   },
   "POST /openItems": [
     "period"
@@ -278,5 +280,12 @@
     "period": "YYYY-MM",
     "links": "explicit stock source / invoice document pairs",
     "scope": "read-only synthetic cumulative preview; rejects unsupported states; no writes"
+  },
+  "paidCredit": {
+    "source": "issued or received invoice",
+    "currency": "EUR",
+    "refund_cents": "computed on server in integer cents, only on confirmed excess",
+    "payment": "separate statement required",
+    "scope": "synthetic only"
   }
 }

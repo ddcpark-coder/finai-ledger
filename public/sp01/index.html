@@ -62,6 +62,7 @@
 <label id="rateLabel" hidden>Stopnja DDV (%)<input type="number" id="vatRate" min="0" max="100" step="0.01" disabled required></label>
 <label id="taxLabel">DDV (centi EUR)<input id="invoiceTax" type="number" min="0" max="1000000000" required></label>
 <label id="creditLabel" hidden>Oznaka prvotnega računa<input id="creditSource" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64" disabled required></label>
+<label id="refundLabel" hidden><input type="checkbox" id="refundCredit" disabled> Za že plačani del odpri vračilo. Uporabi isto stopnjo DDV kot na računu. Bančno vračilo evidentiraj posebej.</label>
 <label id="advanceLabel">Oznaka predplačila (neobvezno, uporabi celotno)<input id="advanceKey" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64"></label>
 <button>Knjiži testno listino</button>
 </div>
@@ -69,7 +70,7 @@
 <h3>Uvoz testnega bančnega izpiska</h3>
 <form id="bankForm" autocomplete="off">
 <label>Oznaka izpiska<input id="bankKey" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64" required></label>
-<p id="bankHelp">Prilepite do 100 plačil, vsako v svoji vrstici brez glave. Ločite oznako računa, smer (in za priliv ali out za odliv) in znesek v centih s podpičjem. Primer <code>IS;in;427</code>.</p>
+<p id="bankHelp">Prilepite do 100 plačil, vsako v svoji vrstici brez glave. Ločite oznako računa, smer (in za priliv ali out za odliv) in znesek v centih s podpičjem. Primer <code>IS;in;427</code>. Pri vračilu uporabi oznako dobropisa in nasprotno smer plačila.</p>
 <label>Vrstice izpiska<textarea id="bankLines" rows="3" aria-describedby="bankHelp" required></textarea></label>
 <button>Uvozi izpisek</button>
 </form>
@@ -106,7 +107,7 @@
 <form id="plan" autocomplete="off">
 <fieldset id="planFields">
 <legend>Potrebe po materialu (MRP)</legend>
-<p>Vnesite do 30 različnih materialov. Izračun ne rezervira zaloge. Stroški zajemajo samo razpoložljive količine.</p>
+<p>Vnesite do 30 osnovnih vrstic in največ 100 vrstic na petih ravneh. Pri sestavu se porabijo le končne komponente. Količina velja za eno enoto nadrejene vrstice. Izračun ne rezervira zaloge. Stroški zajemajo samo razpoložljive količine.</p>
 <label>Število izdelkov<input id="units" type="number" min="1" max="10000" required></label>
 <div id="materials"></div>
 <div class="grid">

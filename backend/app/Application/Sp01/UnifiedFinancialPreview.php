@@ -76,6 +76,10 @@ final class UnifiedFinancialPreview
                 $invoices[]=['id'=>$row->document]+$d;
                 $events['invoice:'.$row->document]=['period'=>$row->period,'document'=>$row->document,
                     'reference'=>$d['source'] ?? $row->document,'digest'=>$row->digest];
+                if (isset($d['refund_cents'])) {
+                    $events['refundDue:'.$row->document]=['period'=>$row->period,'reference'=>$d['source'],
+                        'credit_note'=>$row->document,'digest'=>$row->digest];
+                }
             }
             $crm=[];
             foreach ($invoices as $invoice) {
@@ -121,12 +125,14 @@ final class UnifiedFinancialPreview
                 $batch=json_decode($row->snapshot,true,32,JSON_THROW_ON_ERROR);
                 foreach ($batch['entries'] as $index=>$entry) {
                     $id=hash('sha256',$row->statement.':'.$index);
-                    $bank[]=['id'=>$id,'invoice'=>$entry['reference'],'amount_cents'=>$entry['amount_cents']];
+                    $bank[]=['id'=>$id,'invoice'=>$entry['reference'],'amount_cents'=>$entry['amount_cents'],
+                        'period'=>$row->period,'direction'=>$batch['lines'][$index]['direction']];
                     $events['payment:'.$id]=['period'=>$row->period,'reference'=>$entry['reference'],
                         'statement'=>$row->statement,'line'=>$index+1,'digest'=>$row->digest];
                 }
             }
             $plan=CommercePostingBridge::reconcile($stock,$invoices,$pairs,$bank);
+            foreach ($plan['refunds'] as $id=>$account) $events['refundDue:'.$id]['refund_account']=$account;
             $report=CommerceFinancialReport::fromReconciliation($plan,$invoices);
             $check=array_column($statements['accounts'],'balance_cents','account');
             foreach (['bank','receivable','payable','input_tax','output_tax','revenue','customer_advances'] as $name) {
@@ -136,6 +142,8 @@ final class UnifiedFinancialPreview
             foreach ($open['items'] as $item) {
                 $this->check(($plan['outstanding'][$item['document']] ?? null)===$item['open_cents']);
             }
+            $this->check($open['receivable_cents']===$report['open_items']['receivable'] &&
+                $open['payable_cents']===$report['open_items']['payable']);
             $monthly=$sources=[];
             foreach ($plan['entries'] as $entry) {
                 $key=$entry['source'];
