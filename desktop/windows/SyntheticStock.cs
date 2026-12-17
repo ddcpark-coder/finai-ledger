@@ -83,6 +83,7 @@ internal sealed partial class EncryptedLedgerStore
         lock(stockGate)
         {
             using var db=OpenDb(); RequireRole(db,session,company,write:false);
+            if(HasStockEvents(db,company,"stock.value.v1"))throw new InvalidOperationException("Use valued stock view for this company");
             if(!VerifyAudit(session,company))throw new InvalidDataException("Stock audit integrity failure");
             using var cmd=db.CreateCommand();
             cmd.CommandText="SELECT subject_id FROM audit_events WHERE company_id=$c AND action='stock.move.v1' ORDER BY event_id";
