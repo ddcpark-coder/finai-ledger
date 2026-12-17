@@ -30,10 +30,10 @@
       ],
       "acceptance": "MASTER_PLAN_V4.md phase 3; native standalone encrypted business engine, exact totals, role isolation, clean offline install, wrong key and portable restore",
       "remaining": {
-        "P13": "SP04.2 full paid return PASS. SP04.3 candidate credit invoice, guarded partial/final settlement, overpayment denial, portable restore. Further independent native workflows (advances, partial credits, period close, inventory/LOT, documents) remain.",
-        "P14": "SP04.2 exact original 0.1.1 → 0.1.2 upgrade PASS. New 0.1.3 upgrade candidate; physical disconnected device remains required, unsigned distribution only."
+        "P13": "SP04.2 return and SP04.3 credit invoice/settlement PASS. SP04.4 partial quantity credits against unpaid balance (no cash refunds), cumulative VAT rounding, immutable UTC close candidate. Advances, broader stock/LOT/document flows and independent offline acceptance remain.",
+        "P14": "SP04.3 exact 0.1.2→0.1.3 upgrade PASS. New 0.1.4 candidate; physical disconnected device remains required, unsigned distribution only."
       },
-      "next": "Verify SP04.3 exact head; continue remaining native gates and independently feasible Mobile P15–P16 per roadmap. Do not mark accepted without evidence."
+      "next": "Verify SP04.4 exact head; continue advances, wider inventory/LOT and document workflows and independently feasible Mobile P15–16. No formal acceptance without evidence."
     }
   ]
 }

@@ -71,6 +71,8 @@ internal sealed class SyntheticOrdersDialog : Form
     private readonly Button trialBalance = ActionButton("Bruto bilanca");
     private readonly Button journalHistory = ActionButton("Dnevnik knjiženja");
     private readonly Button paid = ActionButton("Plačana prodaja / pregled · QA");
+    private readonly Button creditNote = ActionButton("Delni dobropis · QA");
+    private readonly Button closePeriod = ActionButton("Zaprtje obdobja · QA");
     private readonly Button creditSale = ActionButton("Odloženo plačilo / poravnava · QA");
     private readonly Button paidReturn = ActionButton("Vračilo prodaje / pregled · QA");
     private readonly List<string> draftIds = new();
@@ -162,6 +164,9 @@ internal sealed class SyntheticOrdersDialog : Form
         journalBar.Controls.Add(paid);
         journalBar.Controls.Add(paidReturn);
         journalBar.Controls.Add(creditSale);
+        journalBar.Controls.Add(creditNote); journalBar.Controls.Add(closePeriod);
+        creditNote.Click += (_,_) => Guard(ReviewCreditNote,"Dobropis zavrnjen. Preverite odprto terjatev, količino in pravice.");
+        closePeriod.Click += (_,_) => Guard(ReviewPeriodClose,"Zaprtje obdobja zavrnjeno. Potrebne so skrbniške pravice.");
         creditSale.Click += (_,_) => Guard(ReviewCreditOrder,"Terjatve ni mogoče obdelati. Preverite pravice, saldo in izbrani osnutek.");
         paidReturn.Click += (_,_) => Guard(ReturnPaidOrder,"Vračilo ni bilo izvedeno. Preverite pravice in izvorno prodajo.");
         paid.Click += (_,_) => Guard(PostPaidOrder,"Preverite izbrani osnutek, pravice in predhodno knjižbo.");
@@ -317,6 +322,7 @@ internal sealed class SyntheticOrdersDialog : Form
         paid.Enabled = save.Enabled;
         paidReturn.Enabled = save.Enabled;
         creditSale.Enabled = save.Enabled;
+        creditNote.Enabled = save.Enabled; closePeriod.Enabled = save.Enabled;
         trialBalance.Enabled = active && companies.SelectedItem is EncryptedLedgerStore.SyntheticCompany;
         journalHistory.Enabled = trialBalance.Enabled;
         manualTransfer.Enabled = save.Enabled;
@@ -576,10 +582,11 @@ internal sealed class SyntheticOrdersDialog : Form
             StartPosition=FormStartPosition.CenterParent,MinimizeBox=false,MaximizeBox=false};
         var panel=new FlowLayoutPanel { Dock=DockStyle.Fill,Padding=new Padding(16),AutoScroll=true };
         box.Controls.Add(panel);
-        panel.Controls.Add(new Label { Width=530,Height=65,Text=$"Račun {invoice.Gross/100m:N2} EUR · prejeto {invoice.Paid/100m:N2} EUR · odprto {invoice.Outstanding/100m:N2} EUR. Brez bančnih transakcij." });
+        panel.Controls.Add(new Label { Width=530,Height=65,Text=$"Račun {invoice.Gross/100m:N2} EUR · dobropisi {invoice.Credited/100m:N2} EUR · prejeto {invoice.Paid/100m:N2} EUR · odprto {invoice.Outstanding/100m:N2} EUR. Brez bančnih transakcij." });
         var history=new ListBox { Width=525,Height=145,AccessibleName="Zgodovina sintetičnih poravnav" };
         foreach(var payment in invoice.Payments) history.Items.Add($"{payment.Cents/100m:N2} EUR · {payment.Reference}");
-        if(invoice.Payments.Count==0) history.Items.Add("Ni knjiženih plačil.");
+        foreach(var note in invoice.Credits) history.Items.Add($"Dobropis {note.Units} kos · {note.Gross/100m:N2} EUR · {note.Reference}");
+        if(invoice.Payments.Count==0 && invoice.Credits.Count==0) history.Items.Add("Ni knjiženih plačil ali dobropisov.");
         panel.Controls.Add(history);
         var cents=new NumericUpDown { Minimum=0,Maximum=invoice.Outstanding,Value=invoice.Outstanding,Width=150,AccessibleName="Znesek poravnave v centih" };
         panel.Controls.Add(Labeled("Prejeto plačilo (centi)",cents));
@@ -592,6 +599,64 @@ internal sealed class SyntheticOrdersDialog : Form
         store.PostCreditPayment(auth,company,id,Guid.NewGuid().ToString("D"),(long)cents.Value);
         var updated=store.ReadCreditDraft(auth,company,id) ?? throw new InvalidDataException("Missing receipt");
         message.Text=$"Poravnava QA knjižena. Prejeto {updated.Paid/100m:N2} EUR · odprto {updated.Outstanding/100m:N2} EUR.";
+    }
+
+
+    private void ReviewCreditNote()
+    {
+        var (store,auth,company)=ActiveCompany();
+        if(orders.SelectedIndex<0 || orders.SelectedIndex>=draftIds.Count)
+            throw new InvalidOperationException("Select order");
+        var id=draftIds[orders.SelectedIndex];
+        var invoice=store.ReadCreditDraft(auth,company,id) ?? throw new InvalidOperationException("No credit invoice");
+        if(invoice.ReturnedUnits>=invoice.TotalUnits || invoice.Outstanding<=0)
+        { message.Text="Ni odprte količine oziroma terjatve za dobropis brez izplačila."; return; }
+        using var box=new Form { Text="Dobropis in vračilo artikla · QA",Width=570,Height=330,
+            StartPosition=FormStartPosition.CenterParent,MinimizeBox=false,MaximizeBox=false };
+        var flow=new FlowLayoutPanel { Dock=DockStyle.Fill,Padding=new Padding(16),AutoScroll=true }; box.Controls.Add(flow);
+        flow.Controls.Add(new Label { Width=480,Height=65,Text=$"Odprto {invoice.Outstanding/100m:N2} EUR · preostala količina {invoice.TotalUnits-invoice.ReturnedUnits}. Samo zmanjšanje terjatve, brez izplačila." });
+        var quantity=new NumericUpDown { Minimum=1,Maximum=invoice.TotalUnits-invoice.ReturnedUnits,Value=1,Width=125,AccessibleName="Količina za vračilo" };
+        flow.Controls.Add(Labeled("Vrnjeni kosi",quantity));
+        var preview=new Label { Width=480,Height=64 };
+        var ok=new Button { Text="Potrdi dobropis QA",Width=210,Height=42,DialogResult=DialogResult.OK };
+        var cancel=new Button { Text="Prekliči",Width=110,Height=42,DialogResult=DialogResult.Cancel };
+        flow.Controls.Add(preview);flow.Controls.Add(ok);flow.Controls.Add(cancel); box.CancelButton=cancel;
+        void Preview()
+        {
+            var n=EncryptedLedgerStore.CalculateCreditNote(invoice,(int)quantity.Value);
+            ok.Enabled=n.Gross<=invoice.Outstanding;
+            preview.Text=$"Dobropis {n.Gross/100m:N2} EUR (DDV {n.Vat/100m:N2}) · vrnjena zaloga {n.Cost/100m:N2} EUR."+
+                (ok.Enabled?"":" Znesek presega terjatev.");
+        }
+        quantity.ValueChanged+=(_,_)=>Preview();Preview();
+        if(ShowProtectedDialog(box)!=DialogResult.OK)return;
+        var live=ActiveCompany();
+        if(live.CompanyId!=company || live.Session!=auth || live.Store!=store)throw new UnauthorizedAccessException();
+        store.PostCreditNote(auth,company,id,Guid.NewGuid().ToString("D"),(int)quantity.Value);
+        var after=store.ReadCreditDraft(auth,company,id) ?? throw new InvalidDataException("Missing receipt");
+        message.Text=$"Dobropis QA knjižen. Skupni dobropisi {after.Credited/100m:N2} EUR · odprto {after.Outstanding/100m:N2} EUR.";
+    }
+
+    private void ReviewPeriodClose()
+    {
+        var (store,auth,company)=ActiveCompany();
+        var prior=store.ReadClosedThrough(auth,company);
+        using var box=new Form {Text="Zaprtje sintetičnega obdobja",Width=580,Height=285,
+            StartPosition=FormStartPosition.CenterParent,MinimizeBox=false,MaximizeBox=false};
+        var flow=new FlowLayoutPanel {Dock=DockStyle.Fill,Padding=new Padding(16),AutoScroll=true};box.Controls.Add(flow);
+        flow.Controls.Add(new Label {Width=490,Height=85,Text=$"Zaprto do: {prior??"še ni zaprto"} (UTC). Skrbniško zaprtje je nepovratno; zaprtje trenutnega meseca prepreči vsa nadaljnja knjiženja do naslednjega meseca. Samo QA."});
+        var month=new DateTimePicker {Format=DateTimePickerFormat.Custom,CustomFormat="yyyy-MM",ShowUpDown=true,
+            MaxDate=DateTime.UtcNow.Date,Value=DateTime.UtcNow.Date.AddMonths(-1),Width=160,AccessibleName="Zapri do meseca UTC"};
+        flow.Controls.Add(Labeled("Zapri do (vključno)",month));
+        var ok=new Button {Text="Trajno zapri obdobje QA",Width=230,Height=42,DialogResult=DialogResult.OK};
+        var cancel=new Button {Text="Prekliči",Width=110,Height=42,DialogResult=DialogResult.Cancel};
+        flow.Controls.Add(ok);flow.Controls.Add(cancel);box.CancelButton=cancel;
+        if(ShowProtectedDialog(box)!=DialogResult.OK)return;
+        var live=ActiveCompany();
+        if(live.CompanyId!=company || live.Session!=auth || live.Store!=store)throw new UnauthorizedAccessException();
+        string through=month.Value.ToString("yyyy-MM",CultureInfo.InvariantCulture);
+        store.ClosePeriod(auth,company,through);
+        message.Text=$"Sintetično obdobje zaprto do {through} (UTC).";
     }
 
     private void ReturnPaidOrder()

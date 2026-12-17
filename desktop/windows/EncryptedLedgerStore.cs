@@ -552,6 +552,68 @@ internal sealed partial class EncryptedLedgerStore : IDisposable
         return new JournalPreview(debit, credit, lines.Count, PostingAllowed: false);
     }
 
+
+    // Synthetic UTC accounting period close. A monotonic, sealed audit marker
+    // is the authority; the SQLite trigger also protects older app binaries.
+    private static string? PeriodClosedThrough(SqliteConnection db,SqliteTransaction? tx,string company)
+    {
+        using var cmd=db.CreateCommand();
+        cmd.Transaction=tx;
+        cmd.CommandText="SELECT MAX(subject_id) FROM audit_events WHERE company_id=$c AND action='period.close'";
+        cmd.Parameters.AddWithValue("$c",company);
+        var value=cmd.ExecuteScalar() as string;
+        if(value is not null && !DateTime.TryParseExact(value,"yyyy-MM",CultureInfo.InvariantCulture,
+            DateTimeStyles.None,out _)) throw new InvalidDataException("Invalid period marker");
+        return value;
+    }
+
+    internal string? ReadClosedThrough(Session session,string company)
+    {
+        company=ValidateUuid(company);
+        using var db=OpenDb();
+        RequireRole(db,session,company,write:false);
+        if(!VerifyAudit(session,company)) throw new InvalidDataException("Audit verification failed");
+        return PeriodClosedThrough(db,null,company);
+    }
+
+    internal void ClosePeriod(Session session,string company,string month)
+    {
+        company=ValidateUuid(company);
+        if(!DateTime.TryParseExact(month,"yyyy-MM",CultureInfo.InvariantCulture,DateTimeStyles.None,out var date) ||
+           date.ToString("yyyy-MM",CultureInfo.InvariantCulture)!=month ||
+           string.CompareOrdinal(month,DateTimeOffset.UtcNow.ToString("yyyy-MM",CultureInfo.InvariantCulture))>0)
+            throw new ArgumentException("Expected a current or past UTC month");
+        using var db=OpenDb();
+        if(RequireRole(db,session,company,write:true)!="admin")
+            throw new UnauthorizedAccessException("Period close requires company administrator");
+        if(!VerifyAudit(session,company)) throw new InvalidDataException("Audit verification failed");
+        using var tx=db.BeginTransaction();
+        var prior=PeriodClosedThrough(db,tx,company);
+        if(prior is not null && string.CompareOrdinal(month,prior)<=0)
+        {
+            if(prior==month) return;
+            throw new InvalidOperationException("Period closure cannot move backwards");
+        }
+        // Persisted trigger protects every journal insert, including old binaries
+        // after a rollback. No destructive schema migration or reopening path.
+        using(var cmd=db.CreateCommand())
+        {
+            cmd.Transaction=tx;
+            cmd.CommandText="""
+                CREATE TRIGGER IF NOT EXISTS journals_closed_period_guard
+                BEFORE INSERT ON journals
+                WHEN EXISTS (SELECT 1 FROM audit_events
+                  WHERE company_id=NEW.company_id AND action='period.close'
+                    AND subject_id>=substr(NEW.created_utc,1,7))
+                BEGIN SELECT RAISE(ABORT,'closed synthetic accounting period'); END;
+                """;
+            cmd.ExecuteNonQuery();
+        }
+        AppendAudit(db,tx,company,session.UserId,"period.close",month,
+            DateTimeOffset.UtcNow.ToString("O",CultureInfo.InvariantCulture));
+        tx.Commit();
+    }
+
     public string Post(Session session, string companyId, string idempotencyKey,
                        string memo, IReadOnlyList<Line> lines)
     {
@@ -563,8 +625,11 @@ internal sealed partial class EncryptedLedgerStore : IDisposable
         using var db = OpenDb();
         RequireRole(db, session, companyId, write: true);
         var journalId = Guid.NewGuid().ToString("D");
-        var created = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
         using var tx = db.BeginTransaction();
+        var created = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+        var closed=PeriodClosedThrough(db,tx,companyId);
+        if(closed is not null && string.CompareOrdinal(created[..7],closed)<=0)
+            throw new InvalidOperationException("Synthetic accounting period is closed");
         using (var cmd = db.CreateCommand())
         {
             cmd.Transaction = tx;
