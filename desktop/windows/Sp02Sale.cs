@@ -39,6 +39,43 @@ internal sealed partial class EncryptedLedgerStore
         }
     }
 
+    internal sealed record PaidDraftReceipt(string JournalId, long UnitCostCents, int RateBps, PaidSale Sale);
+
+    // Reconstruct from the original authenticated draft and sealed journal.
+    // Read-only: never registers accounts, posts or adds audit events.
+    internal PaidDraftReceipt? ReadPaidDraft(Session session, string company, string draftId)
+    {
+        company = ValidateUuid(company);
+        draftId = ValidateUuid(draftId);
+        var draft = ListSyntheticOrderDrafts(session, company).Single(d => d.DraftId == draftId);
+        string id, memo;
+        using (var db = OpenDb())
+        {
+            RequireRole(db, session, company, write: false);
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = "SELECT journal_id,memo,sealed FROM journals WHERE company_id=$c AND idempotency_key=$k";
+            cmd.Parameters.AddWithValue("$c",company);
+            cmd.Parameters.AddWithValue("$k",draftId);
+            using var reader = cmd.ExecuteReader();
+            if (!reader.Read()) return null;
+            id = reader.GetString(0);
+            memo = reader.GetString(1);
+            if (reader.GetInt64(2) != 1) throw new InvalidDataException("Unsealed synthetic sale");
+        }
+        var parts = memo.Split(' ');
+        if (parts.Length != 5 || parts[0] != "SP02" || parts[1] != draftId || parts[2] != draft.Sku ||
+            !long.TryParse(parts[3], System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var cost) ||
+            !int.TryParse(parts[4], System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var rate) ||
+            memo != FormattableString.Invariant($"SP02 {draftId} {draft.Sku} {cost} {rate}"))
+            throw new InvalidDataException("Invalid synthetic sale reference");
+        var sale = CalculatePaidSale(draft.Quantity, cost, draft.UnitPriceCents, rate);
+        if (!Lines(session,company,id).SequenceEqual(sale.Entries) || !VerifyAudit(session,company))
+            throw new InvalidDataException("Synthetic sale evidence changed");
+        return new PaidDraftReceipt(id,cost,rate,sale);
+    }
+
     internal string PostPaidDraft(Session session, string company, string draftId, long cost, int rate)
     {
         company = ValidateUuid(company);
@@ -104,10 +141,17 @@ internal sealed partial class EncryptedLedgerStore
             sale.TaxDue!=Value("tax_due_cents") || sale.Turnover!=Value("debit_cents") ||
             CalculatePaidSale(1,1,5,1000).OutputTax!=1) return false;
         var id=store.SaveSyntheticOrderDraft(admin,company,Guid.NewGuid().ToString("D"),"SYN-TAB-10070",units,price);
-        if (!Rejected(()=>store.PostPaidDraft(viewer,company,id,cost,rate)) ||
+        if (store.ReadPaidDraft(viewer,company,id) is not null ||
+            !Rejected(()=>store.ReadPaidDraft(viewer,other,id)) ||
+            !Rejected(()=>store.PostPaidDraft(viewer,company,id,cost,rate)) ||
             !Rejected(()=>store.PostPaidDraft(admin,other,id,cost,rate))) return false;
         var journal=store.PostPaidDraft(admin,company,id,cost,rate);
         var balance=store.ReadTrialBalance(admin,company);
+        var receipt=store.ReadPaidDraft(viewer,company,id);
+        if (receipt is null || receipt.JournalId!=journal || receipt.UnitCostCents!=cost ||
+            receipt.RateBps!=rate || receipt.Sale.Cash!=Value("net_cash_cents") ||
+            receipt.Sale.Result!=Value("result_cents") || receipt.Sale.TaxDue!=Value("tax_due_cents") ||
+            !Rejected(()=>store.ReadPaidDraft(admin,other,id))) return false;
         return store.PostPaidDraft(admin,company,id,cost,rate)==journal &&
             Rejected(()=>store.PostPaidDraft(admin,company,id,cost+1,rate)) &&
             balance.DebitCents==Value("debit_cents") && balance.CreditCents==Value("credit_cents") &&

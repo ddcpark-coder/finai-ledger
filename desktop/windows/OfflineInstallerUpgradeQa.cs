@@ -16,6 +16,8 @@ internal static class OfflineInstallerUpgradeQa
 {
     private const string Admin = "qa.installer";
     private const string Password = "SYNTHETIC-QA-UPGRADE-PASSPHRASE-NOT-REAL-2026";
+    private const string Viewer = "qa.installer.viewer";
+    private const string ViewerPassword = "SYNTHETIC-QA-VIEWER-UPGRADE-NOT-REAL-2026";
     private const string RecoveryPhrase = "SYNTHETIC-QA-PORTABLE-RECOVERY-NOT-REAL-2026";
 
     private static string RequireIsolatedRoot()
@@ -47,14 +49,17 @@ internal static class OfflineInstallerUpgradeQa
             var other = ledger.CreateCompany(admin, "SYNTHETIC-UPGRADE-COMPANY-B");
             var id = ledger.SaveSyntheticOrderDraft(admin, company,
                 Guid.Parse("0165a476-1da8-480b-8958-2126b0dd1a16").ToString("D"),
-                "SYN-UPGRADE-001", 4, 12345);
+                "SYN-UPGRADE-001", 2, 7500);
+            ledger.AddUser(admin, company, Viewer, ViewerPassword, "viewer");
+            var journal = ledger.PostPaidDraft(admin, company, id, 5000, 2200);
+            if (!CheckPaidSale(ledger, admin, [company, other, id, "", journal])) return false;
             if (ledger.ListSyntheticOrderDrafts(admin, other).Count != 0 ||
                 !ledger.VerifyRecoveryIntegrity() || !ledger.VerifyAudit(admin, company))
                 return false;
             PortableEncryptedLedgerBackup.Export(ledger, backup, RecoveryPhrase);
             // Only IDs and checksums of strictly synthetic data, never raw keys.
             var digest = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(backup)));
-            File.WriteAllLines(Path.Combine(root, "expected.txt"), [company, other, id, digest],
+            File.WriteAllLines(Path.Combine(root, "expected.txt"), [company, other, id, digest, journal],
                 Encoding.ASCII);
         }
         return File.Exists(Path.Combine(original, "secure-ledger.db")) &&
@@ -70,7 +75,7 @@ internal static class OfflineInstallerUpgradeQa
         if (!File.Exists(expectedPath) || !File.Exists(backup))
             return false;
         var expected = File.ReadAllLines(expectedPath, Encoding.ASCII);
-        if (expected.Length != 4 || expected.Any(string.IsNullOrWhiteSpace))
+        if (expected.Length != 5 || expected.Any(string.IsNullOrWhiteSpace))
             return false;
         var digest = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(backup)));
         if (!CryptographicOperations.FixedTimeEquals(
@@ -88,18 +93,55 @@ internal static class OfflineInstallerUpgradeQa
             var rows = ledger.ListSyntheticOrderDrafts(admin, expected[0]);
             if (rows.Count != 1 || rows[0].DraftId != expected[2] ||
                 rows[0].Sku != "SYN-UPGRADE-001" ||
-                rows[0].Quantity != 4 || rows[0].TotalCents != 49380)
+                rows[0].Quantity != 2 || rows[0].TotalCents != 15000 ||
+                !CheckPaidSale(ledger, admin, expected))
                 return false;
         }
 
         // Portable recovery must remain usable after setup reinstall, with
         // zero overwrites of existing encrypted databases or other profiles.
+        var wrong = Path.Combine(root, "wrong-recovery-vault");
+        try
+        {
+            PortableEncryptedLedgerBackup.RestoreIntoNewDirectory(backup, wrong, RecoveryPhrase + "-wrong");
+            return false;
+        }
+        catch (CryptographicException) { }
+        if (Directory.Exists(wrong) || File.Exists(wrong)) return false;
         var restored = Path.Combine(root, "restored-vault");
         PortableEncryptedLedgerBackup.RestoreIntoNewDirectory(backup, restored, RecoveryPhrase);
         using var opened = EncryptedLedgerStore.OpenExisting(restored);
         var recoveredAdmin = opened.Authenticate(Admin, Password);
         if (recoveredAdmin is null || !opened.VerifyRecoveryIntegrity()) return false;
         var recovered = opened.ListSyntheticOrderDrafts(recoveredAdmin, expected[0]);
-        return recovered.Count == 1 && recovered[0].DraftId == expected[2];
+        return recovered.Count == 1 && recovered[0].DraftId == expected[2] &&
+            CheckPaidSale(opened, recoveredAdmin, expected);
+    }
+
+    private static bool CheckPaidSale(EncryptedLedgerStore ledger, EncryptedLedgerStore.Session admin, string[] expected)
+    {
+        var viewer = ledger.Authenticate(Viewer, ViewerPassword);
+        if (viewer is null || ledger.Authenticate(Viewer, ViewerPassword+"-wrong") is not null)
+            return false;
+        var receipt = ledger.ReadPaidDraft(viewer,expected[0],expected[2]);
+        if (receipt is null || receipt.JournalId!=expected[4] ||
+            receipt.UnitCostCents!=5000 || receipt.RateBps!=2200 ||
+            receipt.Sale.Cost!=10000 || receipt.Sale.Revenue!=15000 ||
+            receipt.Sale.InputTax!=2200 || receipt.Sale.OutputTax!=3300 ||
+            receipt.Sale.TaxDue!=1100 || receipt.Sale.Result!=5000 || receipt.Sale.Cash!=6100 ||
+            receipt.Sale.Turnover!=71000) return false;
+        var balance=ledger.ReadTrialBalance(viewer,expected[0]);
+        if (!balance.Balanced || balance.DebitCents!=71000 || balance.CreditCents!=71000 ||
+            ledger.ReadJournalHistory(viewer,expected[0]).Count!=1 ||
+            ledger.ReadJournalHistory(admin,expected[1]).Count!=0 ||
+            !ledger.VerifyAudit(admin,expected[0])) return false;
+        try { ledger.ReadPaidDraft(viewer,expected[1],expected[2]); return false; }
+        catch (UnauthorizedAccessException) { }
+        try { ledger.PostPaidDraft(viewer,expected[0],expected[2],5000,2200); return false; }
+        catch (UnauthorizedAccessException) { }
+        viewer.Revoke();
+        try { ledger.ReadPaidDraft(viewer,expected[0],expected[2]); return false; }
+        catch (UnauthorizedAccessException) { }
+        return ledger.ReadJournalHistory(admin,expected[0]).Count==1;
     }
 }
