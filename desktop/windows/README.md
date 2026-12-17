@@ -106,3 +106,7 @@ Select a synthetic draft and **Prejeti avans / poravnava · QA**. Record net and
 
 ### SP04.6 – local synthetic stock movement (candidate 0.1.6)
 Use **Skladišča / LOT / serije · QA**. Record synthetic receive, transfer or issue with SKU, LOT, optional serial (one unit), warehouse and synthetic document reference. Current balances and latest 50 movements are shown. Revenue/GL and valued inventory are not affected; this is a separate quantity QA ledger, not the integrated ERP inventory. Serial reuse after issue is denied; returns, actual document attachment, full personalization and physical disconnected-device acceptance remain open. No real data.
+
+
+### SP04.7 – valued synthetic stock and document archive (candidate 0.1.7)
+Use a separate synthetic test company without previous quantity-only events. Receipt unit price in integer cents fixed per SKU/LOT/serial; new cost requires a new lot. Receipt posts 9191 debit / 9192 clearing credit; warehouse transfer has no GL effect; issue posts 9193 expense debit / 9191 credit. GL and stock and SHA256-checked generated stock-document bytes are one encrypted transaction. Document inspection uses the native UI. No import of external files, VAT, supplier invoice/settlement, production or migration of old quantity balances. No downgrade guarantee. CI target: receipt 10 at 12.50, transfer 4 and issue 1, remaining EUR 112.50, GL debit/credit totals EUR 137.50; check roles, immutable retries, value and archive restore. Physical Windows acceptance and full adaptive UX remain pending.
