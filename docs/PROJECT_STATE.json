@@ -8,14 +8,16 @@
     "percent": 45
   },
   "last_verified_business_merge": "1e314840a8ed7def0875a0c5e697f1c359fa09f7",
-  "next_issue": 382,
+  "next_issue": 411,
   "production_approval": false,
   "evidence_scope": "P10 development acceptance: verified exact PR #408 head d309367bc33d1ef854a29748f64d0e03bc4e0160 5/5 CI, 213 tests/4786 assertions + 9 focused tests; independent Windows native and WEB/mobile procurement contract previously PASS at unchanged #407 head. P09/P11/P12 external or incomplete acceptance gates open. Not live-data approval.",
-  "deployment": "Protected synthetic Hiper M main aeea05114bcc35bbf34169bb79d8d23a7bde293c; API 49920161495, web 49920161335 retry PASS, issue #382 comment 7787813041. No live-data approval; no routine quota check.",
+  "deployment": "Protected synthetic Hiper M API main 1cc2e56a393ab270dcca31f0792c729040a5842f, workflow 49928001412 stage/promote PASS; web #407 remains; #382 comment 7788758098. No new hosting changes for Windows SP04.",
   "package_status": {
     "P09": "internal evidence PASS; official EN 16931 and signature validation pending",
     "P10": "accepted_development_scope",
     "P11": "internal evidence PASS; actual provider/device contract acceptance pending",
-    "P12": "targeted internal evidence PASS; full independent accessibility/document evidence pending"
+    "P12": "targeted internal evidence PASS; full independent accessibility/document evidence pending",
+    "P13": "candidate native paid-sale receipt, no formal acceptance yet",
+    "P14": "candidate installer reinstall and recovery with persistent paid-sale journal, no formal acceptance yet"
   }
 }
