@@ -272,7 +272,64 @@ internal static class OfflineInstallerUpgradeQa
            after.Credits.Count==2 && after.Credits.Any(n=>n.JournalId==second) &&
            restored.ReadClosedThrough(recovered,company)==month &&
            Rejected(()=>restored.Post(recoveredAdmin,company,Guid.NewGuid().ToString("D"),"SYN CLOSED RESTORE",[
-              new EncryptedLedgerStore.Line("9108",100,0),new EncryptedLedgerStore.Line("9104",0,100)]));
+              new EncryptedLedgerStore.Line("9108",100,0),new EncryptedLedgerStore.Line("9104",0,100)])) && VerifyAdvance(restored,root);
+    }
+
+
+    private static bool VerifyAdvance(EncryptedLedgerStore store,string root)
+    {
+        var admin=store.Authenticate(Admin,Password);
+        if(admin is null)return false;
+        var company=store.CreateCompany(admin,"SYNTHETIC-ADVANCE");
+        const string login="qa.advance.viewer";
+        const string phrase="SYNTHETIC-ADVANCE-VIEWER-NOT-REAL-2026";
+        store.AddUser(admin,company,login,phrase,"viewer");
+        var viewer=store.Authenticate(login,phrase);
+        if(viewer is null)return false;
+        bool Denied(Action operation)
+        {try{operation();return false;}catch(UnauthorizedAccessException){return true;}}
+        bool Rejected(Action operation)
+        {try{operation();return false;}catch(InvalidOperationException){return true;}catch(ArgumentException){return true;}}
+        var id=store.SaveSyntheticOrderDraft(admin,company,Guid.NewGuid().ToString("D"),"SYN-ADV-001",2,7500);
+        if(!Denied(()=>store.ReceiveAdvance(viewer,company,id,5000,2200)) ||
+          !Rejected(()=>store.ReceiveAdvance(admin,company,id,15001,2200)))return false;
+        var received=store.ReceiveAdvance(admin,company,id,5000,2200);
+        var a=store.ReadAdvance(viewer,company,id);
+        if(a is null || a.JournalId!=received || a.Gross!=6100 || a.Vat!=1100 || a.AppliedJournalId is not null ||
+           store.ReceiveAdvance(admin,company,id,5000,2200)!=received ||
+           !Rejected(()=>store.ReceiveAdvance(admin,company,id,5001,2200)) ||
+           !Rejected(()=>store.PostPaidDraft(admin,company,id,5000,2200)) ||
+           !Rejected(()=>store.ApplyAdvance(admin,company,id)) ||
+           !Rejected(()=>store.PostCreditDraft(admin,company,id,5000,1000)))return false;
+        var invoice=store.PostCreditDraft(admin,company,id,5000,2200);
+        var payment=Guid.NewGuid().ToString("D");
+        if(!Denied(()=>store.ApplyAdvance(viewer,company,id)) ||
+           !Rejected(()=>store.PostCreditPayment(admin,company,id,payment,100)) ||
+           !Rejected(()=>store.PostCreditNote(admin,company,id,Guid.NewGuid().ToString("D"),1)))return false;
+        long Net(string code)=>store.ReadTrialBalance(viewer,company).Accounts.Single(x=>x.Account==code).NetCents;
+        if(Net("9108")!=-6100 || Net("9109")!=-5000 || Net("9106")!=-4400)return false;
+        var applied=store.ApplyAdvance(admin,company,id);
+        var interim=store.ReadCreditDraft(viewer,company,id);
+        if(interim is null || interim.JournalId!=invoice || interim.AppliedAdvance!=6100 || interim.Outstanding!=12200 ||
+           store.ApplyAdvance(admin,company,id)!=applied || Net("9108")!=-6100 ||
+           Net("9109")!=0 || Net("9106")!=-3300 ||
+           !Rejected(()=>store.PostCreditPayment(admin,company,id,payment,12201)))return false;
+        store.PostCreditPayment(admin,company,id,payment,12200);
+        var after=store.ReadCreditDraft(viewer,company,id);
+        var balance=store.ReadTrialBalance(viewer,company);
+        if(after is null || after.Paid!=12200 || after.AppliedAdvance!=6100 || after.Outstanding!=0 ||
+           !balance.Balanced || balance.DebitCents!=77100 || balance.CreditCents!=77100 ||
+           Net("9108")!=6100 || Net("9109")!=0 || Net("9104")!=0 || !store.VerifyAudit(viewer,company))return false;
+        var file=Path.Combine(root,"advance-recovery.finai");
+        PortableEncryptedLedgerBackup.Export(store,file,RecoveryPhrase);
+        var target=Path.Combine(root,"restored-advance-vault");
+        PortableEncryptedLedgerBackup.RestoreIntoNewDirectory(file,target,RecoveryPhrase);
+        using var restored=EncryptedLedgerStore.OpenExisting(target);
+        var recovered=restored.Authenticate(login,phrase);
+        if(recovered is null || !restored.VerifyRecoveryIntegrity())return false;
+        var receipt=restored.ReadCreditDraft(recovered,company,id);
+        return receipt is not null && receipt.Advance?.AppliedJournalId==applied && receipt.Outstanding==0 &&
+            restored.ReadTrialBalance(recovered,company).DebitCents==77100;
     }
 
     private static bool CheckReturnBalance(EncryptedLedgerStore ledger,EncryptedLedgerStore.Session reader,string company)
