@@ -71,6 +71,7 @@ internal sealed class SyntheticOrdersDialog : Form
     private readonly Button trialBalance = ActionButton("Bruto bilanca");
     private readonly Button journalHistory = ActionButton("Dnevnik knjiženja");
     private readonly Button paid = ActionButton("Plačana prodaja / pregled · QA");
+    private readonly Button stockButton = ActionButton("Skladišča / LOT / serije · QA");
     private readonly Button advanceButton = ActionButton("Prejeti avans / poravnava · QA");
     private readonly Button creditNote = ActionButton("Delni dobropis · QA");
     private readonly Button closePeriod = ActionButton("Zaprtje obdobja · QA");
@@ -165,7 +166,8 @@ internal sealed class SyntheticOrdersDialog : Form
         journalBar.Controls.Add(paid);
         journalBar.Controls.Add(paidReturn);
         journalBar.Controls.Add(creditSale);
-        journalBar.Controls.Add(creditNote); journalBar.Controls.Add(closePeriod); journalBar.Controls.Add(advanceButton);
+        journalBar.Controls.Add(creditNote); journalBar.Controls.Add(closePeriod); journalBar.Controls.Add(advanceButton); journalBar.Controls.Add(stockButton);
+        stockButton.Click += (_,_) => Guard(ReviewStock,"Skladiščni premik zavrnjen. Preverite količino, serijo, pravice in obdobje.");
         advanceButton.Click += (_,_) => Guard(ReviewAdvance,"Avans zavrnjen. Preverite osnutek, račun, pravice in obdobje.");
         creditNote.Click += (_,_) => Guard(ReviewCreditNote,"Dobropis zavrnjen. Preverite odprto terjatev, količino in pravice.");
         closePeriod.Click += (_,_) => Guard(ReviewPeriodClose,"Zaprtje obdobja zavrnjeno. Potrebne so skrbniške pravice.");
@@ -324,7 +326,7 @@ internal sealed class SyntheticOrdersDialog : Form
         paid.Enabled = save.Enabled;
         paidReturn.Enabled = save.Enabled;
         creditSale.Enabled = save.Enabled;
-        creditNote.Enabled = save.Enabled; closePeriod.Enabled = save.Enabled; advanceButton.Enabled=save.Enabled;
+        creditNote.Enabled = save.Enabled; closePeriod.Enabled = save.Enabled; advanceButton.Enabled=save.Enabled; stockButton.Enabled=save.Enabled;
         trialBalance.Enabled = active && companies.SelectedItem is EncryptedLedgerStore.SyntheticCompany;
         journalHistory.Enabled = trialBalance.Enabled;
         manualTransfer.Enabled = save.Enabled;
@@ -605,6 +607,56 @@ internal sealed class SyntheticOrdersDialog : Form
     }
 
 
+
+
+    private void ReviewStock()
+    {
+        var (store,auth,company)=ActiveCompany();
+        var snapshot=store.ReadStock(auth,company);
+        using var box=new Form {Text="Sintetična količinska skladiščna evidenca",Width=850,Height=690,
+            StartPosition=FormStartPosition.CenterParent,MinimizeBox=false,MaximizeBox=false};
+        var flow=new FlowLayoutPanel {Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,
+            Padding=new Padding(16),AutoScroll=true};box.Controls.Add(flow);
+        flow.Controls.Add(new Label {Width=740,Height=48,Text="Samo testne količine. Evidenca je ločena od vrednostne zaloge in glavne knjige. Dokument je referenca, ne naložena datoteka."});
+        var balance=new ListBox {Width=740,Height=135,AccessibleName="Zaloge po skladišču, LOT in seriji"};
+        foreach(var b in snapshot.Balances.Take(500))balance.Items.Add($"{b.Warehouse} · {b.Sku} · {b.Lot} · {b.Serial} · {b.Quantity} kos");
+        if(snapshot.Balances.Count==0)balance.Items.Add("Ni zaloge.");
+        if(snapshot.Balances.Count>500)balance.Items.Add("Prvih 500 vrstic (testna omejitev prikaza).");
+        flow.Controls.Add(balance);
+        var history=new ListBox {Width=740,Height=105,AccessibleName="Zadnjih 50 skladiščnih dokumentov"};
+        foreach(var m in snapshot.Moves.TakeLast(50).Reverse())history.Items.Add($"{m.Document} · {m.From} → {m.To} · {m.Sku} · {m.Lot} · {m.Serial} · {m.Quantity} kos");
+        if(snapshot.Moves.Count==0)history.Items.Add("Ni premikov.");
+        flow.Controls.Add(history);
+        var direction=new ComboBox {DropDownStyle=ComboBoxStyle.DropDownList,Width=170,AccessibleName="Vrsta premika"};
+        direction.Items.AddRange(["Prejem","Prenos","Izdaja"]);direction.SelectedIndex=0;
+        var sku=new TextBox {Text="SYN-PRODUCT-01",Width=150,MaxLength=48,AccessibleName="Sintetični artikel"};
+        var lot=new TextBox {Text="SYN-LOT-01",Width=150,MaxLength=48,AccessibleName="LOT"};
+        var serial=new TextBox {Text="-",Width=150,MaxLength=48,AccessibleName="Serijska številka ali pomišljaj"};
+        var from=new TextBox {Text="SYN-WH-A",Width=150,MaxLength=48,AccessibleName="Izvorno skladišče"};
+        var to=new TextBox {Text="SYN-WH-B",Width=150,MaxLength=48,AccessibleName="Ciljno skladišče"};
+        var quantity=new NumericUpDown {Minimum=1,Maximum=1000000,Value=1,Width=110,AccessibleName="Količina kosov"};
+        var doc=new TextBox {Text="SYN-DOC-"+Guid.NewGuid().ToString("N")[..12].ToUpperInvariant(),Width=230,MaxLength=48,AccessibleName="Referenca dokumenta"};
+        var inputs=new FlowLayoutPanel {Width=740,Height=160,AutoScroll=true,WrapContents=true};
+        inputs.Controls.Add(Labeled("Premik",direction));inputs.Controls.Add(Labeled("Artikel",sku));
+        inputs.Controls.Add(Labeled("LOT",lot));inputs.Controls.Add(Labeled("Serija ali -",serial));
+        inputs.Controls.Add(Labeled("Iz skladišča",from));inputs.Controls.Add(Labeled("V skladišče",to));
+        inputs.Controls.Add(Labeled("Količina",quantity));inputs.Controls.Add(Labeled("Dokument",doc));
+        flow.Controls.Add(inputs);
+        void DirectionChanged(){from.Enabled=direction.SelectedIndex!=0;to.Enabled=direction.SelectedIndex!=2;}
+        direction.SelectedIndexChanged+=(_,_)=>DirectionChanged();DirectionChanged();
+        var actions=new FlowLayoutPanel {Width=740,Height=55};
+        var submit=new Button {Text="Potrdi sintetični premik",Width=250,Height=42,DialogResult=DialogResult.OK};
+        var cancel=new Button {Text="Zapri",Width=110,Height=42,DialogResult=DialogResult.Cancel};
+        actions.Controls.Add(submit);actions.Controls.Add(cancel);flow.Controls.Add(actions);box.CancelButton=cancel;
+        if(ShowProtectedDialog(box)!=DialogResult.OK)return;
+        var live=ActiveCompany();
+        if(live.CompanyId!=company || live.Session!=auth || live.Store!=store)throw new UnauthorizedAccessException();
+        var move=new EncryptedLedgerStore.StockMove(Guid.NewGuid().ToString("D"),sku.Text.Trim(),lot.Text.Trim(),serial.Text.Trim(),
+            direction.SelectedIndex==0?"-":from.Text.Trim(),direction.SelectedIndex==2?"-":to.Text.Trim(),(int)quantity.Value,doc.Text.Trim());
+        store.PostStockMove(auth,company,move);
+        var after=store.ReadStock(auth,company);
+        message.Text=$"Skladiščni premik QA evidentiran. {after.Moves.Count} premikov, {after.Balances.Count} odprtih količinskih postavk.";
+    }
 
     private void ReviewAdvance()
     {
