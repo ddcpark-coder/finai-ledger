@@ -30,10 +30,10 @@
       ],
       "acceptance": "MASTER_PLAN_V4.md phase 3; native standalone encrypted business engine, exact totals, role isolation, clean offline install, wrong key and portable restore",
       "remaining": {
-        "P13": "SP04.2 return and SP04.3 credit invoice/settlement PASS. SP04.4 partial quantity credits against unpaid balance (no cash refunds), cumulative VAT rounding, immutable UTC close candidate. Advances, broader stock/LOT/document flows and independent offline acceptance remain.",
-        "P14": "SP04.3 exact 0.1.2→0.1.3 upgrade PASS. New 0.1.4 candidate; physical disconnected device remains required, unsigned distribution only."
+        "P13": "SP04.4 partial credits and period close PASS. SP04.5 synthetic single draft-linked advance (net plus explicit test VAT), allocation before further payments or credits, candidate. Multiple advances/refunds, stock/LOT/document flows and independent offline acceptance remain.",
+        "P14": "SP04.4 exact 0.1.3→0.1.4 upgrade PASS; candidate 0.1.5; physical disconnected device and downgrade QA pending."
       },
-      "next": "Verify SP04.4 exact head; continue advances, wider inventory/LOT and document workflows and independently feasible Mobile P15–16. No formal acceptance without evidence."
+      "next": "Verify SP04.5 exact head; continue wider inventory/LOT and documents, Mobile P15–16 independently. No formal acceptance without evidence."
     }
   ]
 }
