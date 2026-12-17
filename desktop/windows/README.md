@@ -103,3 +103,6 @@ Select an existing synthetic credit invoice, choose **Delni dobropis · QA**, co
 
 ### SP04.5 – single pre-invoice advance (candidate 0.1.5)
 Select a synthetic draft and **Prejeti avans / poravnava · QA**. Record net and test VAT; then issue the credit invoice with the same rate and allocate the entire advance. Application does not move cash; only remaining receivable can be paid. Before allocation further payments/credits are blocked. No actual bank operation, advance invoice issuance, multiple advances, refund, tax certification, downgrade or full responsive personalization claim. QA only.
+
+### SP04.6 – local synthetic stock movement (candidate 0.1.6)
+Use **Skladišča / LOT / serije · QA**. Record synthetic receive, transfer or issue with SKU, LOT, optional serial (one unit), warehouse and synthetic document reference. Current balances and latest 50 movements are shown. Revenue/GL and valued inventory are not affected; this is a separate quantity QA ledger, not the integrated ERP inventory. Serial reuse after issue is denied; returns, actual document attachment, full personalization and physical disconnected-device acceptance remain open. No real data.
