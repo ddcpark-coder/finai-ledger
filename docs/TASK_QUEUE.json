@@ -30,10 +30,10 @@
       ],
       "acceptance": "MASTER_PLAN_V4.md phase 3; native standalone encrypted business engine, exact totals, role isolation, clean offline install, wrong key and portable restore",
       "remaining": {
-        "P13": "Candidate: verified read-only sealed paid-sale receipt and protected UI; extend persistent local engine beyond paid sale after native CI.",
-        "P14": "Candidate installer reinstall with journal + viewer rights and wrong recovery phrase; actual clean disconnected Windows device, prior-version upgrade and signed release remain pending."
+        "P13": "SP04.1 receipt and encrypted native paid sale verified (5/5 CI); SP04.2 full paid customer return candidate with linked sealed journal, exact inventory/cash/tax and restored audit. Broader standalone engine, partial settlements and clean-device evidence remain.",
+        "P14": "SP04.1 same-version reinstall PASS. SP04.2 actual 0.1.1 -> 0.1.2 upgrade candidate with pinned previous artifact/hash (or pinned source rebuild), version and EXE hash gates. Physical disconnected device and signed distribution remain explicit."
       },
-      "next": "Verify exact candidate native/installer CI; merge after PASS; then extend offline business engine and prior-version upgrade evidence."
+      "next": "Verify exact SP04.2 CI, then review P13/P14 remaining clean-device/broader engine gates. Follow FINAI_TEST_ACTIVE_ROADMAP_V4.md."
     }
   ]
 }
