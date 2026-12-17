@@ -8,8 +8,8 @@ namespace EIntegrator.Desktop;
 
 /// <summary>
 /// Test-only installed EXE entrypoint. First install seeds an encrypted SQLite3MC
-/// ledger in disposable GitHub runner storage, then an identical Inno Setup
-/// reinstall MUST preserve the same ledger, company and portable recovery.
+/// ledger in disposable GitHub runner storage, then an Inno Setup
+/// version upgrade MUST preserve the same ledger, company and portable recovery.
 /// Never accepts an arbitrary filesystem path and never runs outside CI.
 /// </summary>
 internal static class OfflineInstallerUpgradeQa
@@ -114,8 +114,39 @@ internal static class OfflineInstallerUpgradeQa
         var recoveredAdmin = opened.Authenticate(Admin, Password);
         if (recoveredAdmin is null || !opened.VerifyRecoveryIntegrity()) return false;
         var recovered = opened.ListSyntheticOrderDrafts(recoveredAdmin, expected[0]);
-        return recovered.Count == 1 && recovered[0].DraftId == expected[2] &&
-            CheckPaidSale(opened, recoveredAdmin, expected);
+        if (recovered.Count != 1 || recovered[0].DraftId != expected[2] ||
+            !CheckPaidSale(opened, recoveredAdmin, expected)) return false;
+        // Test a new customer return on the restored copy, preserving the original sale and archive.
+        var viewer=opened.Authenticate(Viewer,ViewerPassword);
+        if (viewer is null || opened.ReadPaidReturn(viewer,expected[0],expected[2]) is not null) return false;
+        try { opened.PostPaidReturn(viewer,expected[0],expected[2]); return false; }
+        catch(UnauthorizedAccessException) { }
+        try { opened.ReadPaidReturn(viewer,expected[1],expected[2]); return false; }
+        catch(UnauthorizedAccessException) { }
+        var returned=opened.PostPaidReturn(recoveredAdmin,expected[0],expected[2]);
+        if (opened.PostPaidReturn(recoveredAdmin,expected[0],expected[2])!=returned || returned==expected[4] ||
+            opened.ReadPaidReturn(viewer,expected[0],expected[2])!=returned ||
+            opened.ReadPaidDraft(viewer,expected[0],expected[2])?.JournalId!=expected[4] ||
+            !CheckReturnBalance(opened,viewer,expected[0])) return false;
+        var returnBackup=Path.Combine(root,"return-recovery.finai");
+        PortableEncryptedLedgerBackup.Export(opened,returnBackup,RecoveryPhrase);
+        var returnRoot=Path.Combine(root,"restored-return-vault");
+        PortableEncryptedLedgerBackup.RestoreIntoNewDirectory(returnBackup,returnRoot,RecoveryPhrase);
+        using var reopened=EncryptedLedgerStore.OpenExisting(returnRoot);
+        var reader=reopened.Authenticate(Viewer,ViewerPassword);
+        return reader is not null && reopened.VerifyRecoveryIntegrity() &&
+            reopened.ReadPaidReturn(reader,expected[0],expected[2])==returned &&
+            CheckReturnBalance(reopened,reader,expected[0]);
+    }
+
+    private static bool CheckReturnBalance(EncryptedLedgerStore ledger,EncryptedLedgerStore.Session reader,string company)
+    {
+        var balance=ledger.ReadTrialBalance(reader,company);
+        long Net(string code)=>balance.Accounts.Single(x=>x.Account==code).NetCents;
+        return balance.Balanced && balance.DebitCents==117600 && balance.CreditCents==117600 &&
+            Net("9101")==10000 && Net("9108")==-12200 && Net("9103")==2200 &&
+            Net("9102")==0 && Net("9104")==0 && Net("9105")==0 && Net("9106")==0 && Net("9107")==0 &&
+            ledger.ReadJournalHistory(reader,company).Count==2 && ledger.VerifyAudit(reader,company);
     }
 
     private static bool CheckPaidSale(EncryptedLedgerStore ledger, EncryptedLedgerStore.Session admin, string[] expected)
