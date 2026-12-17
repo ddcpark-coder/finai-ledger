@@ -136,7 +136,76 @@ internal static class OfflineInstallerUpgradeQa
         var reader=reopened.Authenticate(Viewer,ViewerPassword);
         return reader is not null && reopened.VerifyRecoveryIntegrity() &&
             reopened.ReadPaidReturn(reader,expected[0],expected[2])==returned &&
-            CheckReturnBalance(reopened,reader,expected[0]);
+            CheckReturnBalance(reopened,reader,expected[0]) && VerifyCreditReceivable(reopened,root,expected[1]);
+    }
+
+
+    private static bool VerifyCreditReceivable(EncryptedLedgerStore store,string root,string company)
+    {
+        var admin=store.Authenticate(Admin,Password);
+        var foreign=store.Authenticate(Viewer,ViewerPassword);
+        if(admin is null || foreign is null) return false;
+        const string login="qa.credit.viewer";
+        const string phrase="SYNTHETIC-CREDIT-VIEWER-NOT-REAL-2026";
+        store.AddUser(admin,company,login,phrase,"viewer");
+        var viewer=store.Authenticate(login,phrase);
+        if(viewer is null) return false;
+        var id=store.SaveSyntheticOrderDraft(admin,company,Guid.NewGuid().ToString("D"),"SYN-CREDIT-001",2,7500);
+        bool Denied(Action operation)
+        {
+            try { operation(); return false; }
+            catch(UnauthorizedAccessException) { return true; }
+        }
+        bool Rejected(Action operation)
+        {
+            try { operation(); return false; }
+            catch(InvalidOperationException) { return true; }
+            catch(ArgumentOutOfRangeException) { return true; }
+            catch(Microsoft.Data.Sqlite.SqliteException e) when(e.SqliteErrorCode==19) { return true; }
+            catch(InvalidDataException) { return true; }
+        }
+        bool Balances(long outstanding,long bank,long turnover)
+        {
+            var b=store.ReadTrialBalance(viewer,company);
+            long Net(string code)=>b.Accounts.Single(x=>x.Account==code).NetCents;
+            return b.Balanced && b.DebitCents==turnover && b.CreditCents==turnover &&
+                Net("9104")==outstanding && Net("9108")==bank && Net("9101")==0 &&
+                Net("9105")==-15000 && Net("9106")==-3300 && Net("9103")==2200;
+        }
+        if(!Denied(()=>store.PostCreditDraft(viewer,company,id,5000,2200)) ||
+           !Denied(()=>store.ReadCreditDraft(foreign,company,id))) return false;
+        var invoice=store.PostCreditDraft(admin,company,id,5000,2200);
+        if(store.PostCreditDraft(admin,company,id,5000,2200)!=invoice ||
+           !Rejected(()=>store.PostCreditDraft(admin,company,id,5001,2200)) ||
+           !Rejected(()=>store.PostPaidDraft(admin,company,id,5000,2200)) ||
+           !Balances(18300,-12200,52700)) return false;
+        var ref1=Guid.NewGuid().ToString("D");
+        if(!Denied(()=>store.PostCreditPayment(viewer,company,id,ref1,6000)) ||
+           !Denied(()=>store.PostCreditPayment(foreign,company,id,ref1,6000)) ||
+           !Rejected(()=>store.PostCreditPayment(admin,company,id,ref1,0))) return false;
+        var first=store.PostCreditPayment(admin,company,id,ref1,6000);
+        if(store.PostCreditPayment(admin,company,id,ref1,6000)!=first ||
+           !Rejected(()=>store.PostCreditPayment(admin,company,id,ref1,6001)) ||
+           !Rejected(()=>store.PostCreditPayment(admin,company,id,Guid.NewGuid().ToString("D"),12301)) ||
+           !Balances(12300,-6200,58700)) return false;
+        var ref2=Guid.NewGuid().ToString("D");
+        var final=store.PostCreditPayment(admin,company,id,ref2,12300);
+        var receipt=store.ReadCreditDraft(viewer,company,id);
+        if(receipt is null || receipt.JournalId!=invoice || receipt.Outstanding!=0 || receipt.Paid!=18300 ||
+           receipt.Payments.Count!=2 || !Balances(0,6100,71000) ||
+           !Rejected(()=>store.PostCreditPayment(admin,company,id,Guid.NewGuid().ToString("D"),1)) ||
+           store.ReadJournalHistory(viewer,company).Count!=3 || !store.VerifyAudit(viewer,company)) return false;
+        var backup=Path.Combine(root,"credit-recovery.finai");
+        PortableEncryptedLedgerBackup.Export(store,backup,RecoveryPhrase);
+        var destination=Path.Combine(root,"restored-credit-vault");
+        PortableEncryptedLedgerBackup.RestoreIntoNewDirectory(backup,destination,RecoveryPhrase);
+        using var restored=EncryptedLedgerStore.OpenExisting(destination);
+        var recovered=restored.Authenticate(login,phrase);
+        if(recovered is null || !restored.VerifyRecoveryIntegrity()) return false;
+        var after=restored.ReadCreditDraft(recovered,company,id);
+        return after is not null && after.JournalId==invoice && after.Outstanding==0 &&
+            after.Payments.Count==2 && after.Payments.Any(p=>p.JournalId==final) &&
+            restored.ReadTrialBalance(recovered,company).DebitCents==71000;
     }
 
     private static bool CheckReturnBalance(EncryptedLedgerStore ledger,EncryptedLedgerStore.Session reader,string company)
