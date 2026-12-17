@@ -71,6 +71,7 @@ internal sealed class SyntheticOrdersDialog : Form
     private readonly Button trialBalance = ActionButton("Bruto bilanca");
     private readonly Button journalHistory = ActionButton("Dnevnik knjiženja");
     private readonly Button paid = ActionButton("Plačana prodaja / pregled · QA");
+    private readonly Button creditSale = ActionButton("Odloženo plačilo / poravnava · QA");
     private readonly Button paidReturn = ActionButton("Vračilo prodaje / pregled · QA");
     private readonly List<string> draftIds = new();
     private readonly Button manualTransfer = ActionButton("Izvozi demo dogodek");
@@ -160,6 +161,8 @@ internal sealed class SyntheticOrdersDialog : Form
         journalBar.Controls.Add(manualTransfer);
         journalBar.Controls.Add(paid);
         journalBar.Controls.Add(paidReturn);
+        journalBar.Controls.Add(creditSale);
+        creditSale.Click += (_,_) => Guard(ReviewCreditOrder,"Terjatve ni mogoče obdelati. Preverite pravice, saldo in izbrani osnutek.");
         paidReturn.Click += (_,_) => Guard(ReturnPaidOrder,"Vračilo ni bilo izvedeno. Preverite pravice in izvorno prodajo.");
         paid.Click += (_,_) => Guard(PostPaidOrder,"Preverite izbrani osnutek, pravice in predhodno knjižbo.");
 
@@ -313,6 +316,7 @@ internal sealed class SyntheticOrdersDialog : Form
         reviewJournal.Enabled = save.Enabled;
         paid.Enabled = save.Enabled;
         paidReturn.Enabled = save.Enabled;
+        creditSale.Enabled = save.Enabled;
         trialBalance.Enabled = active && companies.SelectedItem is EncryptedLedgerStore.SyntheticCompany;
         journalHistory.Enabled = trialBalance.Enabled;
         manualTransfer.Enabled = save.Enabled;
@@ -472,6 +476,11 @@ internal sealed class SyntheticOrdersDialog : Form
         }
         string id = draftIds[orders.SelectedIndex];
         var draft = store.ListSyntheticOrderDrafts(auth,company).Single(d=>d.DraftId==id);
+        if (store.ReadCreditDraft(auth,company,id) is not null)
+        {
+            message.Text="Račun je že knjižen na odloženo plačilo. Uporabite pregled poravnave.";
+            return;
+        }
         if (store.ReadPaidDraft(auth,company,id) is { } existing)
         {
             ShowPaidReceipt(store,auth,company,existing);
@@ -510,6 +519,79 @@ internal sealed class SyntheticOrdersDialog : Form
         var receipt=store.ReadPaidDraft(auth,company,id);
         if (receipt is null || receipt.JournalId!=journal) throw new InvalidDataException("Missing sealed receipt");
         ShowPaidReceipt(store,auth,company,receipt);
+    }
+
+
+    private void ReviewCreditOrder()
+    {
+        var (store,auth,company)=ActiveCompany();
+        if(orders.SelectedIndex<0 || orders.SelectedIndex>=draftIds.Count)
+            throw new InvalidOperationException("Select order");
+        var id=draftIds[orders.SelectedIndex];
+        var draft=store.ListSyntheticOrderDrafts(auth,company).Single(d=>d.DraftId==id);
+        var invoice=store.ReadCreditDraft(auth,company,id);
+        void CheckContext()
+        {
+            var live=ActiveCompany();
+            if(live.CompanyId!=company || live.Session!=auth || live.Store!=store)
+                throw new UnauthorizedAccessException("Local context changed");
+        }
+        if(invoice is null)
+        {
+            if(store.ReadPaidDraft(auth,company,id) is not null)
+            {
+                message.Text="Račun je že knjižen kot plačana prodaja.";
+                return;
+            }
+            using var confirm=new Form { Text="Lokalni račun na odloženo plačilo · QA",Width=585,Height=335,
+                StartPosition=FormStartPosition.CenterParent,MinimizeBox=false,MaximizeBox=false };
+            var flow=new FlowLayoutPanel { Dock=DockStyle.Fill,Padding=new Padding(16),AutoScroll=true };
+            confirm.Controls.Add(flow);
+            flow.Controls.Add(new Label { Width=505,Height=64,Text=$"{draft.Sku} · {draft.Quantity} kos. Nabava in plačilo dobavitelju; prodaja kupcu ustvari terjatev. Samo sintetična evidenca." });
+            var cost=new NumericUpDown { Minimum=1,Maximum=10000000,Value=5000,Width=150,AccessibleName="Nabavna cena (centi)" };
+            var rate=new NumericUpDown { Minimum=0,Maximum=100,Value=22,DecimalPlaces=2,Width=150,AccessibleName="Testna stopnja DDV" };
+            flow.Controls.Add(Labeled("Nabavna cena (centi)",cost)); flow.Controls.Add(Labeled("Testni DDV (%)",rate));
+            var summary=new Label { Width=505,Height=55 };
+            var submit=new Button { Text="Potrdi račun QA",Width=180,Height=42,DialogResult=DialogResult.OK };
+            var cancel=new Button { Text="Prekliči",Width=110,Height=42,DialogResult=DialogResult.Cancel };
+            flow.Controls.Add(summary); flow.Controls.Add(submit); flow.Controls.Add(cancel);
+            confirm.CancelButton=cancel;
+            void Preview()
+            {
+                try
+                {
+                    var sale=EncryptedLedgerStore.CalculatePaidSale(draft.Quantity,(long)cost.Value,draft.UnitPriceCents,(int)(rate.Value*100m));
+                    summary.Text=$"Terjatev {(sale.Revenue+sale.OutputTax)/100m:N2} EUR · plačilo dobavitelju {(sale.Cost+sale.InputTax)/100m:N2} EUR.";
+                    submit.Enabled=true;
+                }
+                catch(ArgumentOutOfRangeException) { summary.Text="Presežena omejitev dokumenta."; submit.Enabled=false; }
+            }
+            cost.ValueChanged+=(_,_)=>Preview();rate.ValueChanged+=(_,_)=>Preview();Preview();
+            if(ShowProtectedDialog(confirm)!=DialogResult.OK) return;
+            CheckContext();
+            store.PostCreditDraft(auth,company,id,(long)cost.Value,(int)(rate.Value*100m));
+            invoice=store.ReadCreditDraft(auth,company,id) ?? throw new InvalidDataException("Missing invoice");
+        }
+        using var box=new Form {Text="Terjatev in prejeta plačila · QA",Width=610,Height=415,
+            StartPosition=FormStartPosition.CenterParent,MinimizeBox=false,MaximizeBox=false};
+        var panel=new FlowLayoutPanel { Dock=DockStyle.Fill,Padding=new Padding(16),AutoScroll=true };
+        box.Controls.Add(panel);
+        panel.Controls.Add(new Label { Width=530,Height=65,Text=$"Račun {invoice.Gross/100m:N2} EUR · prejeto {invoice.Paid/100m:N2} EUR · odprto {invoice.Outstanding/100m:N2} EUR. Brez bančnih transakcij." });
+        var history=new ListBox { Width=525,Height=145,AccessibleName="Zgodovina sintetičnih poravnav" };
+        foreach(var payment in invoice.Payments) history.Items.Add($"{payment.Cents/100m:N2} EUR · {payment.Reference}");
+        if(invoice.Payments.Count==0) history.Items.Add("Ni knjiženih plačil.");
+        panel.Controls.Add(history);
+        var cents=new NumericUpDown { Minimum=0,Maximum=invoice.Outstanding,Value=invoice.Outstanding,Width=150,AccessibleName="Znesek poravnave v centih" };
+        panel.Controls.Add(Labeled("Prejeto plačilo (centi)",cents));
+        var pay=new Button { Text="Potrdi lokalno poravnavo",Width=220,Height=42,DialogResult=DialogResult.OK,Enabled=invoice.Outstanding>0 };
+        cents.ValueChanged+=(_,_)=>pay.Enabled=cents.Value>0;
+        var close=new Button { Text="Zapri",Width=110,Height=42,DialogResult=DialogResult.Cancel };
+        panel.Controls.Add(pay);panel.Controls.Add(close);box.CancelButton=close;
+        if(ShowProtectedDialog(box)!=DialogResult.OK) return;
+        CheckContext();
+        store.PostCreditPayment(auth,company,id,Guid.NewGuid().ToString("D"),(long)cents.Value);
+        var updated=store.ReadCreditDraft(auth,company,id) ?? throw new InvalidDataException("Missing receipt");
+        message.Text=$"Poravnava QA knjižena. Prejeto {updated.Paid/100m:N2} EUR · odprto {updated.Outstanding/100m:N2} EUR.";
     }
 
     private void ReturnPaidOrder()
