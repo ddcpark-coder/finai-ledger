@@ -30,10 +30,10 @@
       ],
       "acceptance": "MASTER_PLAN_V4.md phase 3; native standalone encrypted business engine, exact totals, role isolation, clean offline install, wrong key and portable restore",
       "remaining": {
-        "P13": "SP04.1 receipt and encrypted native paid sale verified (5/5 CI); SP04.2 full paid customer return candidate with linked sealed journal, exact inventory/cash/tax and restored audit. Broader standalone engine, partial settlements and clean-device evidence remain.",
-        "P14": "SP04.1 same-version reinstall PASS. SP04.2 actual 0.1.1 -> 0.1.2 upgrade candidate with pinned previous artifact/hash (or pinned source rebuild), version and EXE hash gates. Physical disconnected device and signed distribution remain explicit."
+        "P13": "SP04.2 full paid return PASS. SP04.3 candidate credit invoice, guarded partial/final settlement, overpayment denial, portable restore. Further independent native workflows (advances, partial credits, period close, inventory/LOT, documents) remain.",
+        "P14": "SP04.2 exact original 0.1.1 → 0.1.2 upgrade PASS. New 0.1.3 upgrade candidate; physical disconnected device remains required, unsigned distribution only."
       },
-      "next": "Verify exact SP04.2 CI, then review P13/P14 remaining clean-device/broader engine gates. Follow FINAI_TEST_ACTIVE_ROADMAP_V4.md."
+      "next": "Verify SP04.3 exact head; continue remaining native gates and independently feasible Mobile P15–P16 per roadmap. Do not mark accepted without evidence."
     }
   ]
 }
