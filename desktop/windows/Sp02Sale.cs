@@ -192,12 +192,18 @@ internal sealed partial class EncryptedLedgerStore
     // account. Settlement is append-only, integer cents and scoped to invoice.
     private readonly object receivableGate = new();
     internal sealed record CreditPayment(string Reference, string JournalId, long Cents);
+    internal sealed record CreditNote(string Reference,string JournalId,int Units,long Net,long Vat,long Cost)
+    {
+        public long Gross => checked(Net+Vat);
+    }
     internal sealed record CreditReceipt(string JournalId, long UnitCostCents, int RateBps,
-        PaidSale Sale, IReadOnlyList<CreditPayment> Payments)
+        PaidSale Sale, IReadOnlyList<CreditPayment> Payments,int TotalUnits,IReadOnlyList<CreditNote> Credits)
     {
         public long Gross => checked(Sale.Revenue + Sale.OutputTax);
         public long Paid => Payments.Sum(p=>p.Cents);
-        public long Outstanding => checked(Gross-Paid);
+        public int ReturnedUnits => Credits.Sum(c=>c.Units);
+        public long Credited => Credits.Sum(c=>c.Gross);
+        public long Outstanding => checked(Gross-Paid-Credited);
     }
 
     private static IReadOnlyList<Line> CreditEntries(PaidSale sale)
@@ -213,6 +219,55 @@ internal sealed partial class EncryptedLedgerStore
     private static string SettlementKey(string draftId,string reference) =>
         new Guid(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
             "finai.synthetic.settlement.v1:"+ValidateUuid(draftId)+":"+ValidateUuid(reference))).AsSpan(0,16)).ToString("D");
+
+
+    private static string CreditNoteKey(string draftId,string reference) =>
+        new Guid(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            "finai.synthetic.creditnote.v1:"+ValidateUuid(draftId)+":"+ValidateUuid(reference))).AsSpan(0,16)).ToString("D");
+
+    // Cumulative VAT rounding guarantees that returning the final unit reverses
+    // exactly the original VAT, even where individual units round differently.
+    internal static CreditNote CalculateCreditNote(CreditReceipt invoice,int units)
+    {
+        int prior=invoice.ReturnedUnits;
+        if(units<=0 || units>invoice.TotalUnits-prior) throw new ArgumentOutOfRangeException(nameof(units));
+        checked
+        {
+            long price=invoice.Sale.Revenue/invoice.TotalUnits;
+            long VatAt(int count)=>(price*count*invoice.RateBps+5000)/10000;
+            return new CreditNote("","",units,price*units,VatAt(prior+units)-VatAt(prior),invoice.UnitCostCents*units);
+        }
+    }
+
+    private static IReadOnlyList<Line> NoteEntries(CreditNote note)
+    {
+        var lines=new List<Line> { new("9105",note.Net,0),new("9104",0,note.Net) };
+        if(note.Vat>0) { lines.Add(new("9106",note.Vat,0)); lines.Add(new("9104",0,note.Vat)); }
+        lines.Add(new("9101",note.Cost,0)); lines.Add(new("9107",0,note.Cost));
+        CheckLines(lines);
+        return lines;
+    }
+
+    internal string PostCreditNote(Session session,string company,string draftId,string reference,int units)
+    {
+        company=ValidateUuid(company); draftId=ValidateUuid(draftId); reference=ValidateUuid(reference);
+        lock(receivableGate)
+        {
+            using(var db=OpenDb()) RequireRole(db,session,company,write:true);
+            var invoice=ReadCreditDraft(session,company,draftId) ?? throw new InvalidOperationException("No credit invoice");
+            var previous=invoice.Credits.SingleOrDefault(c=>c.Reference==reference);
+            if(previous is not null)
+            {
+                if(previous.Units!=units) throw new InvalidOperationException("Conflicting credit note retry");
+                return previous.JournalId;
+            }
+            var note=CalculateCreditNote(invoice,units);
+            if(note.Gross>invoice.Outstanding)
+                throw new InvalidOperationException("Credit exceeds outstanding receivable; cash refunds not supported here");
+            return Post(session,company,CreditNoteKey(draftId,reference),
+                FormattableString.Invariant($"SP04N {draftId} {reference} {invoice.ReturnedUnits} {units}"),NoteEntries(note));
+        }
+    }
 
     internal CreditReceipt? ReadCreditDraft(Session session,string company,string draftId)
     {
@@ -264,7 +319,31 @@ internal sealed partial class EncryptedLedgerStore
             foreach(var payment in payments)
                 if(!Lines(session,company,payment.JournalId).SequenceEqual(SettlementEntries(payment.Cents)))
                     throw new InvalidDataException("Settlement lines changed");
-            var receipt=new CreditReceipt(id,cost,rate,sale,payments.AsReadOnly());
+            var notes=new List<CreditNote>();
+            var receipt=new CreditReceipt(id,cost,rate,sale,payments.AsReadOnly(),draft.Quantity,notes.AsReadOnly());
+            var notePrefix=$"SP04N {draftId} ";
+            var rawNotes=new List<(string Journal,string Key,string Memo,long Sealed)>();
+            using(var cmd=db.CreateCommand())
+            {
+                cmd.CommandText="SELECT journal_id,idempotency_key,memo,sealed FROM journals WHERE company_id=$c AND substr(memo,1,length($p))=$p ORDER BY rowid";
+                cmd.Parameters.AddWithValue("$c",company); cmd.Parameters.AddWithValue("$p",notePrefix);
+                using var reader=cmd.ExecuteReader();
+                while(reader.Read()) rawNotes.Add((reader.GetString(0),reader.GetString(1),reader.GetString(2),reader.GetInt64(3)));
+            }
+            foreach(var raw in rawNotes)
+            {
+                var fields=raw.Memo.Split(' ');
+                if(fields.Length!=5 || !Guid.TryParseExact(fields[2],"D",out var reference) ||
+                   !int.TryParse(fields[3],System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out var prior) ||
+                   !int.TryParse(fields[4],System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out var units) ||
+                   prior!=receipt.ReturnedUnits || raw.Sealed!=1 || raw.Key!=CreditNoteKey(draftId,reference.ToString("D")) ||
+                   raw.Memo!=FormattableString.Invariant($"SP04N {draftId} {reference:D} {prior} {units}"))
+                    throw new InvalidDataException("Credit note evidence changed");
+                var note=CalculateCreditNote(receipt,units) with {Reference=reference.ToString("D"),JournalId=raw.Journal};
+                if(!Lines(session,company,raw.Journal).SequenceEqual(NoteEntries(note)))
+                    throw new InvalidDataException("Credit note lines changed");
+                notes.Add(note);
+            }
             if(receipt.Outstanding<0) throw new InvalidDataException("Overpaid synthetic invoice");
             return receipt;
         }
