@@ -78,6 +78,16 @@ internal sealed partial class EncryptedLedgerStore
 
     internal string PostPaidDraft(Session session, string company, string draftId, long cost, int rate)
     {
+        lock(receivableGate)
+        {
+            if(ReadAdvance(session,company,draftId) is not null)
+                throw new InvalidOperationException("Advance requires credit invoice and allocation");
+            return PostPaidDraftCore(session,company,draftId,cost,rate);
+        }
+    }
+
+    private string PostPaidDraftCore(Session session, string company, string draftId, long cost, int rate)
+    {
         company = ValidateUuid(company);
         draftId = ValidateUuid(draftId);
         var draft = ListSyntheticOrderDrafts(session,company).Single(d=>d.DraftId==draftId);
@@ -197,13 +207,122 @@ internal sealed partial class EncryptedLedgerStore
         public long Gross => checked(Net+Vat);
     }
     internal sealed record CreditReceipt(string JournalId, long UnitCostCents, int RateBps,
-        PaidSale Sale, IReadOnlyList<CreditPayment> Payments,int TotalUnits,IReadOnlyList<CreditNote> Credits)
+        PaidSale Sale, IReadOnlyList<CreditPayment> Payments,int TotalUnits,IReadOnlyList<CreditNote> Credits,AdvanceReceipt? Advance)
     {
         public long Gross => checked(Sale.Revenue + Sale.OutputTax);
         public long Paid => Payments.Sum(p=>p.Cents);
         public int ReturnedUnits => Credits.Sum(c=>c.Units);
         public long Credited => Credits.Sum(c=>c.Gross);
-        public long Outstanding => checked(Gross-Paid-Credited);
+        public long AppliedAdvance => Advance?.AppliedJournalId is not null ? Advance.Gross : 0;
+        public long Outstanding => checked(Gross-Paid-Credited-AppliedAdvance);
+    }
+
+
+    internal sealed record AdvanceReceipt(string JournalId,long Net,long Vat,int RateBps,string? AppliedJournalId)
+    {
+        public long Gross => checked(Net+Vat);
+    }
+    private static string AdvanceKey(string draftId,bool apply) =>
+        new Guid(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            (apply?"finai.synthetic.advance.apply.v1:":"finai.synthetic.advance.receive.v1:")+ValidateUuid(draftId))).AsSpan(0,16)).ToString("D");
+
+    private (string Id,string Memo)? FindSealed(Session session,string company,string key)
+    {
+        using var db=OpenDb(); RequireRole(db,session,company,write:false);
+        using var cmd=db.CreateCommand();
+        cmd.CommandText="SELECT journal_id,memo,sealed FROM journals WHERE company_id=$c AND idempotency_key=$k";
+        cmd.Parameters.AddWithValue("$c",company);cmd.Parameters.AddWithValue("$k",key);
+        using var reader=cmd.ExecuteReader();
+        if(!reader.Read())return null;
+        if(reader.GetInt64(2)!=1)throw new InvalidDataException("Unsealed advance evidence");
+        return (reader.GetString(0),reader.GetString(1));
+    }
+
+    private static IReadOnlyList<Line> AdvanceLines(AdvanceReceipt a,bool apply)
+    {
+        var lines=new List<Line> {apply?new("9109",a.Net,0):new("9109",0,a.Net)};
+        if(a.Vat>0)lines.Add(apply?new("9106",a.Vat,0):new("9106",0,a.Vat));
+        lines.Add(apply?new("9104",0,a.Gross):new("9108",a.Gross,0));
+        CheckLines(lines);return lines;
+    }
+
+    internal AdvanceReceipt? ReadAdvance(Session session,string company,string draftId)
+    {
+        company=ValidateUuid(company);draftId=ValidateUuid(draftId);
+        lock(receivableGate)
+        {
+            var draft=ListSyntheticOrderDrafts(session,company).Single(d=>d.DraftId==draftId);
+            var entry=FindSealed(session,company,AdvanceKey(draftId,false));
+            if(entry is null)return null;
+            var fields=entry.Value.Memo.Split(' ');
+            if(fields.Length!=4 || fields[0]!="SP04A" || fields[1]!=draftId ||
+                !long.TryParse(fields[2],System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out var net) ||
+                !int.TryParse(fields[3],System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out var rate) ||
+                net<=0 || net>draft.TotalCents || net>1000000000 || rate is <0 or >10000 ||
+                entry.Value.Memo!=FormattableString.Invariant($"SP04A {draftId} {net} {rate}"))
+                throw new InvalidDataException("Invalid advance evidence");
+            var a=new AdvanceReceipt(entry.Value.Id,net,checked((net*rate+5000)/10000),rate,null);
+            if(!Lines(session,company,a.JournalId).SequenceEqual(AdvanceLines(a,false)) || !VerifyAudit(session,company))
+                throw new InvalidDataException("Advance evidence changed");
+            var applied=FindSealed(session,company,AdvanceKey(draftId,true));
+            if(applied is null)return a;
+            var invoice=FindSealed(session,company,draftId);
+            if(invoice is null || !invoice.Value.Memo.StartsWith("SP04C ",StringComparison.Ordinal) ||
+               applied.Value.Memo!=$"SP04U {draftId} {a.JournalId} {invoice.Value.Id}" ||
+               !Lines(session,company,applied.Value.Id).SequenceEqual(AdvanceLines(a,true)))
+                throw new InvalidDataException("Advance allocation evidence changed");
+            return a with {AppliedJournalId=applied.Value.Id};
+        }
+    }
+
+    internal string ReceiveAdvance(Session session,string company,string draftId,long net,int rate)
+    {
+        company=ValidateUuid(company);draftId=ValidateUuid(draftId);
+        lock(receivableGate)
+        {
+            using(var db=OpenDb())RequireRole(db,session,company,write:true);
+            var draft=ListSyntheticOrderDrafts(session,company).Single(d=>d.DraftId==draftId);
+            var prior=ReadAdvance(session,company,draftId);
+            if(prior is not null)
+            {
+                if(prior.Net!=net || prior.RateBps!=rate)throw new InvalidOperationException("Conflicting advance retry");
+                return prior.JournalId;
+            }
+            if(net<=0 || net>draft.TotalCents || net>1000000000 || rate is <0 or >10000)
+                throw new ArgumentOutOfRangeException(nameof(net));
+            if(FindSealed(session,company,draftId) is not null)throw new InvalidOperationException("Invoice already exists");
+            var a=new AdvanceReceipt("",net,checked((net*rate+5000)/10000),rate,null);
+            var lines=AdvanceLines(a,false);
+            using(var db=OpenDb())
+            {
+                RequireRole(db,session,company,write:true);
+                using var tx=db.BeginTransaction();
+                foreach(var code in lines.Select(l=>l.Account).Distinct())
+                {
+                    using var cmd=db.CreateCommand();cmd.Transaction=tx;
+                    cmd.CommandText="INSERT OR IGNORE INTO accounts(company_id,code) VALUES($c,$a)";
+                    cmd.Parameters.AddWithValue("$c",company);cmd.Parameters.AddWithValue("$a",code);cmd.ExecuteNonQuery();
+                }
+                tx.Commit();
+            }
+            return Post(session,company,AdvanceKey(draftId,false),
+                FormattableString.Invariant($"SP04A {draftId} {net} {rate}"),lines);
+        }
+    }
+
+    internal string ApplyAdvance(Session session,string company,string draftId)
+    {
+        company=ValidateUuid(company);draftId=ValidateUuid(draftId);
+        lock(receivableGate)
+        {
+            using(var db=OpenDb())RequireRole(db,session,company,write:true);
+            var invoice=ReadCreditDraft(session,company,draftId)??throw new InvalidOperationException("Credit invoice required");
+            var a=invoice.Advance??throw new InvalidOperationException("Advance required");
+            if(a.AppliedJournalId is string prior)return prior;
+            if(a.Gross>invoice.Outstanding)throw new InvalidOperationException("Advance exceeds outstanding invoice");
+            return Post(session,company,AdvanceKey(draftId,true),
+                $"SP04U {draftId} {a.JournalId} {invoice.JournalId}",AdvanceLines(a,true));
+        }
     }
 
     private static IReadOnlyList<Line> CreditEntries(PaidSale sale)
@@ -261,6 +380,7 @@ internal sealed partial class EncryptedLedgerStore
                 if(previous.Units!=units) throw new InvalidOperationException("Conflicting credit note retry");
                 return previous.JournalId;
             }
+            if(invoice.Advance is {AppliedJournalId:null})throw new InvalidOperationException("Apply advance before credits");
             var note=CalculateCreditNote(invoice,units);
             if(note.Gross>invoice.Outstanding)
                 throw new InvalidOperationException("Credit exceeds outstanding receivable; cash refunds not supported here");
@@ -320,7 +440,10 @@ internal sealed partial class EncryptedLedgerStore
                 if(!Lines(session,company,payment.JournalId).SequenceEqual(SettlementEntries(payment.Cents)))
                     throw new InvalidDataException("Settlement lines changed");
             var notes=new List<CreditNote>();
-            var receipt=new CreditReceipt(id,cost,rate,sale,payments.AsReadOnly(),draft.Quantity,notes.AsReadOnly());
+            var advance=ReadAdvance(session,company,draftId);
+            if(advance is not null && (advance.RateBps!=rate || advance.Gross>sale.Revenue+sale.OutputTax))
+                throw new InvalidDataException("Advance and invoice disagree");
+            var receipt=new CreditReceipt(id,cost,rate,sale,payments.AsReadOnly(),draft.Quantity,notes.AsReadOnly(),advance);
             var notePrefix=$"SP04N {draftId} ";
             var rawNotes=new List<(string Journal,string Key,string Memo,long Sealed)>();
             using(var cmd=db.CreateCommand())
@@ -363,6 +486,9 @@ internal sealed partial class EncryptedLedgerStore
             }
             var draft=ListSyntheticOrderDrafts(session,company).Single(d=>d.DraftId==draftId);
             var sale=CalculatePaidSale(draft.Quantity,cost,draft.UnitPriceCents,rate);
+            var advance=ReadAdvance(session,company,draftId);
+            if(advance is not null && (advance.RateBps!=rate || advance.Gross>sale.Revenue+sale.OutputTax))
+                throw new InvalidOperationException("Advance and invoice disagree");
             var lines=CreditEntries(sale);
             using(var db=OpenDb())
             {
@@ -398,6 +524,7 @@ internal sealed partial class EncryptedLedgerStore
                 if(previous.Cents!=cents) throw new InvalidOperationException("Conflicting settlement retry");
                 return previous.JournalId;
             }
+            if(invoice.Advance is {AppliedJournalId:null})throw new InvalidOperationException("Apply advance before payment");
             if(cents>invoice.Outstanding) throw new InvalidOperationException("Settlement exceeds open balance");
             return Post(session,company,SettlementKey(draftId,reference),
                 FormattableString.Invariant($"SP04P {draftId} {reference} {cents}"),SettlementEntries(cents));

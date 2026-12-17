@@ -71,6 +71,7 @@ internal sealed class SyntheticOrdersDialog : Form
     private readonly Button trialBalance = ActionButton("Bruto bilanca");
     private readonly Button journalHistory = ActionButton("Dnevnik knjiženja");
     private readonly Button paid = ActionButton("Plačana prodaja / pregled · QA");
+    private readonly Button advanceButton = ActionButton("Prejeti avans / poravnava · QA");
     private readonly Button creditNote = ActionButton("Delni dobropis · QA");
     private readonly Button closePeriod = ActionButton("Zaprtje obdobja · QA");
     private readonly Button creditSale = ActionButton("Odloženo plačilo / poravnava · QA");
@@ -164,7 +165,8 @@ internal sealed class SyntheticOrdersDialog : Form
         journalBar.Controls.Add(paid);
         journalBar.Controls.Add(paidReturn);
         journalBar.Controls.Add(creditSale);
-        journalBar.Controls.Add(creditNote); journalBar.Controls.Add(closePeriod);
+        journalBar.Controls.Add(creditNote); journalBar.Controls.Add(closePeriod); journalBar.Controls.Add(advanceButton);
+        advanceButton.Click += (_,_) => Guard(ReviewAdvance,"Avans zavrnjen. Preverite osnutek, račun, pravice in obdobje.");
         creditNote.Click += (_,_) => Guard(ReviewCreditNote,"Dobropis zavrnjen. Preverite odprto terjatev, količino in pravice.");
         closePeriod.Click += (_,_) => Guard(ReviewPeriodClose,"Zaprtje obdobja zavrnjeno. Potrebne so skrbniške pravice.");
         creditSale.Click += (_,_) => Guard(ReviewCreditOrder,"Terjatve ni mogoče obdelati. Preverite pravice, saldo in izbrani osnutek.");
@@ -322,7 +324,7 @@ internal sealed class SyntheticOrdersDialog : Form
         paid.Enabled = save.Enabled;
         paidReturn.Enabled = save.Enabled;
         creditSale.Enabled = save.Enabled;
-        creditNote.Enabled = save.Enabled; closePeriod.Enabled = save.Enabled;
+        creditNote.Enabled = save.Enabled; closePeriod.Enabled = save.Enabled; advanceButton.Enabled=save.Enabled;
         trialBalance.Enabled = active && companies.SelectedItem is EncryptedLedgerStore.SyntheticCompany;
         journalHistory.Enabled = trialBalance.Enabled;
         manualTransfer.Enabled = save.Enabled;
@@ -536,6 +538,7 @@ internal sealed class SyntheticOrdersDialog : Form
         var id=draftIds[orders.SelectedIndex];
         var draft=store.ListSyntheticOrderDrafts(auth,company).Single(d=>d.DraftId==id);
         var invoice=store.ReadCreditDraft(auth,company,id);
+        var advance=store.ReadAdvance(auth,company,id);
         void CheckContext()
         {
             var live=ActiveCompany();
@@ -555,7 +558,7 @@ internal sealed class SyntheticOrdersDialog : Form
             confirm.Controls.Add(flow);
             flow.Controls.Add(new Label { Width=505,Height=64,Text=$"{draft.Sku} · {draft.Quantity} kos. Nabava in plačilo dobavitelju; prodaja kupcu ustvari terjatev. Samo sintetična evidenca." });
             var cost=new NumericUpDown { Minimum=1,Maximum=10000000,Value=5000,Width=150,AccessibleName="Nabavna cena (centi)" };
-            var rate=new NumericUpDown { Minimum=0,Maximum=100,Value=22,DecimalPlaces=2,Width=150,AccessibleName="Testna stopnja DDV" };
+            var rate=new NumericUpDown { Minimum=0,Maximum=100,Value=advance is null?22:advance.RateBps/100m,DecimalPlaces=2,Width=150,AccessibleName="Testna stopnja DDV",Enabled=advance is null };
             flow.Controls.Add(Labeled("Nabavna cena (centi)",cost)); flow.Controls.Add(Labeled("Testni DDV (%)",rate));
             var summary=new Label { Width=505,Height=55 };
             var submit=new Button { Text="Potrdi račun QA",Width=180,Height=42,DialogResult=DialogResult.OK };
@@ -582,7 +585,7 @@ internal sealed class SyntheticOrdersDialog : Form
             StartPosition=FormStartPosition.CenterParent,MinimizeBox=false,MaximizeBox=false};
         var panel=new FlowLayoutPanel { Dock=DockStyle.Fill,Padding=new Padding(16),AutoScroll=true };
         box.Controls.Add(panel);
-        panel.Controls.Add(new Label { Width=530,Height=65,Text=$"Račun {invoice.Gross/100m:N2} EUR · dobropisi {invoice.Credited/100m:N2} EUR · prejeto {invoice.Paid/100m:N2} EUR · odprto {invoice.Outstanding/100m:N2} EUR. Brez bančnih transakcij." });
+        panel.Controls.Add(new Label { Width=530,Height=65,Text=$"Račun {invoice.Gross/100m:N2} EUR · dobropisi {invoice.Credited/100m:N2} EUR · poravnan avans {invoice.AppliedAdvance/100m:N2} EUR · prejeto {invoice.Paid/100m:N2} EUR · odprto {invoice.Outstanding/100m:N2} EUR. Brez bančnih transakcij." });
         var history=new ListBox { Width=525,Height=145,AccessibleName="Zgodovina sintetičnih poravnav" };
         foreach(var payment in invoice.Payments) history.Items.Add($"{payment.Cents/100m:N2} EUR · {payment.Reference}");
         foreach(var note in invoice.Credits) history.Items.Add($"Dobropis {note.Units} kos · {note.Gross/100m:N2} EUR · {note.Reference}");
@@ -590,8 +593,8 @@ internal sealed class SyntheticOrdersDialog : Form
         panel.Controls.Add(history);
         var cents=new NumericUpDown { Minimum=0,Maximum=invoice.Outstanding,Value=invoice.Outstanding,Width=150,AccessibleName="Znesek poravnave v centih" };
         panel.Controls.Add(Labeled("Prejeto plačilo (centi)",cents));
-        var pay=new Button { Text="Potrdi lokalno poravnavo",Width=220,Height=42,DialogResult=DialogResult.OK,Enabled=invoice.Outstanding>0 };
-        cents.ValueChanged+=(_,_)=>pay.Enabled=cents.Value>0;
+        var pay=new Button { Text="Potrdi lokalno poravnavo",Width=220,Height=42,DialogResult=DialogResult.OK,Enabled=invoice.Outstanding>0 && invoice.Advance is not {AppliedJournalId:null} };
+        cents.ValueChanged+=(_,_)=>pay.Enabled=cents.Value>0 && invoice.Advance is not {AppliedJournalId:null};
         var close=new Button { Text="Zapri",Width=110,Height=42,DialogResult=DialogResult.Cancel };
         panel.Controls.Add(pay);panel.Controls.Add(close);box.CancelButton=close;
         if(ShowProtectedDialog(box)!=DialogResult.OK) return;
@@ -601,6 +604,52 @@ internal sealed class SyntheticOrdersDialog : Form
         message.Text=$"Poravnava QA knjižena. Prejeto {updated.Paid/100m:N2} EUR · odprto {updated.Outstanding/100m:N2} EUR.";
     }
 
+
+
+    private void ReviewAdvance()
+    {
+        var (store,auth,company)=ActiveCompany();
+        if(orders.SelectedIndex<0 || orders.SelectedIndex>=draftIds.Count)
+            throw new InvalidOperationException("Select order");
+        var id=draftIds[orders.SelectedIndex];
+        var draft=store.ListSyntheticOrderDrafts(auth,company).Single(d=>d.DraftId==id);
+        var a=store.ReadAdvance(auth,company,id);
+        var invoice=store.ReadCreditDraft(auth,company,id);
+        using var box=new Form {Text="Prejeti avans · samo QA",Width=600,Height=335,
+            StartPosition=FormStartPosition.CenterParent,MinimizeBox=false,MaximizeBox=false};
+        var flow=new FlowLayoutPanel {Dock=DockStyle.Fill,Padding=new Padding(16),AutoScroll=true};box.Controls.Add(flow);
+        var caption=new Label {Width=520,Height=80};flow.Controls.Add(caption);
+        var submit=new Button {Width=220,Height=42,DialogResult=DialogResult.OK};
+        var cancel=new Button {Text="Zapri",Width=110,Height=42,DialogResult=DialogResult.Cancel};
+        var amount=new NumericUpDown {Minimum=1,Maximum=Math.Min(draft.TotalCents,1000000000),Value=1,Width=150,AccessibleName="Neto avans v centih"};
+        var rate=new NumericUpDown {Minimum=0,Maximum=100,Value=22,DecimalPlaces=2,Width=125,AccessibleName="Testni DDV"};
+        if(a is null)
+        {
+            if(invoice is not null || store.ReadPaidDraft(auth,company,id) is not null)
+            {message.Text="Avans je dovoljen samo pred izdajo računa.";return;}
+            flow.Controls.Add(Labeled("Neto avans (centi)",amount)); flow.Controls.Add(Labeled("Testni DDV (%)",rate));
+            submit.Text="Potrdi prejeti avans QA";
+            void Preview()
+            {
+                var net=(long)amount.Value;var vat=(net*(long)(rate.Value*100m)+5000)/10000;
+                caption.Text=$"Prejeti znesek {(net+vat)/100m:N2} EUR (DDV {vat/100m:N2}). Brez bančnih transakcij. En avans na osnutek.";
+            }
+            amount.ValueChanged+=(_,_)=>Preview();rate.ValueChanged+=(_,_)=>Preview();Preview();
+        }
+        else
+        {
+            caption.Text=$"Prejeti avans {a.Gross/100m:N2} EUR (DDV {a.Vat/100m:N2}). "+
+                (a.AppliedJournalId is not null?"Že poravnan.":invoice is null?"Najprej ustvarite račun na odloženo plačilo.":"Poravnava zmanjša terjatev brez novega denarnega toka.");
+            submit.Text="Poravnaj avans z računom";submit.Enabled=invoice is not null && a.AppliedJournalId is null && a.Gross<=invoice.Outstanding;
+        }
+        flow.Controls.Add(submit);flow.Controls.Add(cancel);box.CancelButton=cancel;
+        if(ShowProtectedDialog(box)!=DialogResult.OK)return;
+        var live=ActiveCompany();
+        if(live.CompanyId!=company || live.Session!=auth || live.Store!=store)throw new UnauthorizedAccessException();
+        if(a is null)store.ReceiveAdvance(auth,company,id,(long)amount.Value,(int)(rate.Value*100m));
+        else store.ApplyAdvance(auth,company,id);
+        message.Text=a is null?"Prejeti sintetični avans knjižen. Ustvarite račun na odloženo plačilo.":"Avans poravnan z računom brez dodatnega plačila.";
+    }
 
     private void ReviewCreditNote()
     {
