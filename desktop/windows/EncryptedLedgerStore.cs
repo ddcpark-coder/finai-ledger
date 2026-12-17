@@ -624,9 +624,19 @@ internal sealed partial class EncryptedLedgerStore : IDisposable
         CheckLines(lines);
         using var db = OpenDb();
         RequireRole(db, session, companyId, write: true);
-        var journalId = Guid.NewGuid().ToString("D");
         using var tx = db.BeginTransaction();
         var created = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+        var journalId = PostJournalInTransaction(db,tx,session,companyId,idempotencyKey,memo,lines,created);
+        tx.Commit();
+        return journalId;
+    }
+
+    // Shared atomic posting primitive; callers must authorize the session and own the transaction.
+    private string PostJournalInTransaction(SqliteConnection db,SqliteTransaction tx,Session session,
+        string companyId,string idempotencyKey,string memo,IReadOnlyList<Line> lines,string created)
+    {
+        CheckLines(lines);
+        var journalId = Guid.NewGuid().ToString("D");
         var closed=PeriodClosedThrough(db,tx,companyId);
         if(closed is not null && string.CompareOrdinal(created[..7],closed)<=0)
             throw new InvalidOperationException("Synthetic accounting period is closed");
@@ -677,7 +687,6 @@ internal sealed partial class EncryptedLedgerStore : IDisposable
                 throw new InvalidDataException("Could not seal journal");
         }
         AppendAudit(db, tx, companyId, session.UserId, "journal.post", journalId, created);
-        tx.Commit();
         return journalId;
     }
 
