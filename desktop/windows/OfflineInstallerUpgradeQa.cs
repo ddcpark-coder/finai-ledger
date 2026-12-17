@@ -205,7 +205,74 @@ internal static class OfflineInstallerUpgradeQa
         var after=restored.ReadCreditDraft(recovered,company,id);
         return after is not null && after.JournalId==invoice && after.Outstanding==0 &&
             after.Payments.Count==2 && after.Payments.Any(p=>p.JournalId==final) &&
-            restored.ReadTrialBalance(recovered,company).DebitCents==71000;
+            restored.ReadTrialBalance(recovered,company).DebitCents==71000 && VerifyCreditNotesAndClose(restored,root);
+    }
+
+
+    private static bool VerifyCreditNotesAndClose(EncryptedLedgerStore store,string root)
+    {
+        var admin=store.Authenticate(Admin,Password);
+        if(admin is null)return false;
+        var company=store.CreateCompany(admin,"SYNTHETIC-CREDIT-NOTE");
+        var other=store.CreateCompany(admin,"SYNTHETIC-OPEN-PERIOD");
+        const string login="qa.note.viewer";
+        const string phrase="SYNTHETIC-NOTE-VIEWER-NOT-REAL-2026";
+        store.AddUser(admin,company,login,phrase,"viewer");
+        var viewer=store.Authenticate(login,phrase);
+        if(viewer is null)return false;
+        bool Denied(Action operation)
+        { try{operation();return false;}catch(UnauthorizedAccessException){return true;} }
+        bool Rejected(Action operation)
+        { try{operation();return false;}catch(InvalidOperationException){return true;}catch(ArgumentException){return true;} }
+        var id=store.SaveSyntheticOrderDraft(admin,company,Guid.NewGuid().ToString("D"),"SYN-NOTE-001",3,7501);
+        var original=store.PostCreditDraft(admin,company,id,5000,2200);
+        var reference=Guid.NewGuid().ToString("D");
+        if(!Denied(()=>store.PostCreditNote(viewer,company,id,reference,1)) ||
+           !Denied(()=>store.ReadClosedThrough(viewer,other)) ||
+           !Rejected(()=>store.PostCreditNote(admin,company,id,reference,4)))return false;
+        var first=store.PostCreditNote(admin,company,id,reference,1);
+        if(store.PostCreditNote(admin,company,id,reference,1)!=first ||
+          !Rejected(()=>store.PostCreditNote(admin,company,id,reference,2)))return false;
+        var second=store.PostCreditNote(admin,company,id,Guid.NewGuid().ToString("D"),1);
+        var receipt=store.ReadCreditDraft(viewer,company,id);
+        if(receipt is null || receipt.JournalId!=original || receipt.Gross!=27454 ||
+          receipt.Credited!=18302 || receipt.Outstanding!=9152 || receipt.ReturnedUnits!=2 ||
+          receipt.Credits[0].Vat!=1650 || receipt.Credits[1].Vat!=1650 ||
+          EncryptedLedgerStore.CalculateCreditNote(receipt,1).Vat!=1651)return false;
+        var payment=Guid.NewGuid().ToString("D");
+        store.PostCreditPayment(admin,company,id,payment,9152);
+        if(!Rejected(()=>store.PostCreditNote(admin,company,id,Guid.NewGuid().ToString("D"),1)))return false;
+        var balance=store.ReadTrialBalance(viewer,company);
+        long Net(string code)=>balance.Accounts.Single(a=>a.Account==code).NetCents;
+        if(!balance.Balanced || balance.DebitCents!=116508 || balance.CreditCents!=116508 ||
+          Net("9101")!=10000 || Net("9104")!=0 || Net("9108")!=-9148 || Net("9105")!=-7501 ||
+          Net("9106")!=-1651 || Net("9103")!=3300 || Net("9107")!=5000)return false;
+        var month=DateTime.UtcNow.ToString("yyyy-MM",System.Globalization.CultureInfo.InvariantCulture);
+        var prior=DateTime.UtcNow.AddMonths(-1).ToString("yyyy-MM",System.Globalization.CultureInfo.InvariantCulture);
+        if(!Denied(()=>store.ClosePeriod(viewer,company,month)) ||
+          !Rejected(()=>store.ClosePeriod(admin,company,"9999-12")))return false;
+        store.ClosePeriod(admin,company,month);store.ClosePeriod(admin,company,month);
+        if(store.ReadClosedThrough(viewer,company)!=month || store.ReadClosedThrough(admin,other)!=null ||
+          !Rejected(()=>store.ClosePeriod(admin,company,prior)) ||
+          !Rejected(()=>store.Post(admin,company,Guid.NewGuid().ToString("D"),"SYN CLOSED",[
+             new EncryptedLedgerStore.Line("9108",100,0),new EncryptedLedgerStore.Line("9104",0,100)])))return false;
+        var newId=store.SaveSyntheticOrderDraft(admin,other,Guid.NewGuid().ToString("D"),"SYN-OPEN-001",1,100);
+        store.PostCreditDraft(admin,other,newId,50,2200);
+        if(!store.VerifyAudit(viewer,company) || store.ReadJournalHistory(viewer,company).Count!=4)return false;
+        var backup=Path.Combine(root,"notes-close-recovery.finai");
+        PortableEncryptedLedgerBackup.Export(store,backup,RecoveryPhrase);
+        var dest=Path.Combine(root,"restored-notes-close-vault");
+        PortableEncryptedLedgerBackup.RestoreIntoNewDirectory(backup,dest,RecoveryPhrase);
+        using var restored=EncryptedLedgerStore.OpenExisting(dest);
+        var recovered=restored.Authenticate(login,phrase);
+        var recoveredAdmin=restored.Authenticate(Admin,Password);
+        if(recovered is null || recoveredAdmin is null || !restored.VerifyRecoveryIntegrity())return false;
+        var after=restored.ReadCreditDraft(recovered,company,id);
+        return after is not null && after.Paid==9152 && after.Outstanding==0 &&
+           after.Credits.Count==2 && after.Credits.Any(n=>n.JournalId==second) &&
+           restored.ReadClosedThrough(recovered,company)==month &&
+           Rejected(()=>restored.Post(recoveredAdmin,company,Guid.NewGuid().ToString("D"),"SYN CLOSED RESTORE",[
+              new EncryptedLedgerStore.Line("9108",100,0),new EncryptedLedgerStore.Line("9104",0,100)]));
     }
 
     private static bool CheckReturnBalance(EncryptedLedgerStore ledger,EncryptedLedgerStore.Session reader,string company)
