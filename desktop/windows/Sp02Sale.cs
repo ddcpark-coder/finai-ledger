@@ -187,6 +187,144 @@ internal sealed partial class EncryptedLedgerStore
         }
     }
 
+
+    // SP04.3: one immutable invoice per draft, supplier paid, customer on
+    // account. Settlement is append-only, integer cents and scoped to invoice.
+    private readonly object receivableGate = new();
+    internal sealed record CreditPayment(string Reference, string JournalId, long Cents);
+    internal sealed record CreditReceipt(string JournalId, long UnitCostCents, int RateBps,
+        PaidSale Sale, IReadOnlyList<CreditPayment> Payments)
+    {
+        public long Gross => checked(Sale.Revenue + Sale.OutputTax);
+        public long Paid => Payments.Sum(p=>p.Cents);
+        public long Outstanding => checked(Gross-Paid);
+    }
+
+    private static IReadOnlyList<Line> CreditEntries(PaidSale sale)
+    {
+        // CalculatePaidSale ends with only the customer's cash settlement.
+        var lines=sale.Entries.Take(sale.Entries.Count-2).ToArray();
+        CheckLines(lines);
+        return lines;
+    }
+    private static IReadOnlyList<Line> SettlementEntries(long cents) =>
+        [new Line("9108",cents,0),new Line("9104",0,cents)];
+
+    private static string SettlementKey(string draftId,string reference) =>
+        new Guid(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            "finai.synthetic.settlement.v1:"+ValidateUuid(draftId)+":"+ValidateUuid(reference))).AsSpan(0,16)).ToString("D");
+
+    internal CreditReceipt? ReadCreditDraft(Session session,string company,string draftId)
+    {
+        company=ValidateUuid(company); draftId=ValidateUuid(draftId);
+        lock(receivableGate)
+        {
+            var draft=ListSyntheticOrderDrafts(session,company).Single(d=>d.DraftId==draftId);
+            using var db=OpenDb();
+            RequireRole(db,session,company,write:false);
+            string id,memo;
+            using(var cmd=db.CreateCommand())
+            {
+                cmd.CommandText="SELECT journal_id,memo,sealed FROM journals WHERE company_id=$c AND idempotency_key=$k";
+                cmd.Parameters.AddWithValue("$c",company); cmd.Parameters.AddWithValue("$k",draftId);
+                using var reader=cmd.ExecuteReader();
+                if(!reader.Read()) return null;
+                id=reader.GetString(0); memo=reader.GetString(1);
+                if(reader.GetInt64(2)!=1) throw new InvalidDataException("Unsealed invoice");
+            }
+            if(memo.StartsWith("SP02 ",StringComparison.Ordinal)) return null;
+            var parts=memo.Split(' ');
+            if(parts.Length!=5 || parts[0]!="SP04C" || parts[1]!=draftId || parts[2]!=draft.Sku ||
+                !long.TryParse(parts[3],System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out var cost) ||
+                !int.TryParse(parts[4],System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out var rate) ||
+                memo!=FormattableString.Invariant($"SP04C {draftId} {draft.Sku} {cost} {rate}"))
+                throw new InvalidDataException("Conflicting synthetic invoice");
+            var sale=CalculatePaidSale(draft.Quantity,cost,draft.UnitPriceCents,rate);
+            if(!Lines(session,company,id).SequenceEqual(CreditEntries(sale)) || !VerifyAudit(session,company))
+                throw new InvalidDataException("Invoice evidence changed");
+            var payments=new List<CreditPayment>();
+            var prefix=$"SP04P {draftId} ";
+            using(var cmd=db.CreateCommand())
+            {
+                cmd.CommandText="SELECT journal_id,idempotency_key,memo,sealed FROM journals WHERE company_id=$c AND substr(memo,1,length($p))=$p ORDER BY created_utc,journal_id";
+                cmd.Parameters.AddWithValue("$c",company); cmd.Parameters.AddWithValue("$p",prefix);
+                using var reader=cmd.ExecuteReader();
+                while(reader.Read())
+                {
+                    var fields=reader.GetString(2).Split(' ');
+                    if(fields.Length!=4 || !Guid.TryParseExact(fields[2],"D",out var reference) ||
+                       !long.TryParse(fields[3],System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out var cents) ||
+                       cents<=0 || reader.GetInt64(3)!=1 ||
+                       reader.GetString(1)!=SettlementKey(draftId,reference.ToString("D")) ||
+                       reader.GetString(2)!=FormattableString.Invariant($"SP04P {draftId} {reference:D} {cents}"))
+                        throw new InvalidDataException("Invalid settlement evidence");
+                    payments.Add(new CreditPayment(reference.ToString("D"),reader.GetString(0),cents));
+                }
+            }
+            foreach(var payment in payments)
+                if(!Lines(session,company,payment.JournalId).SequenceEqual(SettlementEntries(payment.Cents)))
+                    throw new InvalidDataException("Settlement lines changed");
+            var receipt=new CreditReceipt(id,cost,rate,sale,payments.AsReadOnly());
+            if(receipt.Outstanding<0) throw new InvalidDataException("Overpaid synthetic invoice");
+            return receipt;
+        }
+    }
+
+    internal string PostCreditDraft(Session session,string company,string draftId,long cost,int rate)
+    {
+        company=ValidateUuid(company); draftId=ValidateUuid(draftId);
+        lock(receivableGate)
+        {
+            using(var db=OpenDb()) RequireRole(db,session,company,write:true);
+            var prior=ReadCreditDraft(session,company,draftId);
+            if(prior is not null)
+            {
+                if(prior.UnitCostCents!=cost || prior.RateBps!=rate) throw new InvalidOperationException("Invoice parameters changed");
+                return prior.JournalId;
+            }
+            var draft=ListSyntheticOrderDrafts(session,company).Single(d=>d.DraftId==draftId);
+            var sale=CalculatePaidSale(draft.Quantity,cost,draft.UnitPriceCents,rate);
+            var lines=CreditEntries(sale);
+            using(var db=OpenDb())
+            {
+                RequireRole(db,session,company,write:true);
+                using var tx=db.BeginTransaction();
+                foreach(var code in lines.Select(l=>l.Account).Distinct())
+                {
+                    using var cmd=db.CreateCommand(); cmd.Transaction=tx;
+                    cmd.CommandText="INSERT OR IGNORE INTO accounts(company_id,code) VALUES($c,$a)";
+                    cmd.Parameters.AddWithValue("$c",company); cmd.Parameters.AddWithValue("$a",code);
+                    cmd.ExecuteNonQuery();
+                }
+                tx.Commit();
+            }
+            // Same unique draft key as paid sale: no second original invoice.
+            return Post(session,company,draftId,FormattableString.Invariant($"SP04C {draftId} {draft.Sku} {cost} {rate}"),lines);
+        }
+    }
+
+    internal string PostCreditPayment(Session session,string company,string draftId,string reference,long cents)
+    {
+        company=ValidateUuid(company); draftId=ValidateUuid(draftId); reference=ValidateUuid(reference);
+        if(cents<=0) throw new ArgumentOutOfRangeException(nameof(cents));
+        // The vault has a process-exclusive file lock. Within that process,
+        // serialize receipt checks and sealed journal writes to reject overpayment.
+        lock(receivableGate)
+        {
+            using(var db=OpenDb()) RequireRole(db,session,company,write:true);
+            var invoice=ReadCreditDraft(session,company,draftId) ?? throw new InvalidOperationException("No credit invoice");
+            var previous=invoice.Payments.SingleOrDefault(p=>p.Reference==reference);
+            if(previous is not null)
+            {
+                if(previous.Cents!=cents) throw new InvalidOperationException("Conflicting settlement retry");
+                return previous.JournalId;
+            }
+            if(cents>invoice.Outstanding) throw new InvalidOperationException("Settlement exceeds open balance");
+            return Post(session,company,SettlementKey(draftId,reference),
+                FormattableString.Invariant($"SP04P {draftId} {reference} {cents}"),SettlementEntries(cents));
+        }
+    }
+
     private static bool VerifyPaidSale(EncryptedLedgerStore store, Session admin, Session viewer, string company, string other)
     {
         using var stream = typeof(EncryptedLedgerStore).Assembly.GetManifestResourceStream("FinAI.QA.SP02")!;
