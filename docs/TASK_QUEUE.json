@@ -19,6 +19,21 @@
         "P12": "Authenticated keyboard KPI, source and archive plus computed selected contrast and three denied writes PASS. Full independent accessibility and official document gate outstanding."
       },
       "next": "External acceptance evidence for P09/P11/P12: official validator report and independently verified signature; provider sandbox/device approval; independent accessibility and official source review. No real data. Continue independent P13/P14 implementation while external evidence is pending, without marking blocked packages accepted."
+    },
+    {
+      "issue": 411,
+      "status": "open",
+      "priority": 1,
+      "packages": [
+        "P13",
+        "P14"
+      ],
+      "acceptance": "MASTER_PLAN_V4.md phase 3; native standalone encrypted business engine, exact totals, role isolation, clean offline install, wrong key and portable restore",
+      "remaining": {
+        "P13": "Candidate: verified read-only sealed paid-sale receipt and protected UI; extend persistent local engine beyond paid sale after native CI.",
+        "P14": "Candidate installer reinstall with journal + viewer rights and wrong recovery phrase; actual clean disconnected Windows device, prior-version upgrade and signed release remain pending."
+      },
+      "next": "Verify exact candidate native/installer CI; merge after PASS; then extend offline business engine and prior-version upgrade evidence."
     }
   ]
 }
