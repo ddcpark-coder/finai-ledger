@@ -124,6 +124,69 @@ internal sealed partial class EncryptedLedgerStore
         }
     }
 
+    // Full customer return of a paid synthetic sale. Supplier purchase remains intact.
+    // Deterministic separate journal key; the original sealed journal is immutable.
+    private static string ReturnKey(string draftId) =>
+        new Guid(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes("finai.synthetic.return.v1:" + ValidateUuid(draftId))).AsSpan(0,16)).ToString("D");
+
+    private static IReadOnlyList<Line> ReturnEntries(PaidSale sale)
+    {
+        var lines = new List<Line>();
+        void Pair(string debit,string credit,long amount)
+        {
+            if (amount==0) return;
+            lines.Add(new Line(debit,amount,0)); lines.Add(new Line(credit,0,amount));
+        }
+        Pair("9105","9104",sale.Revenue);
+        Pair("9106","9104",sale.OutputTax);
+        Pair("9104","9108",checked(sale.Revenue+sale.OutputTax));
+        Pair("9101","9107",sale.Cost);
+        CheckLines(lines);
+        return lines.AsReadOnly();
+    }
+
+    internal string? ReadPaidReturn(Session session,string company,string draftId)
+    {
+        company=ValidateUuid(company); draftId=ValidateUuid(draftId);
+        var sale=ReadPaidDraft(session,company,draftId)
+            ?? throw new InvalidOperationException("Original synthetic sale must be posted");
+        using var db=OpenDb();
+        RequireRole(db,session,company,write:false);
+        using var cmd=db.CreateCommand();
+        cmd.CommandText="SELECT journal_id,memo,sealed FROM journals WHERE company_id=$c AND idempotency_key=$k";
+        cmd.Parameters.AddWithValue("$c",company);
+        cmd.Parameters.AddWithValue("$k",ReturnKey(draftId));
+        string id;
+        using (var reader=cmd.ExecuteReader())
+        {
+            if (!reader.Read()) return null;
+            id=reader.GetString(0);
+            if (reader.GetString(1)!=$"SP04 RETURN {draftId} {sale.JournalId}" || reader.GetInt64(2)!=1)
+                throw new InvalidDataException("Conflicting synthetic return");
+        }
+        if (!Lines(session,company,id).SequenceEqual(ReturnEntries(sale.Sale)) || !VerifyAudit(session,company))
+            throw new InvalidDataException("Synthetic return evidence changed");
+        return id;
+    }
+
+    internal string PostPaidReturn(Session session,string company,string draftId)
+    {
+        company=ValidateUuid(company); draftId=ValidateUuid(draftId);
+        using (var db=OpenDb()) RequireRole(db,session,company,write:true);
+        var receipt=ReadPaidDraft(session,company,draftId)
+            ?? throw new InvalidOperationException("Original synthetic sale must be posted");
+        if (ReadPaidReturn(session,company,draftId) is string previous) return previous;
+        try
+        {
+            return Post(session,company,ReturnKey(draftId),$"SP04 RETURN {draftId} {receipt.JournalId}",ReturnEntries(receipt.Sale));
+        }
+        catch(SqliteException e) when(e.SqliteErrorCode==19)
+        {
+            return ReadPaidReturn(session,company,draftId) ?? throw new InvalidDataException("Return key collision",e);
+        }
+    }
+
     private static bool VerifyPaidSale(EncryptedLedgerStore store, Session admin, Session viewer, string company, string other)
     {
         using var stream = typeof(EncryptedLedgerStore).Assembly.GetManifestResourceStream("FinAI.QA.SP02")!;

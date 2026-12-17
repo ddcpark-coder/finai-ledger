@@ -71,6 +71,7 @@ internal sealed class SyntheticOrdersDialog : Form
     private readonly Button trialBalance = ActionButton("Bruto bilanca");
     private readonly Button journalHistory = ActionButton("Dnevnik knjiženja");
     private readonly Button paid = ActionButton("Plačana prodaja / pregled · QA");
+    private readonly Button paidReturn = ActionButton("Vračilo prodaje / pregled · QA");
     private readonly List<string> draftIds = new();
     private readonly Button manualTransfer = ActionButton("Izvozi demo dogodek");
     private readonly NumericUpDown journalCents = new()
@@ -158,6 +159,8 @@ internal sealed class SyntheticOrdersDialog : Form
         journalBar.Controls.Add(journalHistory);
         journalBar.Controls.Add(manualTransfer);
         journalBar.Controls.Add(paid);
+        journalBar.Controls.Add(paidReturn);
+        paidReturn.Click += (_,_) => Guard(ReturnPaidOrder,"Vračilo ni bilo izvedeno. Preverite pravice in izvorno prodajo.");
         paid.Click += (_,_) => Guard(PostPaidOrder,"Preverite izbrani osnutek, pravice in predhodno knjižbo.");
 
         var listing = new GroupBox
@@ -309,6 +312,7 @@ internal sealed class SyntheticOrdersDialog : Form
         prepareAccounts.Enabled = save.Enabled;
         reviewJournal.Enabled = save.Enabled;
         paid.Enabled = save.Enabled;
+        paidReturn.Enabled = save.Enabled;
         trialBalance.Enabled = active && companies.SelectedItem is EncryptedLedgerStore.SyntheticCompany;
         journalHistory.Enabled = trialBalance.Enabled;
         manualTransfer.Enabled = save.Enabled;
@@ -506,6 +510,38 @@ internal sealed class SyntheticOrdersDialog : Form
         var receipt=store.ReadPaidDraft(auth,company,id);
         if (receipt is null || receipt.JournalId!=journal) throw new InvalidDataException("Missing sealed receipt");
         ShowPaidReceipt(store,auth,company,receipt);
+    }
+
+    private void ReturnPaidOrder()
+    {
+        var (store,auth,company)=ActiveCompany();
+        if (orders.SelectedIndex<0 || orders.SelectedIndex>=draftIds.Count)
+            throw new InvalidOperationException("Select a synthetic order");
+        var id=draftIds[orders.SelectedIndex];
+        var sale=store.ReadPaidDraft(auth,company,id)
+            ?? throw new InvalidOperationException("Original sale not posted");
+        var returned=store.ReadPaidReturn(auth,company,id);
+        if (returned is null)
+        {
+            using var confirm=new Form { Text="Celotno vračilo prodaje · samo QA", Width=530, Height=240,
+                StartPosition=FormStartPosition.CenterParent, MinimizeBox=false, MaximizeBox=false };
+            var flow=new FlowLayoutPanel { Dock=DockStyle.Fill, Padding=new Padding(16), AutoScroll=true };
+            confirm.Controls.Add(flow);
+            flow.Controls.Add(new Label { Width=460, Height=82,
+                Text=$"Vračilo kupcu {(sale.Sale.Revenue+sale.Sale.OutputTax)/100m:N2} EUR; na zalogo {sale.Sale.Cost/100m:N2} EUR. Nabava in plačilo dobavitelju ostaneta. Samo lokalni sintetični zapis; brez dejanskega plačila." });
+            var ok=new Button { Text="Potrdi celotno vračilo", Width=210, Height=42, DialogResult=DialogResult.OK };
+            var cancel=new Button { Text="Prekliči", Width=110, Height=42, DialogResult=DialogResult.Cancel };
+            flow.Controls.Add(ok); flow.Controls.Add(cancel); confirm.CancelButton=cancel;
+            if (ShowProtectedDialog(confirm)!=DialogResult.OK) return;
+            var live=ActiveCompany();
+            if (!ReferenceEquals(live.Store,store) || !ReferenceEquals(live.Session,auth) || live.CompanyId!=company)
+                throw new UnauthorizedAccessException("Local context changed");
+            returned=store.PostPaidReturn(auth,company,id);
+        }
+        using var detail=new SyntheticJournalDetailDialog(store.ReadJournalDetail(auth,company,returned));
+        ShowProtectedDialog(detail);
+        if (session is not null && session.IsActive)
+            message.Text="Celotno sintetično vračilo knjiženo; izvorna temeljnica ohranjena.";
     }
 
     private void ShowPaidReceipt(EncryptedLedgerStore store, EncryptedLedgerStore.Session auth,

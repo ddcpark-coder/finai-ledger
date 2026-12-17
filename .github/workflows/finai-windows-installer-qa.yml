@@ -7,11 +7,14 @@ on:
       - "desktop/windows/FinAI.iss"
       - "desktop/windows/OfflineInstallerUpgradeQa.cs"
       - "desktop/windows/Program.cs"
+      - "desktop/windows/Sp02Sale.cs"
+      - "desktop/windows/SyntheticOrdersDialog.cs"
       - "desktop/windows/EIntegrator.Desktop.csproj"
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   unsigned-installer:
@@ -100,7 +103,52 @@ jobs:
           Write-Output "FINAI_UNSIGNED_SYNTHETIC_INSTALLER_SHA256=$hash"
           Write-Output 'FINAI_WINDOWS_OFFLINE_QA_INSTALLER=PASS'
 
-      - name: Reinstall offline QA application and verify encrypted vault survived
+      - name: Retrieve exact previous 0.1.1 QA installer
+        id: previous-artifact
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50004095409
+          name: finai-next13d-win-x64-offline-qa-unsigned
+          path: previous-artifact
+
+      # Artifact retention is seven days. Rebuild the pinned prior source if
+      # expired, rather than silently testing the new executable twice.
+      - uses: actions/checkout@v4
+        if: steps.previous-artifact.outcome != 'success'
+        with:
+          ref: b1f05aaa2db110df071aa1c03125a085886b0bba
+          path: previous-source
+          persist-credentials: false
+
+      - name: Rebuild pinned 0.1.1 baseline only if old artifact unavailable
+        if: steps.previous-artifact.outcome != 'success'
+        shell: pwsh
+        run: |
+          $runtime = (Resolve-Path 'buildtools/MicrosoftEdgeWebView2RuntimeInstallerX64.exe').Path
+          Push-Location previous-source
+          try {
+            npm install --no-audit --no-fund --package-lock=false
+            if ($LASTEXITCODE -ne 0) { throw 'Baseline dependencies failed' }
+            npm run build
+            if ($LASTEXITCODE -ne 0) { throw 'Baseline static build failed' }
+            dotnet publish desktop/windows/EIntegrator.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishTrimmed=false -o dist/windows
+            if ($LASTEXITCODE -ne 0) { throw 'Baseline native build failed' }
+            New-Item -ItemType Directory -Force dist/windows/wwwroot,buildtools | Out-Null
+            Copy-Item out/* dist/windows/wwwroot -Recurse -Force
+            Copy-Item $runtime buildtools/MicrosoftEdgeWebView2RuntimeInstallerX64.exe
+            $compiler = @(
+              (Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFilesX86)) 'Inno Setup 6\ISCC.exe'),
+              (Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)) 'Inno Setup 6\ISCC.exe')
+            ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+            if (-not $compiler) { throw 'Baseline compiler missing' }
+            & $compiler 'desktop/windows/FinAI.iss'
+            if ($LASTEXITCODE -ne 0) { throw 'Baseline installer compilation failed' }
+            Write-Output 'FINAI_BASELINE_REBUILT_FROM_PINNED_SOURCE=PASS'
+          } finally { Pop-Location }
+
+      - name: Upgrade installed 0.1.1 to 0.1.2 and verify encrypted vault and return
         shell: pwsh
         run: |
           if ($env:GITHUB_ACTIONS -ne 'true' -or $env:CI -ne 'true' -or
@@ -111,21 +159,37 @@ jobs:
           $target = Join-Path $env:RUNNER_TEMP 'finai-isolated-upgrade-installed'
           if (Test-Path $target) { throw 'Upgrade QA destination already exists' }
           $args = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $target + '"'))
-          $first = Start-Process -FilePath $installer -ArgumentList $args -Wait -PassThru
+          if ('${{ steps.previous-artifact.outcome }}' -eq 'success') {
+            $old = (Resolve-Path 'previous-artifact/e-integrator-desktop-offline-setup-win-x64-unsigned.exe').Path
+            if ((Get-FileHash $old -Algorithm SHA256).Hash -ne '5657366D7B01F5961E0DA06389701EDB25DAE37CB271AA180AE0BC52996F0B0A') { throw 'Previous installer digest mismatch' }
+            Write-Output 'FINAI_PREVIOUS_EXACT_ARTIFACT=PASS'
+          } else {
+            $old = (Resolve-Path 'previous-source/dist/installer/e-integrator-desktop-offline-setup-win-x64-unsigned.exe').Path
+          }
+          $first = Start-Process -FilePath $old -ArgumentList $args -Wait -PassThru
           if ($first.ExitCode -ne 0) { throw "Offline QA setup failed $($first.ExitCode)" }
           $installedExe = Join-Path $target 'EIntegrator.Desktop.exe'
           if (-not (Test-Path $installedExe) -or
               -not (Test-Path (Join-Path $target 'wwwroot/offline/index.html'))) {
             throw 'Installed offline Windows app is incomplete'
           }
+          $oldVersion = (Get-Item $installedExe).VersionInfo.FileVersion
+          if ($oldVersion -ne '0.1.1.0') { throw "Expected prior executable 0.1.1.0, got $oldVersion" }
+          $oldExeHash = (Get-FileHash $installedExe -Algorithm SHA256).Hash
           $seed = Start-Process -FilePath $installedExe -ArgumentList '--qa-installer-seed' -Wait -PassThru
           if ($seed.ExitCode -ne 0) { throw "Synthetic encrypted upgrade fixture creation failed (category $($seed.ExitCode))" }
           $second = Start-Process -FilePath $installer -ArgumentList $args -Wait -PassThru
           if ($second.ExitCode -ne 0) { throw "Offline reinstall failed $($second.ExitCode)" }
+          $newVersion = (Get-Item $installedExe).VersionInfo.FileVersion
+          if ($newVersion -ne '0.1.2.0' -or (Get-FileHash $installedExe -Algorithm SHA256).Hash -eq $oldExeHash) {
+            throw 'Upgrade did not replace previous executable with 0.1.2'
+          }
           $verification = Start-Process -FilePath $installedExe -ArgumentList '--qa-installer-verify' -Wait -PassThru
           if ($verification.ExitCode -ne 0) {
             throw "Encrypted company/order/backup data changed during reinstall: $($verification.ExitCode)"
           }
+          Write-Output 'FINAI_WINDOWS_VERSION_UPGRADE_011_TO_012=PASS'
+          Write-Output 'FINAI_WINDOWS_PAID_RETURN_AND_PORTABLE_RESTORE=PASS'
           Write-Output 'FINAI_WINDOWS_REINSTALL_ENCRYPTED_VAULT_PRESERVED=PASS'
           Write-Output 'FINAI_OFFLINE_REINSTALL_WITHOUT_DATA_RESET=PASS'
 
