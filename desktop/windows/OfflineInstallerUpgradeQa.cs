@@ -329,7 +329,67 @@ internal static class OfflineInstallerUpgradeQa
         if(recovered is null || !restored.VerifyRecoveryIntegrity())return false;
         var receipt=restored.ReadCreditDraft(recovered,company,id);
         return receipt is not null && receipt.Advance?.AppliedJournalId==applied && receipt.Outstanding==0 &&
-            restored.ReadTrialBalance(recovered,company).DebitCents==77100;
+            restored.ReadTrialBalance(recovered,company).DebitCents==77100 && VerifyStock(restored,root);
+    }
+
+
+    private static bool VerifyStock(EncryptedLedgerStore store,string root)
+    {
+        var admin=store.Authenticate(Admin,Password);
+        if(admin is null)return false;
+        var company=store.CreateCompany(admin,"SYNTHETIC-STOCK");
+        var other=store.CreateCompany(admin,"SYNTHETIC-STOCK-OTHER");
+        const string login="qa.stock.viewer";
+        const string phrase="SYNTHETIC-STOCK-VIEWER-NOT-REAL-2026";
+        store.AddUser(admin,company,login,phrase,"viewer");
+        var viewer=store.Authenticate(login,phrase);
+        if(viewer is null)return false;
+        bool Denied(Action operation)
+        {try{operation();return false;}catch(UnauthorizedAccessException){return true;}}
+        bool Rejected(Action operation)
+        {try{operation();return false;}catch(InvalidOperationException){return true;}catch(ArgumentException){return true;}}
+        const string sku="SYN-ART-01",lot="SYN-LOT-01",a="SYN-WH-A",b="SYN-WH-B";
+        EncryptedLedgerStore.StockMove Move(string serial,string from,string to,int qty,string doc) =>
+            new(Guid.NewGuid().ToString("D"),sku,lot,serial,from,to,qty,doc);
+        var receive=Move("-","-",a,10,"SYN-DOC-IN");
+        if(!Denied(()=>store.PostStockMove(viewer,company,receive)) ||
+           !Denied(()=>store.ReadStock(viewer,other)) ||
+           !Rejected(()=>store.PostStockMove(admin,company,receive with {Quantity=0})))return false;
+        if(store.PostStockMove(admin,company,receive)!=receive.Reference ||
+           store.PostStockMove(admin,company,receive)!=receive.Reference ||
+           !Rejected(()=>store.PostStockMove(admin,company,receive with {Quantity=11})))return false;
+        var transfer=Move("-",a,b,4,"SYN-DOC-MOVE");
+        store.PostStockMove(admin,company,transfer);
+        store.PostStockMove(admin,company,Move("-",b,"-",1,"SYN-DOC-OUT"));
+        if(!Rejected(()=>store.PostStockMove(admin,company,Move("-",a,b,7,"SYN-DOC-OVER"))) ||
+           !Rejected(()=>store.PostStockMove(admin,company,Move("-",a,a,1,"SYN-DOC-SAME"))))return false;
+        var serialized=Move("SYN-SN-001","-",a,1,"SYN-DOC-SERIAL");
+        store.PostStockMove(admin,company,serialized);
+        if(!Rejected(()=>store.PostStockMove(admin,company,Move("SYN-SN-001","-",b,1,"SYN-DOC-DUP"))) ||
+           !Rejected(()=>store.PostStockMove(admin,company,Move("SYN-SN-002","-",a,2,"SYN-DOC-QTY"))))return false;
+        store.PostStockMove(admin,company,Move("SYN-SN-001",a,b,1,"SYN-DOC-SERIAL-MOVE"));
+        store.PostStockMove(admin,company,Move("SYN-SN-001",b,"-",1,"SYN-DOC-SERIAL-OUT"));
+        if(!Rejected(()=>store.PostStockMove(admin,company,Move("SYN-SN-001","-",a,1,"SYN-DOC-REUSE"))))return false;
+        store.PostStockMove(admin,other,serialized);
+        var snapshot=store.ReadStock(viewer,company);
+        if(snapshot.Moves.Count!=6 || snapshot.Balances.Count!=2 ||
+           snapshot.Balances.Single(x=>x.Warehouse==a).Quantity!=6 ||
+           snapshot.Balances.Single(x=>x.Warehouse==b).Quantity!=3 ||
+           store.ReadStock(admin,other).Balances.Single().Quantity!=1 ||
+           store.ReadJournalHistory(viewer,company).Count!=0 || !store.VerifyAudit(viewer,company))return false;
+        var month=DateTime.UtcNow.ToString("yyyy-MM",System.Globalization.CultureInfo.InvariantCulture);
+        store.ClosePeriod(admin,company,month);
+        if(!Rejected(()=>store.PostStockMove(admin,company,Move("-",a,b,1,"SYN-DOC-CLOSED"))))return false;
+        var backup=Path.Combine(root,"stock-recovery.finai");
+        PortableEncryptedLedgerBackup.Export(store,backup,RecoveryPhrase);
+        var target=Path.Combine(root,"restored-stock-vault");
+        PortableEncryptedLedgerBackup.RestoreIntoNewDirectory(backup,target,RecoveryPhrase);
+        using var restored=EncryptedLedgerStore.OpenExisting(target);
+        var recovered=restored.Authenticate(login,phrase);
+        if(recovered is null || !restored.VerifyRecoveryIntegrity())return false;
+        var after=restored.ReadStock(recovered,company);
+        return after.Moves.SequenceEqual(snapshot.Moves) && after.Balances.SequenceEqual(snapshot.Balances) &&
+           restored.ReadClosedThrough(recovered,company)==month;
     }
 
     private static bool CheckReturnBalance(EncryptedLedgerStore ledger,EncryptedLedgerStore.Session reader,string company)
