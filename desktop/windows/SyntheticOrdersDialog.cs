@@ -70,7 +70,7 @@ internal sealed class SyntheticOrdersDialog : Form
     private readonly Button reviewJournal = ActionButton("Preveri demo temeljnico");
     private readonly Button trialBalance = ActionButton("Bruto bilanca");
     private readonly Button journalHistory = ActionButton("Dnevnik knjiženja");
-    private readonly Button paid = ActionButton("Plačana prodaja · QA");
+    private readonly Button paid = ActionButton("Plačana prodaja / pregled · QA");
     private readonly List<string> draftIds = new();
     private readonly Button manualTransfer = ActionButton("Izvozi demo dogodek");
     private readonly NumericUpDown journalCents = new()
@@ -468,6 +468,11 @@ internal sealed class SyntheticOrdersDialog : Form
         }
         string id = draftIds[orders.SelectedIndex];
         var draft = store.ListSyntheticOrderDrafts(auth,company).Single(d=>d.DraftId==id);
+        if (store.ReadPaidDraft(auth,company,id) is { } existing)
+        {
+            ShowPaidReceipt(store,auth,company,existing);
+            return;
+        }
         using var box = new Form { Text="Lokalna plačana prodaja · sintetično", Width=510, Height=330,
             StartPosition=FormStartPosition.CenterParent, MinimizeBox=false, MaximizeBox=false, AutoScroll=true };
         var flow = new FlowLayoutPanel { Dock=DockStyle.Fill, Padding=new Padding(16), AutoScroll=true };
@@ -494,11 +499,25 @@ internal sealed class SyntheticOrdersDialog : Form
         }
         cost.ValueChanged+=(_,_)=>Preview(); rate.ValueChanged+=(_,_)=>Preview();
         Preview();
-        if (box.ShowDialog(this)!=DialogResult.OK) return;
+        if (ShowProtectedDialog(box)!=DialogResult.OK) return;
         var live=ActiveCompany();
         if (live.CompanyId!=company || live.Session!=auth) throw new UnauthorizedAccessException();
         var journal=store.PostPaidDraft(auth,company,id,(long)cost.Value,(int)(rate.Value*100m));
-        message.Text="Lokalna testna temeljnica · "+journal;
+        var receipt=store.ReadPaidDraft(auth,company,id);
+        if (receipt is null || receipt.JournalId!=journal) throw new InvalidDataException("Missing sealed receipt");
+        ShowPaidReceipt(store,auth,company,receipt);
+    }
+
+    private void ShowPaidReceipt(EncryptedLedgerStore store, EncryptedLedgerStore.Session auth,
+        string company, EncryptedLedgerStore.PaidDraftReceipt receipt)
+    {
+        var live=ActiveCompany();
+        if (!ReferenceEquals(live.Store,store) || !ReferenceEquals(live.Session,auth) ||
+            live.CompanyId!=company) throw new UnauthorizedAccessException("Local context changed");
+        using var detail=new SyntheticJournalDetailDialog(store.ReadJournalDetail(auth,company,receipt.JournalId));
+        ShowProtectedDialog(detail);
+        if (session is not null && session.IsActive)
+            message.Text=$"Knjiženo (QA) · izid {receipt.Sale.Result/100m:N2} EUR · DDV {receipt.Sale.TaxDue/100m:N2} EUR · denar {receipt.Sale.Cash/100m:N2} EUR.";
     }
 
     private void PreparePreviewAccounts()
