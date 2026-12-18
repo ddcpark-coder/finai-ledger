@@ -2,7 +2,7 @@ name: FinAI development memory
 on:
   pull_request:
     branches: [integration/sp01-4, main]
-    paths: ['AGENTS.md', 'docs/PROJECT_STATE.json', 'docs/TASK_QUEUE.json', 'docs/TEST_REGISTRY.json', 'docs/RELEASE_REGISTRY.json', 'docs/DEVELOPMENT_HANDOFF.md', 'docs/DECISION_LOG.md', 'docs/APPROVALS.md', '.github/workflows/finai-development-memory.yml']
+    paths: ['AGENTS.md', 'docs/DEVELOPMENT_REGISTER.json', 'docs/PROJECT_STATE.json', 'docs/TASK_QUEUE.json', 'docs/TEST_REGISTRY.json', 'docs/RELEASE_REGISTRY.json', 'docs/DEVELOPMENT_HANDOFF.md', 'docs/DECISION_LOG.md', 'docs/APPROVALS.md', '.github/workflows/finai-development-memory.yml']
   push:
     branches: [integration/sp01-4, main]
 permissions:
@@ -29,6 +29,21 @@ jobs:
           assert f['percent'] == 100*f['accepted']/f['total']
           assert isinstance(records['TASK_QUEUE']['tasks'], list)
           assert isinstance(records['RELEASE_REGISTRY']['releases'], list)
+          development = json.loads((d/'DEVELOPMENT_REGISTER.json').read_text())
+          assert development['schema'] == 1
+          tasks = records['TASK_QUEUE']['tasks']
+          ids = [i for t in tasks for i in [t['id'], *t.get('subtask_ids', [])]]
+          assert len(ids) == len(set(ids)), 'duplicate task IDs'
+          entries = development['records']
+          assert len({e['id'] for e in entries}) == len(entries), 'duplicate development IDs'
+          evidence = {e['pr']: e for e in records['TEST_REGISTRY']['additional_pr_evidence']}
+          for e in entries:
+              assert set(e['task_ids']) <= set(ids), e['id']
+              assert e['pr'] in evidence and e['head'] == evidence[e['pr']]['head'], e['id']
+              assert e['formal_acceptance'] == 'not_inferred', e['id']
+          missing = sorted(set(evidence) - {e['pr'] for e in entries})
+          if missing:
+              print('::warning::Development register missing PR evidence: ' + str(missing))
           sha = subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
           report = {'commit':sha,'event':os.environ['GITHUB_EVENT_NAME'],'run_id':os.environ['GITHUB_RUN_ID'],'registry_validation':'pass','formal_snapshot':f,'business_acceptance_verified':False}
           pathlib.Path('memory-evidence.json').write_text(json.dumps(report,indent=2))
