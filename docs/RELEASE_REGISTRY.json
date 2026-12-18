@@ -1,5 +1,41 @@
 {
   "schema": 1,
-  "releases": [],
-  "note": "Live release inventory not verified in this cycle; do not infer deployment from CI."
+  "as_of": "2026-12-18",
+  "note": "Historical evidence from existing project state and test records; not live inventory or production approval.",
+  "releases": [
+    {
+      "platform": "Windows",
+      "version": "0.1.7",
+      "pr": 418,
+      "merge": "8168520420da9395c1a1bfac7904a715d6267d01",
+      "run": 50168643928,
+      "sha256": "2C9581B0D85ADECF4720CBC257579654EE637ECA3C99AADDEF6B3D8536B36C6F",
+      "status": "historical_verified_synthetic_installer",
+      "physical_device": "pending",
+      "signed": false
+    },
+    {
+      "platform": "API",
+      "pr": 409,
+      "merge": "1cc2e56a393ab270dcca31f0792c729040a5842f",
+      "run": 49928001412,
+      "status": "historical_protected_stage_promote_pass",
+      "live_reverified": false
+    },
+    {
+      "platform": "WEB",
+      "pr": 407,
+      "merge": "aeea05114bcc35bbf34169bb79d8d23a7bde293c",
+      "runs": [
+        49920161495,
+        49920161335
+      ],
+      "status": "historical_protected_publish_evidence",
+      "live_reverified": false
+    },
+    {
+      "platform": "Mobile",
+      "status": "physical_device_acceptance_pending"
+    }
+  ]
 }
