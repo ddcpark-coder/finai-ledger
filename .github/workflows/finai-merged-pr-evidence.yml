@@ -3,26 +3,37 @@ on:
   pull_request_target:
     types: [closed]
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Merged PR number to reconcile
+        required: true
+        type: string
 permissions:
   contents: read
   actions: read
   pull-requests: write
 jobs:
   record:
-    if: github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     steps:
       - name: Record exact-head workflow evidence in PR
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
+          PR: ${{ inputs.pr || github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$PR" =~ ^[0-9]+$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ && "$MERGE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$PR" =~ ^[0-9]+$ ]]
+          gh api "repos/$REPO/pulls/$PR" > pr.json
+          jq -e --arg repo "$REPO" '.merged == true and .base.ref == "main" and .head.repo.full_name == $repo' pr.json >/dev/null
+          HEAD_SHA=$(jq -r .head.sha pr.json)
+          MERGE_SHA=$(jq -r .merge_commit_sha pr.json)
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ && "$MERGE_SHA" =~ ^[0-9a-f]{40}$ ]]
           gh api --paginate "repos/$REPO/actions/runs?head_sha=$HEAD_SHA&event=pull_request&per_page=100" --jq '.workflow_runs[] | [.id,.status,(.conclusion // "pending")] | @tsv' > runs.tsv
           sort -u runs.tsv -o runs.tsv
           {
@@ -36,7 +47,7 @@ jobs:
             echo '~~~'
             echo 'Snapshot only; not formal acceptance or deployment approval. Empty or pending evidence requires review.'
           } > evidence.md
-          existing=$(gh api --paginate "repos/$REPO/issues/$PR/comments?per_page=100" --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- finai-memory-v2 -->"))) | .id' | head -n 1)
+          existing=$(gh api --paginate "repos/$REPO/issues/$PR/comments?per_page=100" --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- finai-memory-v2 -->"))) | .id' | sed -n '1p')
           if [[ -n "$existing" ]]; then
             gh api --method PATCH "repos/$REPO/issues/comments/$existing" -F body=@evidence.md >/dev/null
           else
