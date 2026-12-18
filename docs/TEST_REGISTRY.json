@@ -185,6 +185,124 @@
       ],
       "conclusion": "success",
       "scope": "Exact PR head; 213 Laravel tests/4786 assertions, 9 focused arithmetic/scheduling/allocation tests; both full CRM-to-cash approval policies; authenticated 390/1366 dark/light numeric contrast text min 7.0021, focus min 6.6545; three forbidden writes 403. Integration merge 1e314840a8ed7def0875a0c5e697f1c359fa09f7. Full accessibility still incomplete."
+    },
+    {
+      "pr": 409,
+      "head": "f54bf18f2eb0604cbc5df5ea6773ad68254bfb37",
+      "merge": "1cc2e56a393ab270dcca31f0792c729040a5842f",
+      "runs": [
+        49927545323,
+        49927545530,
+        49927545491,
+        49927545618,
+        49927545476
+      ],
+      "conclusion": "success",
+      "scope": "Exact PR head; SP03 consolidated development acceptance — P10 and P09/P11/P12 gate register"
+    },
+    {
+      "pr": 412,
+      "head": "0cd69070e347f7029ca9d73c3c59c416118fa352",
+      "merge": "b1f05aaa2db110df071aa1c03125a085886b0bba",
+      "runs": [
+        50004095409,
+        50004095708,
+        50004095528,
+        50004095770,
+        50004095452
+      ],
+      "conclusion": "success",
+      "scope": "Exact PR head; SP04.1 P13–P14 native paid-sale receipt and installed journal recovery"
+    },
+    {
+      "pr": 413,
+      "head": "10ceb6c591faeeefec31d682c5d2fc0e345e2aab",
+      "merge": "867e78ef3722bf9a0191ea59e3cf38cb09fb8ad8",
+      "runs": [
+        50009225235,
+        50009225216,
+        50009225241,
+        50009225224,
+        50009225284,
+        50009225324
+      ],
+      "conclusion": "success",
+      "scope": "Exact PR head; SP04.2 P13–P14: native paid return, real version upgrade and test-active roadmap"
+    },
+    {
+      "pr": 414,
+      "head": "deeedf20fc132afdefb6626125f9cdf05140f754",
+      "merge": "a0d587dada3861c69ed63cff05d79cd550d60247",
+      "runs": [
+        50044879759,
+        50044879775,
+        50044879766,
+        50044879916,
+        50044879741,
+        50044880132
+      ],
+      "conclusion": "success",
+      "scope": "Exact PR head; SP04.3: encrypted offline receivables, partial settlements and 0.1.3 upgrade"
+    },
+    {
+      "pr": 415,
+      "head": "8717b18c36e5ef43b6de1c1ea28a80c9515a9db4",
+      "merge": "5649603d60b8d8906f2d5ca601c5c5e7712a482a",
+      "runs": [
+        50103513353,
+        50103513419,
+        50103513188,
+        50103513431,
+        50103513146,
+        50103513139
+      ],
+      "conclusion": "success",
+      "scope": "Exact PR head; SP04.4: partial credit notes, audited period lock and Windows 0.1.4"
+    },
+    {
+      "pr": 416,
+      "head": "4334d1031b1d19eb30c73097dc8586971654a6ed",
+      "merge": "7c306e69d4716a53131e2ea0f3d24473912210b3",
+      "runs": [
+        50158941628,
+        50158941328,
+        50158941245,
+        50158941202,
+        50158941312,
+        50158941129
+      ],
+      "conclusion": "success",
+      "scope": "Exact PR head; SP04.5: native pre-invoice advance receipt and noncash allocation"
+    },
+    {
+      "pr": 417,
+      "head": "cbd41c38e9171a563e40b993c7ebabb42a6477cd",
+      "merge": "71a0f6765cd8dcea102e717c2e28af0d8e57aa9b",
+      "runs": [
+        50162558795,
+        50162558597,
+        50162558611,
+        50162558541,
+        50162558771,
+        50162558591
+      ],
+      "conclusion": "success",
+      "scope": "Exact PR head; SP04.6: encrypted native warehouse, LOT and serial quantity movements"
+    },
+    {
+      "pr": 418,
+      "head": "3586b001a6c9c3030e59e43b676369340b859c87",
+      "merge": "8168520420da9395c1a1bfac7904a715d6267d01",
+      "runs": [
+        50168643928,
+        50168643859,
+        50168643842,
+        50168643893,
+        50168643949,
+        50168643923
+      ],
+      "conclusion": "success",
+      "scope": "Exact PR head; SP04.7: atomic valued warehouse stock, encrypted document archive and Windows 0.1.7"
     }
   ]
 }
