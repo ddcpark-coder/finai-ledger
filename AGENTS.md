@@ -110,3 +110,6 @@ This repository file binds coding agents that load it. GitHub cannot change Chat
 
 ## Persistent development memory
 Before editing, read docs/DEVELOPMENT_HANDOFF.md, docs/PROJECT_STATE.json and docs/TASK_QUEUE.json when present, then reconcile with live branch, PR and CI state. At cycle end update handoff and relevant registries in the same PR. Preserve all existing safety rules. Never infer approval or acceptance from a registry alone.
+
+## Active agent coordination (2026-12-18)
+ChatGPT, Codex and Google Antigravity are the active agent roster. Jules is excluded from new assignments; preserve historical evidence. Before coding, read docs/DOCUMENTATION_INDEX.md, docs/DEVELOPMENT_REGISTER.json and docs/TASK_QUEUE.json. Claim a task in a GitHub issue with agent, scope, branch and base SHA; check existing claims and open PRs first. Do not edit overlapping files concurrently; coordinate dependencies before claiming a conflicting task. Use separate branches and PRs, record exact CI evidence, and release the claim at handoff. No agent gains additional deployment authority. Prioritize business implementation SP04.8 over administrative work. Do not routinely check disk quota.
