@@ -1,0 +1,326 @@
+{
+  "schema": 1,
+  "as_of": "2026-12-18",
+  "scope": "Imported historical evidence; not exhaustive. TEST_REGISTRY remains authoritative for run IDs.",
+  "records": [
+    {
+      "id": "DEV-PR-384",
+      "pr": 384,
+      "head": "264910056db92c3e67311e488b8a7d0069b28c04",
+      "merge": null,
+      "task_ids": [
+        "FIN-SP03"
+      ],
+      "scope": "workflow-level",
+      "evidence_ref": "TEST_REGISTRY.json#PR-384",
+      "status": "historical_evidence",
+      "formal_acceptance": "not_inferred"
+    },
+    {
+      "id": "DEV-PR-385",
+      "pr": 385,
+      "head": "4c04ce9e987e3632b924753ae46d2d43c1895de8",
+      "merge": null,
+      "task_ids": [
+        "FIN-SP03"
+      ],
+      "scope": "PR head only. MRP invalid action and unauthorized save, dependency lock",
+      "evidence_ref": "TEST_REGISTRY.json#PR-385",
+      "status": "historical_evidence",
+      "formal_acceptance": "not_inferred"
+    },
+    {
+      "id": "DEV-PR-386",
+      "pr": 386,
+      "head": "d58bd0c6822521cb2d7fc0f61218f3caf4517dcf",
+      "merge": null,
+      "task_ids": [
+        "FIN-SP03"
+      ],
+      "scope": "PR head only. Credits, bank, tax and GL replay, nested BOM, shop acknowledgements, client and authenticated browser 390/1366. Automated contrast incomplete.",
+      "evidence_ref": "TEST_REGISTRY.json#PR-386",
+      "status": "historical_evidence",
+      "formal_acceptance": "not_inferred"
+    },
+    {
+      "id": "DEV-PR-387",
+      "pr": 387,
+      "head": "1cafec7ae5d365a37f8f9a2db65786e1f9876251",
+      "merge": null,
+      "task_ids": [
+        "FIN-SP03"
+      ],
+      "scope": "PR head only. Pinned e-SLOG XSD, EUR 380 and linked 381 chain, Laravel and private artifact. No EN 16931 or digital signature certification.",
+      "evidence_ref": "TEST_REGISTRY.json#PR-387",
+      "status": "historical_evidence",
+      "formal_acceptance": "not_inferred"
+    },
+    {
+      "id": "DEV-PR-389",
+      "pr": 389,
+      "head": "c3a8183cc71ddd38fef424b60b896edaf4fe7e7f",
+      "merge": null,
+      "task_ids": [
+        "FIN-SP03"
+      ],
+      "scope": "Final PR head only. Supplier returns, serial receipt, stock, DMS, GL, settlement, rollback and portable recovery. Earlier runs 49752926719 and 49753233326 exposed receipt indexing failure.",
+      "evidence_ref": "TEST_REGISTRY.json#PR-389",
+      "status": "historical_evidence",
+      "formal_acceptance": "not_inferred"
+    },
+    {
+      "id": "DEV-PR-391",
+      "pr": 391,
+      "head": "44c361df72ec549624890e3250e7aef34551733d",
+      "merge": null,
+      "task_ids": [
+        "FIN-SP03"
+      ],
+      "scope": "PR head workflow-level; dedicated return UI scenario remains open.",
+      "evidence_ref": "TEST_REGISTRY.json#PR-391",
+      "status": "historical_evidence",
+      "formal_acceptance": "not_inferred"
+    },
+    {
+      "id": "DEV-PR-392",
+      "pr": 392,
+      "head": "a50bad50391ec67277fa8ccae2ccf5f58a83c137",
+      "merge": null,
+      "task_ids": [
+        "FIN-SP03"
+      ],
+      "scope": "PR head; deferred acknowledgement replay and typed timeout; no live POS.",
+      "evidence_ref": "TEST_REGISTRY.json#PR-392",
+      "status": "historical_evidence",
+      "formal_acceptance": "not_inferred"
+    },
+    {
+      "id": "DEV-PR-396",
+      "pr": 396,
+      "head": "8c42a674e1c9c7039049c5c7e6b62996bdae9030",
+      "merge": null,
+      "task_ids": [
+        "FIN-SP03"
+      ],
+      "scope": "Directly verified workflow metadata; exact PR head only, not formal package or merged candidate certification.",
+      "evidence_ref": "TEST_REGISTRY.json#PR-396",
+      "status": "historical_evidence",
+      "formal_acceptance": "not_inferred"
+    },
+    {
+      "id": "DEV-PR-402",
+      "pr": 402,
+      "head": "92242cbee731a040331c1d245cee40df5b468eed",
+      "merge": null,
+      "task_ids": [
+        "FIN-SP03"
+      ],
+      "scope": "Directly verified workflow metadata; exact PR head only, not formal package or merged candidate certification.",
+      "evidence_ref": "TEST_REGISTRY.json#PR-402",
+      "status": "historical_evidence",
+      "formal_acceptance": "not_inferred"
+    },
+    {
+      "id": "DEV-PR-403",
+      "pr": 403,
+      "head": "ba287b09ec41acc4c5ef382a22e352036fbba59f",
+      "merge": null,
+      "task_ids": [
+        "FIN-SP03"
+      ],
+      "scope": "Directly verified workflow metadata; exact PR head only, not formal package or merged candidate certification.",
+      "evidence_ref": "TEST_REGISTRY.json#PR-403",
+      "status": "historical_evidence",
+      "formal_acceptance": "not_inferred"
+    },
+    {
+      "id": "DEV-PR-404",
+      "pr": 404,
+      "head": "bb560fd1ebbbe2db1af423b4df7425d01043a4f0",
+      "merge": null,
+      "task_ids": [
+        "FIN-SP03"
+      ],
+      "scope": "Directly verified workflow metadata; exact PR head only, not formal package or merged candidate certification.",
+      "evidence_ref": "TEST_REGISTRY.json#PR-404",
+      "status": "historical_evidence",
+      "formal_acceptance": "not_inferred"
+    },
+    {
+      "id": "DEV-PR-405",
+      "pr": 405,
+      "head": "a8288682ea475482699282cfe7707b4bb8793e0f",
+      "merge": null,
+      "task_ids": [
+        "FIN-SP03"
+      ],
+      "scope": "Final PR head; native disposable hosted-runner MariaDB 10.11.14, authenticated read-only POS audit, refund trace and concurrent commerce PASS. Prior 49896626966 failed before test launch due Docker pull. No formal certification.",
+      "evidence_ref": "TEST_REGISTRY.json#PR-405",
+      "status": "historical_evidence",
+      "formal_acceptance": "not_inferred"
+    },
+    {
+      "id": "DEV-PR-407",
+      "pr": 407,
+      "head": "7cd34a4ffdf0fd993b537a298ca954450bcf796a",
+      "merge": null,
+      "task_ids": [
+        "FIN-SP03"
+      ],
+      "scope": "Exact consolidated PR head; 212 Laravel tests/4716 assertions, 21 successful workflow conclusions. Main merge aeea05114bcc35bbf34169bb79d8d23a7bde293c protected synthetic API and web publish PASS in 49920161495/49920161335; no real-data approval.",
+      "evidence_ref": "TEST_REGISTRY.json#PR-407",
+      "status": "historical_evidence",
+      "formal_acceptance": "not_inferred"
+    },
+    {
+      "id": "DEV-PR-408",
+      "pr": 408,
+      "head": "d309367bc33d1ef854a29748f64d0e03bc4e0160",
+      "merge": null,
+      "task_ids": [
+        "FIN-SP03"
+      ],
+      "scope": "Exact PR head; 213 Laravel tests/4786 assertions, 9 focused arithmetic/scheduling/allocation tests; both full CRM-to-cash approval policies; authenticated 390/1366 dark/light numeric contrast text min 7.0021, focus min 6.6545; three forbidden writes 403. Integration merge 1e314840a8ed7def0875a0c5e697f1c359fa09f7. Full accessibility still incomplete.",
+      "evidence_ref": "TEST_REGISTRY.json#PR-408",
+      "status": "historical_evidence",
+      "formal_acceptance": "not_inferred"
+    },
+    {
+      "id": "DEV-PR-409",
+      "pr": 409,
+      "head": "f54bf18f2eb0604cbc5df5ea6773ad68254bfb37",
+      "merge": "1cc2e56a393ab270dcca31f0792c729040a5842f",
+      "task_ids": [
+        "FIN-SP03"
+      ],
+      "scope": "Exact PR head; SP03 consolidated development acceptance — P10 and P09/P11/P12 gate register",
+      "evidence_ref": "TEST_REGISTRY.json#PR-409",
+      "status": "merged",
+      "formal_acceptance": "not_inferred"
+    },
+    {
+      "id": "DEV-PR-412",
+      "pr": 412,
+      "head": "0cd69070e347f7029ca9d73c3c59c416118fa352",
+      "merge": "b1f05aaa2db110df071aa1c03125a085886b0bba",
+      "task_ids": [
+        "FIN-P13",
+        "FIN-P14"
+      ],
+      "scope": "Exact PR head; SP04.1 P13–P14 native paid-sale receipt and installed journal recovery",
+      "evidence_ref": "TEST_REGISTRY.json#PR-412",
+      "status": "merged",
+      "formal_acceptance": "not_inferred"
+    },
+    {
+      "id": "DEV-PR-413",
+      "pr": 413,
+      "head": "10ceb6c591faeeefec31d682c5d2fc0e345e2aab",
+      "merge": "867e78ef3722bf9a0191ea59e3cf38cb09fb8ad8",
+      "task_ids": [
+        "FIN-P13",
+        "FIN-P14"
+      ],
+      "scope": "Exact PR head; SP04.2 P13–P14: native paid return, real version upgrade and test-active roadmap",
+      "evidence_ref": "TEST_REGISTRY.json#PR-413",
+      "status": "merged",
+      "formal_acceptance": "not_inferred"
+    },
+    {
+      "id": "DEV-PR-414",
+      "pr": 414,
+      "head": "deeedf20fc132afdefb6626125f9cdf05140f754",
+      "merge": "a0d587dada3861c69ed63cff05d79cd550d60247",
+      "task_ids": [
+        "FIN-P13",
+        "FIN-P14"
+      ],
+      "scope": "Exact PR head; SP04.3: encrypted offline receivables, partial settlements and 0.1.3 upgrade",
+      "evidence_ref": "TEST_REGISTRY.json#PR-414",
+      "status": "merged",
+      "formal_acceptance": "not_inferred"
+    },
+    {
+      "id": "DEV-PR-415",
+      "pr": 415,
+      "head": "8717b18c36e5ef43b6de1c1ea28a80c9515a9db4",
+      "merge": "5649603d60b8d8906f2d5ca601c5c5e7712a482a",
+      "task_ids": [
+        "FIN-P13",
+        "FIN-P14"
+      ],
+      "scope": "Exact PR head; SP04.4: partial credit notes, audited period lock and Windows 0.1.4",
+      "evidence_ref": "TEST_REGISTRY.json#PR-415",
+      "status": "merged",
+      "formal_acceptance": "not_inferred"
+    },
+    {
+      "id": "DEV-PR-416",
+      "pr": 416,
+      "head": "4334d1031b1d19eb30c73097dc8586971654a6ed",
+      "merge": "7c306e69d4716a53131e2ea0f3d24473912210b3",
+      "task_ids": [
+        "FIN-P13",
+        "FIN-P14"
+      ],
+      "scope": "Exact PR head; SP04.5: native pre-invoice advance receipt and noncash allocation",
+      "evidence_ref": "TEST_REGISTRY.json#PR-416",
+      "status": "merged",
+      "formal_acceptance": "not_inferred"
+    },
+    {
+      "id": "DEV-PR-417",
+      "pr": 417,
+      "head": "cbd41c38e9171a563e40b993c7ebabb42a6477cd",
+      "merge": "71a0f6765cd8dcea102e717c2e28af0d8e57aa9b",
+      "task_ids": [
+        "FIN-P13",
+        "FIN-P14"
+      ],
+      "scope": "Exact PR head; SP04.6: encrypted native warehouse, LOT and serial quantity movements",
+      "evidence_ref": "TEST_REGISTRY.json#PR-417",
+      "status": "merged",
+      "formal_acceptance": "not_inferred"
+    },
+    {
+      "id": "DEV-PR-418",
+      "pr": 418,
+      "head": "3586b001a6c9c3030e59e43b676369340b859c87",
+      "merge": "8168520420da9395c1a1bfac7904a715d6267d01",
+      "task_ids": [
+        "FIN-P13",
+        "FIN-P14"
+      ],
+      "scope": "Exact PR head; SP04.7: atomic valued warehouse stock, encrypted document archive and Windows 0.1.7",
+      "evidence_ref": "TEST_REGISTRY.json#PR-418",
+      "status": "merged",
+      "formal_acceptance": "not_inferred"
+    },
+    {
+      "id": "DEV-PR-419",
+      "pr": 419,
+      "head": "031d42584f6f3763171dd181534400a49fe3c183",
+      "merge": "096bd21fd31a4343ba6dfbb0548220c5ea486802",
+      "task_ids": [
+        "FIN-MEMORY"
+      ],
+      "scope": "Documentation validation only; not live automation acceptance",
+      "evidence_ref": "TEST_REGISTRY.json#PR-419",
+      "status": "merged",
+      "formal_acceptance": "not_inferred"
+    },
+    {
+      "id": "DEV-PR-420",
+      "pr": 420,
+      "head": "8361524f4485ba9321702eb1030982cc80b0098f",
+      "merge": "96254fe50c65f9454b7cb5f333aca55e12edeb1a",
+      "task_ids": [
+        "FIN-MEMORY"
+      ],
+      "scope": "Documentation validation only; not live automation acceptance",
+      "evidence_ref": "TEST_REGISTRY.json#PR-420",
+      "status": "merged",
+      "formal_acceptance": "not_inferred"
+    }
+  ]
+}
