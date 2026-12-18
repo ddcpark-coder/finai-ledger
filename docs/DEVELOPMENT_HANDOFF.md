@@ -1,5 +1,5 @@
 # FinAI persistent development handoff
-Updated: 2026-12-16
+Updated: 2026-12-18
 
 ## Read before development
 Read this file, docs/MASTER_PLAN_V4.md, docs/FINAI_MODULE_CATALOG_V4.json, docs/SP03_ACCEPTANCE_EVIDENCE_20261215.md and GitHub issue #382. Inspect current branch HEAD, open PRs and CI before acting; this snapshot is not a substitute for live repository state.
@@ -91,3 +91,6 @@ Main #409 1cc2e56a393ab270dcca31f0792c729040a5842f; exact PR-head 5/5 PASS; API 
 
 ## SP04.7 • 17.12.2026 • #411
 #417 merged 71a0f6765cd8dcea102e717c2e28af0d8e57aa9b, exact head cbd41c38e9171a563e40b993c7ebabb42a6477cd 6/6 PASS, exact 0.1.5 to 0.1.6 upgrade 50162558591 PASS, installer SHA256 4FBE0AAF3C6BD43266FBE67C53DED400923C98D0668C000EFCF2970ADE5D328A. Candidate 0.1.7 separate valued stock in synthetic companies, fixed receipt cost per SKU/LOT/serial, atomic GL journal and encrypted MAC-chained generated stock document bytes/checksum, no GL on transfer. No arbitrary file import, VAT, supplier invoice settlement, existing stock migration or general DMS. Reject mixed quantity-only/valued history, conflicting costs/documents, oversell, viewer and foreign access, closed period. Target 10×1250 cents received, transfer 4, issue 1, ending value 11250, balanced turnover 13750; encrypted archive recovery. CI pending. No new hosting or real data; P13/P14 and independent gates open, formal 9/20. Next: connect procurement to actual receipts/invoices, DMS supporting documents, mobile acceptance and physical offline QA.
+
+## Current checkpoint — 2026-12-18
+#418 merged 8168520420da9395c1a1bfac7904a715d6267d01; exact head 3586b001a6c9c3030e59e43b676369340b859c87, 6/6 PASS, installer 50168643928. Windows 0.1.7 unsigned synthetic QA. Initial mixed-stock guard failure corrected before merge. Next SP04.8 on main: procurement/invoice integration, DMS, mobile P15–16. Formal 9/20. Historical candidate entries above are superseded. No hosting or real data. Registry reconciled from GitHub Actions; after each merge update state, queue and evidence before next business cycle. Automatic writeback remains pending.
