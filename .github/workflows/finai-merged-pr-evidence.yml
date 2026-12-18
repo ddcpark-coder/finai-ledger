@@ -1,0 +1,44 @@
+name: FinAI merged PR evidence
+on:
+  pull_request_target:
+    types: [closed]
+    branches: [main]
+permissions:
+  contents: read
+  actions: read
+  pull-requests: write
+jobs:
+  record:
+    if: github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Record exact-head workflow evidence in PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[0-9]+$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ && "$MERGE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          gh api --paginate "repos/$REPO/actions/runs?head_sha=$HEAD_SHA&event=pull_request&per_page=100" --jq '.workflow_runs[] | [.id,.status,(.conclusion // "pending")] | @tsv' > runs.tsv
+          sort -u runs.tsv -o runs.tsv
+          {
+            echo '<!-- finai-memory-v2 -->'
+            echo '### Automated merge evidence'
+            echo "Head: $HEAD_SHA"
+            echo "Merge: $MERGE_SHA"
+            echo 'Workflow run ID / status / conclusion:'
+            echo '~~~'
+            cat runs.tsv
+            echo '~~~'
+            echo 'Snapshot only; not formal acceptance or deployment approval. Empty or pending evidence requires review.'
+          } > evidence.md
+          existing=$(gh api --paginate "repos/$REPO/issues/$PR/comments?per_page=100" --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- finai-memory-v2 -->"))) | .id' | head -n 1)
+          if [[ -n "$existing" ]]; then
+            gh api --method PATCH "repos/$REPO/issues/comments/$existing" -F body=@evidence.md >/dev/null
+          else
+            gh api --method POST "repos/$REPO/issues/$PR/comments" -F body=@evidence.md >/dev/null
+          fi
