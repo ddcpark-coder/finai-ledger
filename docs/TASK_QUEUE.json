@@ -18,7 +18,8 @@
         "P11": "Signed synthetic Shopify/WooCommerce, retry/concurrency, POS read-only audit PASS. Actual device/provider acceptance outstanding; no real payments.",
         "P12": "Authenticated keyboard KPI, source and archive plus computed selected contrast and three denied writes PASS. Full independent accessibility and official document gate outstanding."
       },
-      "next": "External acceptance evidence for P09/P11/P12: official validator report and independently verified signature; provider sandbox/device approval; independent accessibility and official source review. No real data. Continue independent P13/P14 implementation while external evidence is pending, without marking blocked packages accepted."
+      "next": "External acceptance evidence for P09/P11/P12: official validator report and independently verified signature; provider sandbox/device approval; independent accessibility and official source review. No real data. Continue independent P13/P14 implementation while external evidence is pending, without marking blocked packages accepted.",
+      "id": "FIN-SP03"
     },
     {
       "issue": 411,
@@ -33,7 +34,41 @@
         "P13": "SP04.6 quantity ledger PASS; SP04.7 separate fixed-cost valued stock with atomic GL and generated encrypted document archive PASS (synthetic scope). Production/procurement, invoice integration, external DMS file import, multiple advances/refunds and independent acceptance remain.",
         "P14": "Exact 0.1.6→0.1.7 upgrade PASS; physical disconnected device and downgrade QA pending."
       },
-      "next": "SP04.8: connect procurement/invoice and stock, extend DMS; progress Mobile P15–16 independently. No formal acceptance without evidence."
+      "next": "SP04.8: connect procurement/invoice and stock, extend DMS; progress Mobile P15–16 independently. No formal acceptance without evidence.",
+      "id": "FIN-P13-P14",
+      "subtask_ids": [
+        "FIN-P13",
+        "FIN-P14"
+      ]
+    },
+    {
+      "id": "FIN-MEMORY",
+      "status": "open",
+      "priority": 2,
+      "packages": [],
+      "next": "Verify merge evidence, reconcile registers, detect stale records; continue SP04.8 independently."
+    },
+    {
+      "id": "FIN-P15-P16",
+      "status": "planned",
+      "priority": 2,
+      "packages": [
+        "P15",
+        "P16"
+      ],
+      "next": "Mobile PWA offline and physical device acceptance"
+    },
+    {
+      "id": "FIN-P17-P20",
+      "status": "planned",
+      "priority": 3,
+      "packages": [
+        "P17",
+        "P18",
+        "P19",
+        "P20"
+      ],
+      "next": "Follow approved master plan and test-active roadmap"
     }
   ]
 }
