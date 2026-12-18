@@ -1,7 +1,8 @@
 # FinAI 4.0 — razvojni načrt do aktivne testne izdaje (WEB / Windows / Mobile)
-Datum: 17. 12. 2026. Namen: interni testni RC z izključno sintetičnimi podatki; ni javna komercialna izdaja, zakonska certifikacija ali dovoljenje za dejanske transakcije. Izvor: MASTER_PLAN_V4.md, FINAI_MODULE_CATALOG_V4.json, #382, #411.
+Datum: 18. 12. 2026. Namen: interni testni RC z izključno sintetičnimi podatki; ni javna komercialna izdaja, zakonska certifikacija ali dovoljenje za dejanske transakcije. Izvor: MASTER_PLAN_V4.md, FINAI_MODULE_CATALOG_V4.json, #382, #411.
 
 ## 1. Izhodišče in definicija konca
+**Aktualizacija 18.12.:** SP04.1–7 merged; Windows 0.1.7 unsigned synthetic QA, #418 six exact-head workflows PASS. Next SP04.8 procurement/invoice integration and DMS; physical offline acceptance remains open. Historical baseline below is retained for traceability.
 - P01–P08: predhodno sprejeti; ne ponavljamo nespremenjenih testov. P10 formalno sprejet za razvoj, P09/P11/P12 odprti zaradi zunanjih dokazil. Formalno 9/20 (45 %).
 - #412 main b1f05aaa2db110df071aa1c03125a085886b0bba: 5/5 CI, nativna sintetična plačana prodaja, šifrirani trezor, bralni pregled, obnovitev in ponovna namestitev iste različice.
 - WEB #407 in API #409 sta varovani sintetični gostovani izdaji; Windows razvojni namestitveni artefakt 0.1.1; Mobile PWA razvojni postopki že obstajajo, ne potrjena fizična naprava.
