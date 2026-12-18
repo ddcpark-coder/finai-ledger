@@ -94,3 +94,6 @@ Main #409 1cc2e56a393ab270dcca31f0792c729040a5842f; exact PR-head 5/5 PASS; API 
 
 ## Current checkpoint — 2026-12-18
 #418 merged 8168520420da9395c1a1bfac7904a715d6267d01; exact head 3586b001a6c9c3030e59e43b676369340b859c87, 6/6 PASS, installer 50168643928. Windows 0.1.7 unsigned synthetic QA. Initial mixed-stock guard failure corrected before merge. Next SP04.8 on main: procurement/invoice integration, DMS, mobile P15–16. Formal 9/20. Historical candidate entries above are superseded. No hosting or real data. Registry reconciled from GitHub Actions; after each merge update state, queue and evidence before next business cycle. Automatic writeback remains pending.
+
+## Memory 2 phase 2 — candidate
+Merged same-repository PRs to main trigger a metadata-only evidence comment (exact head, merge SHA, run IDs and outcomes). No PR code checkout, secrets, deployment or direct main writes. Comment is a durable snapshot, not formal acceptance; pending/empty evidence requires review. At each new cycle reconcile TEST_REGISTRY, PROJECT_STATE and TASK_QUEUE against merged PR evidence. Automated JSON writeback and stale-state enforcement remain separate pending tasks. First live merge event must be verified before calling automation operational.
