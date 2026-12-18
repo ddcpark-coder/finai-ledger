@@ -30,10 +30,10 @@
       ],
       "acceptance": "MASTER_PLAN_V4.md phase 3; native standalone encrypted business engine, exact totals, role isolation, clean offline install, wrong key and portable restore",
       "remaining": {
-        "P13": "SP04.6 quantity ledger PASS; SP04.7 separate fixed-cost valued stock with atomic GL and generated encrypted document archive candidate. Production/procurement, invoice integration, external DMS file import, multiple advances/refunds and independent acceptance remain.",
-        "P14": "Exact 0.1.5→0.1.6 upgrade PASS; 0.1.7 candidate; physical disconnected device and downgrade QA pending."
+        "P13": "SP04.6 quantity ledger PASS; SP04.7 separate fixed-cost valued stock with atomic GL and generated encrypted document archive PASS (synthetic scope). Production/procurement, invoice integration, external DMS file import, multiple advances/refunds and independent acceptance remain.",
+        "P14": "Exact 0.1.6→0.1.7 upgrade PASS; physical disconnected device and downgrade QA pending."
       },
-      "next": "Verify SP04.7 exact head; connect procurement/invoice and stock, extend DMS; progress Mobile P15–16 independently. No formal acceptance without evidence."
+      "next": "SP04.8: connect procurement/invoice and stock, extend DMS; progress Mobile P15–16 independently. No formal acceptance without evidence."
     }
   ]
 }
