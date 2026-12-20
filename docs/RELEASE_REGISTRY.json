@@ -116,6 +116,16 @@
       "sha256": "e80ebd780eea547a64d7d2aae383064ba73dd473d8e3446475b0b79591924f0d",
       "status": "guarded_gate_candidate_not_installed",
       "live_reverified": false
+    },
+    {
+      "platform": "WEB/PWA",
+      "version": "SP05.2-reviewed-quantities",
+      "pr": 439,
+      "head": "a3ba381a6e2d62559b9225ece6a073529f65966d",
+      "merge": "3a3fab0955bb911de6cbcd97d5f0c637ee374722",
+      "run": 50680355857,
+      "status": "repository_only_not_deployed",
+      "live_reverified": false
     }
   ]
 }

@@ -526,6 +526,23 @@
       "branch": "feature/sp052-reviewed-conflict",
       "claim": "released_in_issue",
       "issue": 427
+    },
+    {
+      "id": "DEV-PR-439",
+      "pr": 439,
+      "head": "a3ba381a6e2d62559b9225ece6a073529f65966d",
+      "merge": "3a3fab0955bb911de6cbcd97d5f0c637ee374722",
+      "task_ids": [
+        "FIN-P15-P16"
+      ],
+      "scope": "Fixed synthetic raster quantity review. Local 2/2. PWA 22/22 including real Chromium IndexedDB reload and tenant separation, UI 84/84. First PWA run 50680110355 failed on duplicate document text. Duplicate removed and offline assertions scoped to tenant switch. No physical QA or host publication.",
+      "evidence_ref": "TEST_REGISTRY.json#PR-439",
+      "status": "merged",
+      "formal_acceptance": "not_inferred",
+      "agent": "OpenAI Codex",
+      "branch": "feature/sp052-reviewed-quantities",
+      "claim": "released_in_issue",
+      "issue": 427
     }
   ]
 }
