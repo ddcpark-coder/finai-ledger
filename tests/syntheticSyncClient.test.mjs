@@ -1,3 +1,4 @@
+import {createHash} from "node:crypto";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {syntheticSyncAvailable,createSyntheticSyncClient,planSyntheticUpload}
@@ -25,6 +26,7 @@ test("client sends no remote write on GET; one explicit encrypted upload uses se
    ?{company_id:1,document_id:env.documentId,version:0,envelope:null,demo_only:true,real_sync_enabled:false}
    :{company_id:1,document_id:env.documentId,version:init.method==="POST"?1:0,
      demo_only:true,real_sync_enabled:false};
+  if(init.method==="POST")Object.assign(data,receipt());
   return {ok:true,json:async()=>({data})};
  };
  const client=createSyntheticSyncClient({
@@ -76,4 +78,32 @@ test("two devices: stale revision cannot replace remote and no automatic merge",
  assert.deepEqual(planSyntheticUpload({remoteVersion:0,localEnvelope:null}),{
   state:"no-local-proof"
  });
+});
+
+function receipt(){
+ return {company_id:1,document_id:env.documentId,version:1,demo_only:true,real_sync_enabled:false,
+  client_event_id:"1069a8cb-93c6-4a6f-8a8c-5fb138f7a801",expected_version:0,
+  payload_sha256:createHash("sha256").update(JSON.stringify(env)).digest("hex"),
+  encrypted_demo_envelope_stored:true,business_document_created:false,already_received:false};
+}
+test("a retry needs the original event, revision and ciphertext even across async session refresh",async()=>{
+ let ack={...receipt(),already_received:true};
+ const client=createSyntheticSyncClient({base,origin,cookie:()=>"XSRF-TOKEN=qa",
+  fetcher:async(_url,init)=>{
+   if(init.method==="POST")assert.deepEqual(JSON.parse(init.body).envelope,env);
+   return {ok:true,json:async()=>({data:ack})};
+  }});
+ const send=()=>{
+  const envelope={...env};
+  const result=client.upload(1,{eventId:receipt().client_event_id,expectedVersion:0,envelope});
+  envelope.ciphertext="changed";
+  return result;
+ };
+ assert.equal((await send()).already_received,true);
+ for(const mismatch of [{client_event_id:"other"},{expected_version:1},{version:2},
+  {company_id:2},{document_id:"other"},{payload_sha256:"0".repeat(64)},
+  {payload_sha256:undefined},{business_document_created:true},{encrypted_demo_envelope_stored:false}]){
+  ack={...receipt(),...mismatch};
+  await assert.rejects(send(),/Potrditev/);
+ }
 });

@@ -93,6 +93,35 @@ def existing_or_create(a, fd, name, data):
         if mode != 0o600 or existing != data:
             raise Denied("different staged artifact")
 
+def verified_manifest(a, packaging, fd, old, old_sha):
+    prefix = "finai-api-" + old[:12]
+    old_manifest, _ = a.checked_file(fd, prefix + "-manifest.json", a.UID, LIMIT, private=True)
+    a.checked_file(fd, prefix + "-package.tar.gz", a.UID, LIMIT, private=True, digest=old_sha)
+    packaging.verify(a.PRIVATE / (prefix + "-package.tar.gz"), json.loads(old_manifest), expected_commit=old)
+    return old_manifest
+
+def verify_active(a, packaging, fd, opened, old, old_sha, old_manifest):
+    a.COMMIT, a.ARCHIVE_SHA = old, old_sha
+    a.RELEASE = a.PRIVATE / ("release-" + old + "-" + old_sha[:12])
+    opened.append(a.directory(a.RELEASE, a.UID, private=True))
+    a.verify_release(a.RELEASE, a.UID, json.loads(old_manifest))
+    shared = a.directory(a.SHARED, a.UID, private=True)
+    opened.append(shared)
+    a.checked_file(shared, ".env", a.UID, 50000, private=True)
+    recovery = a.directory(a.RECOVERY, a.UID, private=True)
+    opened.append(recovery)
+    doc = a.directory(a.DOCROOT, a.UID)
+    opened.append(doc)
+    switch = load("finai-next45-api-switch.py")
+    backups = [n for n in os.listdir(recovery) if re.fullmatch(r"api-htaccess-\d{8}T\d{6}Z-[0-9a-f]{12}\.bak", n)]
+    if len(backups) != 1:
+        raise Denied("ambiguous routing recovery point")
+    switch.active_public_boundary(doc, recovery, backups[0])
+    a.database_check()
+    if pointer(a, fd) != {"commit": old, "archive_sha256": old_sha}:
+        raise Denied("active release changed during checks")
+    return recovery, backups
+
 def main():
     operation, args = parse(os.environ.get("SSH_ORIGINAL_COMMAND", ""))
     a = load("finai-next44-activate-api.py")
@@ -105,6 +134,7 @@ def main():
         p = pointer(a, fd)
         if operation == "status":
             print("FINAI_API_GATE=v1")
+            print("FINAI_API_STAGE_GUARD=db-recovery-v1")
             print("active_commit=" + p["commit"])
             print("active_archive=" + p["archive_sha256"])
             return
@@ -114,6 +144,10 @@ def main():
         if operation == "stage":
             commit, archive_sha, manifest_sha = args
             archive, manifest = read_frame(sys.stdin.buffer, archive_sha, manifest_sha)
+            old, old_sha = p["commit"], p["archive_sha256"]
+            previous = verified_manifest(a, packaging, fd, old, old_sha)
+            same_schema(json.loads(previous), json.loads(manifest))
+            verify_active(a, packaging, fd, opened, old, old_sha, previous)
             with tempfile.TemporaryDirectory(prefix=".api-verify-", dir=incoming) as tmp:
                 path = Path(tmp) / "package.tar.gz"
                 path.write_bytes(archive)
@@ -130,33 +164,14 @@ def main():
         marker, mode = a.checked_file(fd, "ALLOW_API_AUTOMATION", a.UID, 4096, private=True)
         if mode != 0o600 or marker != b"FINAI_API_AUTOMATION_APPROVED=v1\n":
             raise Denied("API promotion disabled")
-        prefix = "finai-api-" + old[:12]
-        old_manifest, _ = a.checked_file(fd, prefix + "-manifest.json", a.UID, LIMIT, private=True)
-        a.checked_file(fd, prefix + "-package.tar.gz", a.UID, LIMIT, private=True, digest=old_sha)
-        packaging.verify(a.PRIVATE / (prefix + "-package.tar.gz"), json.loads(old_manifest), expected_commit=old)
+        old_manifest = verified_manifest(a, packaging, fd, old, old_sha)
         prefix_new = "finai-api-" + new[:12]
         candidate, _ = a.checked_file(incoming_fd, prefix_new + "-manifest.json", a.UID, LIMIT, private=True, digest=new_manifest_sha)
         a.checked_file(incoming_fd, prefix_new + "-package.tar.gz", a.UID, LIMIT, private=True, digest=new_sha)
         candidate_manifest = json.loads(candidate)
         packaging.verify(incoming / (prefix_new + "-package.tar.gz"), candidate_manifest, expected_commit=new)
         same_schema(json.loads(old_manifest), candidate_manifest)
-        a.COMMIT, a.ARCHIVE_SHA = old, old_sha
-        a.RELEASE = a.PRIVATE / ("release-" + old + "-" + old_sha[:12])
-        opened.append(a.directory(a.RELEASE, a.UID, private=True))
-        a.verify_release(a.RELEASE, a.UID, json.loads(old_manifest))
-        shared = a.directory(a.SHARED, a.UID, private=True)
-        opened.append(shared)
-        a.checked_file(shared, ".env", a.UID, 50000, private=True)
-        recovery = a.directory(a.RECOVERY, a.UID, private=True)
-        opened.append(recovery)
-        doc = a.directory(a.DOCROOT, a.UID)
-        opened.append(doc)
-        switch = load("finai-next45-api-switch.py")
-        backups = [n for n in os.listdir(recovery) if re.fullmatch(r"api-htaccess-\d{8}T\d{6}Z-[0-9a-f]{12}\.bak", n)]
-        if len(backups) != 1:
-            raise Denied("ambiguous routing recovery point")
-        switch.active_public_boundary(doc, recovery, backups[0])
-        a.database_check()
+        recovery, backups = verify_active(a, packaging, fd, opened, old, old_sha, old_manifest)
         a.smoke()
         snapshot = load("finai-next44-db-snapshot.py")
         snapshot.COMMIT, snapshot.ARCHIVE_SHA, snapshot.RELEASE = old, old_sha, a.RELEASE

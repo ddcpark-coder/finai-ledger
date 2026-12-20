@@ -67,12 +67,26 @@ export function createSyntheticSyncClient({
   status(companyId){return request("GET",urlFor(base,companyId))},
   latest(companyId){return request("GET",urlFor(base,companyId)+"/latest")},
   upload(companyId,{eventId,expectedVersion,envelope}){
-   if(typeof eventId!=="string"||!Number.isInteger(expectedVersion)||
+   if(typeof eventId!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(eventId)||
+     !Number.isSafeInteger(expectedVersion)||expectedVersion>2147483646||
      expectedVersion<0||!envelope||envelope.companyId!==companyId||
      envelope.documentId!==deliverySample(companyId).id)
     throw new Error("Neveljaven lokalni sintetični dogodek.");
-   return request("POST",urlFor(base,companyId),{
-    client_event_id:eventId,expected_version:expectedVersion,envelope
+   // Freeze exactly the ASCII envelope submitted across the async CSRF step.
+   const encoded=JSON.stringify(envelope);
+   const frozen=JSON.parse(encoded);
+   return crypto.subtle.digest("SHA-256",new TextEncoder().encode(encoded)).then(async bytes=>{
+    const digest=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");
+    const ack=await request("POST",urlFor(base,companyId),{
+     client_event_id:eventId,expected_version:expectedVersion,envelope:frozen
+    });
+    if(ack.company_id!==companyId||ack.document_id!==frozen.documentId||
+       ack.client_event_id!==eventId||ack.expected_version!==expectedVersion||
+       ack.version!==expectedVersion+1||ack.payload_sha256!==digest||
+       ack.encrypted_demo_envelope_stored!==true||ack.business_document_created!==false||
+       typeof ack.already_received!=="boolean")
+     throw new Error("Potrditev se ne ujema z dogodkom. Paket ostaja v čakalni vrsti.");
+    return ack;
    });
   }
  };

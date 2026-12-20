@@ -222,6 +222,7 @@ jobs:
           [[ "$denied" == 64 ]]
           status="$(ssh "${opts[@]}" "$remote" finai:api:status:v1)"
           grep -Fxq FINAI_API_GATE=v1 <<<"$status"
+          grep -Fxq FINAI_API_STAGE_GUARD=db-recovery-v1 <<<"$status"
           old="$(sed -n 's/^active_commit=//p' <<<"$status")"
           oldsha="$(sed -n 's/^active_archive=//p' <<<"$status")"
           [[ "$old" =~ ^[0-9a-f]{40}$ && "$oldsha" =~ ^[0-9a-f]{64}$ && "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
