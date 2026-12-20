@@ -123,9 +123,10 @@ final class SyntheticReceiptSync
                 ->where('user_id', $userId)->where('client_event_id', $eventId)->first();
             if ($previous) {
                 abort_unless($previous->document_id === $documentId
+                    && (int) $previous->version === $expectedVersion + 1
                     && hash_equals($previous->payload_sha256, $digest),
                     409, 'Changed duplicate event rejected.');
-                return $this->acknowledge($companyId, $documentId, (int) $previous->version, true);
+                return $this->acknowledge($companyId, $documentId, (int) $previous->version, true, $eventId, $digest);
             }
 
             $currentVersion = (int) (DB::table('synthetic_receipt_sync_events')
@@ -159,18 +160,21 @@ final class SyntheticReceiptSync
                 ], JSON_THROW_ON_ERROR),
                 'created_at' => now(),
             ]);
-            return $this->acknowledge($companyId, $documentId, $version, false);
+            return $this->acknowledge($companyId, $documentId, $version, false, $eventId, $digest);
         });
     }
 
     private function acknowledge(int $companyId, string $documentId, int $version,
-        bool $duplicate): array
+        bool $duplicate, string $eventId, string $digest): array
     {
         return [
             'company_id' => $companyId,
             'document_id' => $documentId,
             'version' => $version,
             'already_received' => $duplicate,
+            'client_event_id' => $eventId,
+            'expected_version' => $version - 1,
+            'payload_sha256' => $digest,
             'encrypted_demo_envelope_stored' => true,
             'business_document_created' => false,
             'real_sync_enabled' => false,

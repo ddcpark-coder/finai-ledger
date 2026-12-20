@@ -129,11 +129,21 @@ final class SyntheticReceiptSyncTest extends TestCase
             ->assertJsonPath('data.real_sync_enabled', false);
         $this->postJson($uri, $input)->assertOk()
             ->assertJsonPath('data.version', 1)
+            ->assertJsonPath('data.client_event_id', $input['client_event_id'])
+            ->assertJsonPath('data.expected_version', 0)
+            ->assertJsonPath('data.payload_sha256', hash('sha256', json_encode(
+                $input['envelope'], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR
+            )))
             ->assertJsonPath('data.already_received', false)
             ->assertJsonPath('data.business_document_created', false);
         $this->postJson($uri, $input)->assertOk()
             ->assertJsonPath('data.version', 1)
+            ->assertJsonPath('data.client_event_id', $input['client_event_id'])
+            ->assertJsonPath('data.expected_version', 0)
             ->assertJsonPath('data.already_received', true);
+        $wrongBase = $input;
+        $wrongBase['expected_version'] = 1;
+        $this->postJson($uri, $wrongBase)->assertStatus(409);
         $this->getJson($uri)->assertOk()->assertJsonPath('data.version', 1);
 
         $this->assertDatabaseCount('synthetic_receipt_sync_events', 1);
