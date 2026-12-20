@@ -145,7 +145,7 @@ internal sealed partial class EncryptedLedgerStore
         lock(stockGate)
         {
             using var db=OpenDb();RequireRole(db,session,company,write:false);
-            var sources=ReadPurchases(session,company).SelectMany(x=>new[]{x.Order.Id,x.Receipt?.Move.Reference,x.Invoice?.Id}.Concat(x.Payments.Select(p=>p.Id)))
+            var sources=ReadPurchases(session,company).SelectMany(x=>new[]{x.Order.Id,x.Receipt?.Move.Reference,x.Invoice?.Id}.Concat(x.Payments.Select(p=>p.Id)).Concat(x.Corrections.Select(c=>c.Id)))
                 .Concat(ReadPurchaseGroups(session,company).Select(x=>x.Group.Id)).ToHashSet();
             if(!sources.Contains(sourceId))throw new InvalidOperationException("Unknown purchase source");
             var rows=new List<PurchaseAttachment>();var ids=new HashSet<string>();

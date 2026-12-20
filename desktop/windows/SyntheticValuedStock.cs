@@ -137,24 +137,31 @@ internal sealed partial class EncryptedLedgerStore
             var closed=PeriodClosedThrough(db,tx,company);
             if(closed is not null && string.CompareOrdinal(now[..7],closed)<=0)
                 throw new InvalidOperationException("Synthetic period closed");
-            var lines=ValuedLines(move,unit);
-            string journal="-";
-            if(lines.Count>0)
-            {
-                foreach(var code in new[]{"9191","9192","9193"})
-                {
-                    using var cmd=db.CreateCommand();cmd.Transaction=tx;
-                    cmd.CommandText="INSERT OR IGNORE INTO accounts(company_id,code) VALUES($c,$a)";
-                    cmd.Parameters.AddWithValue("$c",company);cmd.Parameters.AddWithValue("$a",code);
-                    cmd.ExecuteNonQuery();
-                }
-                journal=PostJournalInTransaction(db,tx,session,company,move.Reference,"SYNTHETIC STOCK "+move.Document,lines,now);
-            }
-            var bytes=DocumentBytes(move,unit,journal);
-            var saved=new ValuedMove(move,unit,journal,Convert.ToHexString(SHA256.HashData(bytes)),Convert.ToBase64String(bytes));
-            AppendAudit(db,tx,company,session.UserId,"stock.value.v1",ValuedPayload(saved),now);
+            var saved=AppendValued(db,tx,session,company,move,unit,now);
             tx.Commit();
             return saved;
         }
+    }
+
+    private ValuedMove AppendValued(SqliteConnection db,SqliteTransaction tx,Session session,string company,
+        StockMove move,long unit,string now)
+    {
+        var lines=ValuedLines(move,unit);
+        string journal="-";
+        if(lines.Count>0)
+        {
+            foreach(var code in new[]{"9191","9192","9193"})
+            {
+                using var cmd=db.CreateCommand();cmd.Transaction=tx;
+                cmd.CommandText="INSERT OR IGNORE INTO accounts(company_id,code) VALUES($c,$a)";
+                cmd.Parameters.AddWithValue("$c",company);cmd.Parameters.AddWithValue("$a",code);
+                cmd.ExecuteNonQuery();
+            }
+            journal=PostJournalInTransaction(db,tx,session,company,move.Reference,"SYNTHETIC STOCK "+move.Document,lines,now);
+        }
+        var bytes=DocumentBytes(move,unit,journal);
+        var saved=new ValuedMove(move,unit,journal,Convert.ToHexString(SHA256.HashData(bytes)),Convert.ToBase64String(bytes));
+        AppendAudit(db,tx,company,session.UserId,"stock.value.v1",ValuedPayload(saved),now);
+        return saved;
     }
 }

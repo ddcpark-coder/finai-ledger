@@ -19,7 +19,12 @@ internal sealed partial class EncryptedLedgerStore
     internal sealed record PurchaseView(PurchaseOrder Order,ValuedMove? Receipt,SupplierInvoice? Invoice,
         IReadOnlyList<SupplierPayment> Payments)
     {
-        public long Outstanding => Invoice is null?0:checked(Invoice.Gross-Payments.Sum(x=>x.Amount));
+        public SupplierBatch? Batch {get;init;}
+        public SupplierCorrection[] Corrections {get;init;}=[];
+        public int Returned => Corrections.Sum(x=>x.Quantity);
+        public long Balance => Invoice is null?0:checked(Invoice.Gross-Payments.Sum(x=>x.Amount)-Corrections.Sum(x=>x.Net+x.Tax-x.Refund));
+        public long Outstanding => Math.Max(0,Balance);
+        public long RefundDue => Math.Max(0,-Balance);
     }
 
     private const string OrderAction="purchase.order.v1", InvoiceAction="purchase.invoice.v1",
@@ -65,7 +70,7 @@ internal sealed partial class EncryptedLedgerStore
     private static List<(string Action,string Payload)> PurchaseEvents(SqliteConnection db,string company)
     {
         using var cmd=db.CreateCommand();
-        cmd.CommandText="SELECT action,subject_id FROM audit_events WHERE company_id=$c AND action IN ('purchase.order.v1','purchase.invoice.v1','purchase.payment.v1') ORDER BY event_id";
+        cmd.CommandText="SELECT action,subject_id FROM audit_events WHERE company_id=$c AND action IN ('purchase.order.v1','purchase.invoice.v1','purchase.payment.v1','purchase.batch.v1','purchase.correction.v1') ORDER BY event_id";
         cmd.Parameters.AddWithValue("$c",company);
         using var reader=cmd.ExecuteReader();
         var result=new List<(string,string)>();
@@ -128,6 +133,33 @@ internal sealed partial class EncryptedLedgerStore
                         throw new InvalidDataException("Receipt differs from purchase order");
                     orders.Add(o.Id,new PurchaseView(o,receipt,null,Array.Empty<SupplierPayment>()));
                 }
+                else if(e.Action==BatchAction)
+                {
+                    var batch=ReadPurchaseArchive<SupplierBatch>(e.Payload);
+                    var slices=batch.Orders.Select(id=>orders[id]).ToArray();
+                    var parts=MatchBatch(slices,batch);
+                    if(!refs.Add(batch.Id)||!invoiceDocs.Add((slices[0].Order.Supplier,batch.Document)))
+                        throw new InvalidDataException("Duplicate combined invoice");
+                    VerifyPurchaseJournal(db,session,company,batch.Id,batch.Journal,BatchLines(batch));
+                    foreach(var part in parts)
+                        orders[part.OrderId]=orders[part.OrderId] with {Invoice=part,Batch=batch};
+                }
+                else if(e.Action==CorrectionAction)
+                {
+                    var c=ReadPurchaseArchive<SupplierCorrection>(e.Payload);
+                    var v=orders[c.OrderId];
+                    var expected=PrepareCorrection(v,c.Id,c.Document,c.Quantity,c.Refund,c.Issue?.Reference,c.Issue?.Document);
+                    if(!refs.Add(c.Id)||!paymentDocs.Add(c.Document)||c!= (expected with {Journal=c.Journal}))
+                        throw new InvalidDataException("Invalid supplier correction");
+                    if(c.Issue is {} issue)
+                    {
+                        var move=stock.Moves.Single(x=>x.Move.Reference==issue.Reference);
+                        if(!refs.Add(issue.Reference)||move.Move!=issue||move.UnitCents!=v.Order.UnitCents)
+                            throw new InvalidDataException("Return stock mismatch");
+                    }
+                    VerifyPurchaseJournal(db,session,company,c.Id,c.Journal,CorrectionLines(c));
+                    orders[c.OrderId]=v with {Corrections=[..v.Corrections,c]};
+                }
                 else if(e.Action==InvoiceAction)
                 {
                     var i=ReadPurchaseArchive<SupplierInvoice>(e.Payload);
@@ -171,7 +203,7 @@ internal sealed partial class EncryptedLedgerStore
         }
     }
     private static bool PurchaseReferenceUsed(IEnumerable<PurchaseView> prior,string id)=>
-        prior.Any(x=>x.Order.Id==id||x.Order.Receipt.Reference==id||x.Invoice?.Id==id||x.Payments.Any(p=>p.Id==id));
+        prior.Any(x=>x.Order.Id==id||x.Order.Receipt.Reference==id||x.Invoice?.Id==id||x.Payments.Any(p=>p.Id==id)||x.Corrections.Any(c=>c.Id==id||c.Issue?.Reference==id));
 
     internal PurchaseOrder CreatePurchaseOrder(Session session,string company,PurchaseOrder order) =>
         CreatePurchaseOrderCore(session,company,order,null);
@@ -227,7 +259,7 @@ internal sealed partial class EncryptedLedgerStore
             var prior=ReadPurchases(session,company);var v=prior.Single(x=>x.Order.Id==orderId);
             if(v.Invoice is not null)
             {
-                if(v.Invoice.Id==id&&v.Invoice.Document==document&&v.Invoice.Net==net&&v.Invoice.Tax==tax)return v.Invoice;
+                if(v.Batch is null&&v.Invoice.Id==id&&v.Invoice.Document==document&&v.Invoice.Net==net&&v.Invoice.Tax==tax)return v.Invoice;
                 throw new InvalidOperationException("Order already invoiced");
             }
             if(v.Receipt is null||net!=PurchaseNet(v.Order)||tax!=PurchaseTax(v.Order)||
@@ -276,7 +308,10 @@ internal sealed partial class EncryptedLedgerStore
         foreach(var v in ReadPurchases(session,company))
         {
             if(v.Order.Id==reference)return PurchaseArchive(v.Order);
+            if(v.Batch?.Id==reference)return PurchaseArchive(v.Batch);
             if(v.Invoice?.Id==reference)return PurchaseArchive(v.Invoice);
+            var correction=v.Corrections.SingleOrDefault(x=>x.Id==reference);
+            if(correction is not null)return PurchaseArchive(correction);
             var payment=v.Payments.SingleOrDefault(x=>x.Id==reference);
             if(payment is not null)return PurchaseArchive(payment);
         }

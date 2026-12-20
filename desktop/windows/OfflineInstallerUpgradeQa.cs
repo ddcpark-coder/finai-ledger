@@ -320,6 +320,27 @@ internal static class OfflineInstallerUpgradeQa
         if(after is null || after.Paid!=12200 || after.AppliedAdvance!=6100 || after.Outstanding!=0 ||
            !balance.Balanced || balance.DebitCents!=77100 || balance.CreditCents!=77100 ||
            Net("9108")!=6100 || Net("9109")!=0 || Net("9104")!=0 || !store.VerifyAudit(viewer,company))return false;
+        var multi=store.SaveSyntheticOrderDraft(admin,company,Guid.NewGuid().ToString("D"),"SYN-ADV-002",2,7500);
+        string NewRef()=>Guid.NewGuid().ToString("D");
+        var first=store.ReceiveAdvance(admin,company,multi,5001,2200);
+        var key=NewRef();var add=store.ChangeAdvance(admin,company,multi,key,2499);
+        if(store.ChangeAdvance(admin,company,multi,key,2499)!=add||
+           store.ReceiveAdvance(admin,company,multi,5001,2200)!=first||
+           !Rejected(()=>store.ChangeAdvance(admin,company,multi,key,2498))||
+           !Rejected(()=>store.ChangeAdvance(admin,company,multi,NewRef(),-7501))||
+           !Denied(()=>store.ChangeAdvance(viewer,company,multi,NewRef(),1)))return false;
+        store.ChangeAdvance(admin,company,multi,NewRef(),-7500);
+        if(store.ReadAdvance(viewer,company,multi)!=null)return false;
+        store.ChangeAdvance(admin,company,multi,NewRef(),5000);
+        store.ChangeAdvance(admin,company,multi,NewRef(),2500);
+        store.ChangeAdvance(admin,company,multi,NewRef(),-1000);
+        if(store.ReadAdvance(viewer,company,multi)?.Gross!=7930)return false;
+        store.PostCreditDraft(admin,company,multi,5000,2200);
+        if(!Rejected(()=>store.ChangeAdvance(admin,company,multi,NewRef(),1)))return false;
+        store.ApplyAdvance(admin,company,multi);
+        store.PostCreditPayment(admin,company,multi,NewRef(),10370);
+        if(Net("9109")!=0||Net("9104")!=0||!store.ReadTrialBalance(viewer,company).Balanced)return false;
+        long turnover=store.ReadTrialBalance(viewer,company).DebitCents;
         var file=Path.Combine(root,"advance-recovery.finai");
         PortableEncryptedLedgerBackup.Export(store,file,RecoveryPhrase);
         var target=Path.Combine(root,"restored-advance-vault");
@@ -329,7 +350,8 @@ internal static class OfflineInstallerUpgradeQa
         if(recovered is null || !restored.VerifyRecoveryIntegrity())return false;
         var receipt=restored.ReadCreditDraft(recovered,company,id);
         return receipt is not null && receipt.Advance?.AppliedJournalId==applied && receipt.Outstanding==0 &&
-            restored.ReadTrialBalance(recovered,company).DebitCents==77100 && VerifyStock(restored,root);
+            restored.ReadTrialBalance(recovered,company).DebitCents==turnover &&
+            restored.ReadCreditDraft(recovered,company,multi) is {AppliedAdvance:7930,Outstanding:0} && VerifyStock(restored,root);
     }
 
 
@@ -575,6 +597,55 @@ internal static class OfflineInstallerUpgradeQa
                 ledger.ReadPurchaseAttachments(reader,grouped,group.Id).Single()==attachment&&ledger.VerifyAudit(reader,grouped);
         }
         if(!VerifyGroup(store,admin))return false;
+        var plant=store.CreateCompany(admin,"SYNTHETIC-PLANT");
+        var raw=Order("RAW");var extra=Order("EXTRA") with {RateBps=950,UnitCents=500};
+        extra=extra with {Receipt=extra.Receipt with {Sku="SYN-ART-03",Quantity=4}};
+        foreach(var item in new[]{raw,extra})
+        {
+            store.CreatePurchaseOrder(admin,plant,item);
+            store.ReceivePurchase(admin,plant,item.Id);
+        }
+        var batchId=Id();string[] keys=[raw.Id,extra.Id];
+        if(!Reject(()=>store.InvoiceReceipts(admin,plant,batchId,"SYN-INV-MIX",keys,14500,2941))||
+           !Reject(()=>store.InvoiceReceipts(admin,plant,batchId,"SYN-INV-MIX",[raw.Id,raw.Id],25000,5500))||
+           !Deny(()=>store.InvoiceReceipts(viewer,plant,batchId,"SYN-INV-MIX",keys,14500,2940)))return false;
+        var batch=store.InvoiceReceipts(admin,plant,batchId,"SYN-INV-MIX",keys,14500,2940);
+        if(store.InvoiceReceipts(admin,plant,batchId,batch.Document,keys.Reverse(),14500,2940).Journal!=batch.Journal||
+           !Reject(()=>store.PostSupplierInvoice(admin,plant,raw.Id,Id(),"SYN-INV-OTHER",12500,2750)))return false;
+        store.PaySupplierInvoice(admin,plant,raw.Id,Id(),"SYN-PAY-RAW",15250);
+        var creditId=Id();var stockId=Id();
+        var note=store.CorrectSupplier(admin,plant,raw.Id,creditId,"SYN-CN-RAW",2,0,stockId,"SYN-DOC-BACK");
+        if(note.Tax!=550||note.Applied!=0||
+           store.CorrectSupplier(admin,plant,raw.Id,creditId,"SYN-CN-RAW",2,0,stockId,"SYN-DOC-BACK")!=note||
+           !Reject(()=>store.CorrectSupplier(admin,plant,raw.Id,Id(),"SYN-RF-OVER",0,3051)))return false;
+        store.CorrectSupplier(admin,plant,raw.Id,Id(),"SYN-RF-A",0,1000);
+        store.CorrectSupplier(admin,plant,raw.Id,Id(),"SYN-RF-B",0,2050);
+        var unpaid=store.CorrectSupplier(admin,plant,extra.Id,Id(),"SYN-CN-EXTRA",4,0,Id(),"SYN-DOC-EXTRA-RETURN");
+        if(unpaid.Applied!=2190||!Reject(()=>store.CorrectSupplier(admin,plant,extra.Id,Id(),"SYN-CN-OVER",1,0,Id(),"SYN-DOC-OVER")))return false;
+        var material=raw.Receipt with {Quantity=4,From=raw.Receipt.To,To="-",Reference=Id(),Document="SYN-DOC-USE"};
+        var job=new EncryptedLedgerStore.WorkOrder(Id(),"SYN-WO-01",[material],
+            new(Id(),"SYN-FINAL","SYN-LOT-FINAL","-","-","SYN-WH-A",2,"SYN-DOC-FINAL"),5000,"-");
+        if(!Reject(()=>store.CompleteWork(admin,plant,job with {Cost=4998}))||
+           !Deny(()=>store.CompleteWork(viewer,plant,job)))return false;
+        var posted=store.CompleteWork(admin,plant,job);
+        if(store.CompleteWork(admin,plant,job).Journal!=posted.Journal||
+           !Reject(()=>store.CorrectSupplier(admin,plant,raw.Id,Id(),"SYN-CN-SHORT",5,0,Id(),"SYN-DOC-SHORT")))return false;
+        store.ClosePeriod(admin,plant,month);
+        if(!Reject(()=>store.CorrectSupplier(admin,plant,raw.Id,Id(),"SYN-CN-CLOSED",1,0,Id(),"SYN-DOC-CLOSED")))return false;
+        bool VerifyPlant(EncryptedLedgerStore ledger,EncryptedLedgerStore.Session reader)
+        {
+            var views=ledger.ReadPurchases(reader,plant);
+            var balances=ledger.ReadValuedStock(reader,plant).Balances;
+            var trial=ledger.ReadTrialBalance(reader,plant);
+            long Net(string code)=>trial.Accounts.Single(x=>x.Account==code).NetCents;
+            return views.Count==2&&views.All(x=>x.Batch?.Journal==batch.Journal&&x.Balance==0)&&
+                ledger.ReadWorkOrders(reader,plant).Single().Journal==posted.Journal&&
+                balances.Count==2&&balances.Single(x=>x.Stock.Sku=="SYN-FINAL").ValueCents==5000&&
+                balances.Sum(x=>x.ValueCents)==10000&&trial.Balanced&&Net("9191")==10000&&Net("9192")==0&&
+                Net("9193")==0&&Net("9194")==2200&&Net("9195")==0&&Net("9196")==-12200&&Net("9197")==0&&
+                ledger.ReadPurchaseDocument(reader,plant,batchId).Length>0&&ledger.ReadPurchaseDocument(reader,plant,creditId).Length>0;
+        }
+        if(!VerifyPlant(store,admin))return false;
         var backup=Path.Combine(root,"procurement-recovery.finai");
         PortableEncryptedLedgerBackup.Export(store,backup,RecoveryPhrase);
         var target=Path.Combine(root,"restored-procurement-vault");
@@ -583,7 +654,7 @@ internal static class OfflineInstallerUpgradeQa
         var recovered=restored.Authenticate(login,phrase);
         var recoveredAdmin=restored.Authenticate(Admin,Password);
         return recovered is not null && recoveredAdmin is not null && restored.VerifyRecoveryIntegrity() &&
-           Verify(restored,recovered)&&VerifyGroup(restored,recoveredAdmin)&&restored.ReadClosedThrough(recoveredAdmin,other)==month&&
+           Verify(restored,recovered)&&VerifyGroup(restored,recoveredAdmin)&&VerifyPlant(restored,recoveredAdmin)&&restored.ReadClosedThrough(recoveredAdmin,other)==month&&
            restored.ReadPurchases(recoveredAdmin,other).Single(x=>x.Order.Id==open.Id).Outstanding==15250;
     }
 
