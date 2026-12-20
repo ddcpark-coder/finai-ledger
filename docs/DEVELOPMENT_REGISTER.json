@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "as_of": "2026-12-18",
+  "as_of": "2026-12-20",
   "scope": "Imported historical evidence; not exhaustive. TEST_REGISTRY remains authoritative for run IDs.",
   "records": [
     {
@@ -360,6 +360,68 @@
       "evidence_ref": "TEST_REGISTRY.json#PR-423",
       "status": "merged",
       "formal_acceptance": "not_inferred"
+    },
+    {
+      "id": "DEV-PR-424",
+      "pr": 424,
+      "head": "e1120fd7c6b13cb97840871e92f16233a26eaa01",
+      "merge": "80bdff5bcb86ba9b27713188e1a8f4256789e6ab",
+      "task_ids": [
+        "FIN-MEMORY"
+      ],
+      "scope": "Management register inventory and validation only",
+      "evidence_ref": "TEST_REGISTRY.json#PR-424",
+      "status": "merged",
+      "formal_acceptance": "not_inferred"
+    },
+    {
+      "id": "DEV-PR-425",
+      "pr": 425,
+      "head": "cb6f71062a0f8047a86fee34798be6962d464b77",
+      "merge": "cdae6982f6185084f523ce7d64fa18c1f5c0cea4",
+      "task_ids": [
+        "FIN-MEMORY"
+      ],
+      "scope": "Agent roster and management validation only (superseded by #426 active ChatGPT/Codex only)",
+      "evidence_ref": "TEST_REGISTRY.json#PR-425",
+      "status": "merged",
+      "formal_acceptance": "not_inferred"
+    },
+    {
+      "id": "DEV-PR-426",
+      "pr": 426,
+      "head": "4bfcf79899a295192478a143c2878f3f19c0b711",
+      "merge": "6f0aae038610df44becb7827cdd803f0a1abb1f9",
+      "task_ids": [
+        "FIN-P13",
+        "FIN-P14"
+      ],
+      "scope": "SP04.8 exact-head 7/7; native procurement order, full valued receipt, matching invoice, partial/final payable, archived bytes and portable restore. Exact original 0.1.7→0.1.8 installer run 50635830024, no physical acceptance.",
+      "evidence_ref": "TEST_REGISTRY.json#PR-426",
+      "status": "merged",
+      "formal_acceptance": "not_inferred",
+      "agent": "ChatGPT",
+      "branch": "feature/sp04-8-native-procurement-20261220",
+      "claim": "released_in_issue",
+      "issue": 411
+    },
+    {
+      "id": "DEV-PR-428",
+      "pr": 428,
+      "head": "66b2f30a6ce178154ea7b87fe31b8e875da0547d",
+      "merge": "d2bc3864de9d72ad83e16ba0ae620c9eb41462a8",
+      "task_ids": [
+        "FIN-P15",
+        "FIN-P16"
+      ],
+      "scope": "SP05.1 exact-head 5/5; field PWA 25 Node and 20 browser tests, password-protected vault/outbox, local lock, no network on public preview, portable UUID/tenant isolation. Static PWA artifact 50636465166; no physical acceptance or integrated business posting.",
+      "evidence_ref": "TEST_REGISTRY.json#PR-428",
+      "status": "merged",
+      "formal_acceptance": "not_inferred",
+      "agent": "ChatGPT",
+      "branch": "feature/sp05-1-mobile-vault-auth-20261220",
+      "claim": "released_in_issue",
+      "issue": 427
     }
   ]
 }

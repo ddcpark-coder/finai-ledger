@@ -353,6 +353,63 @@
       ],
       "conclusion": "success",
       "scope": "Development memory validation only"
+    },
+    {
+      "pr": 424,
+      "head": "e1120fd7c6b13cb97840871e92f16233a26eaa01",
+      "merge": "80bdff5bcb86ba9b27713188e1a8f4256789e6ab",
+      "runs": [
+        50271988260
+      ],
+      "conclusion": "success",
+      "scope": "Management register inventory and validation only"
+    },
+    {
+      "pr": 425,
+      "head": "cb6f71062a0f8047a86fee34798be6962d464b77",
+      "merge": "cdae6982f6185084f523ce7d64fa18c1f5c0cea4",
+      "runs": [
+        50274512400,
+        50274512533
+      ],
+      "conclusion": "success",
+      "scope": "Agent roster and management validation only (superseded by #426 active ChatGPT/Codex only)"
+    },
+    {
+      "pr": 426,
+      "head": "4bfcf79899a295192478a143c2878f3f19c0b711",
+      "merge": "6f0aae038610df44becb7827cdd803f0a1abb1f9",
+      "runs": [
+        50635830077,
+        50635830141,
+        50635830047,
+        50635830035,
+        50635830054,
+        50635830027,
+        50635830024
+      ],
+      "conclusion": "success",
+      "scope": "SP04.8 exact-head 7/7; native procurement order, full valued receipt, matching invoice, partial/final payable, archived bytes and portable restore. Exact original 0.1.7→0.1.8 installer run 50635830024, no physical acceptance."
+    },
+    {
+      "pr": 428,
+      "head": "66b2f30a6ce178154ea7b87fe31b8e875da0547d",
+      "merge": "d2bc3864de9d72ad83e16ba0ae620c9eb41462a8",
+      "runs": [
+        50636465149,
+        50636465214,
+        50636465196,
+        50636465166,
+        50636465160
+      ],
+      "conclusion": "success",
+      "scope": "SP05.1 exact-head 5/5; field PWA 25 Node and 20 browser tests, password-protected vault/outbox, local lock, no network on public preview, portable UUID/tenant isolation. Static PWA artifact 50636465166; no physical acceptance or integrated business posting.",
+      "hosted_evidence": {
+        "run": 50636782557,
+        "merge": "d2bc3864de9d72ad83e16ba0ae620c9eb41462a8",
+        "scope": "Protected static WEB/field PWA on main; isolated status and deny check, manifest, stage/promote, exact live HTTPS marker PASS; API untouched",
+        "release_sha256": "38043606adc9a62169ffdd506937c7aef4be253ae3e030b1e4037fe6a60382fd"
+      }
     }
   ]
 }

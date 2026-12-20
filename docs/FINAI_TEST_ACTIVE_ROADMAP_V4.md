@@ -74,3 +74,16 @@ Katalog je ciljna arhitektura, ne dokaz implementirane funkcije. V SP07 izdelati
 
 ## 7. Končna predaja
 Enoten release ID in manifest z exact commit/shas, povezave do treh artefaktov/domen, seznam aktivnih in omejenih modulov, testni računi brez skrivnosti v dokumentaciji, navodila za zagon/izvoz/obnovo, zapis GO/NO-GO in odzivni načrt za kritično napako. Interni testni pilot ni dovoljenje za produkcijo z resničnimi podatki.
+
+## 8. Posodobitev 20. 12. 2026 — verified SP04.8 / SP05.1
+#426 Windows 0.1.8, exact prior installer upgrade and synthetic native purchase-to-pay PASS; #428 mobile protected vault/outbox and static PWA artifact PASS, vključno z 20 brskalniškimi testi. Formal 9/20 (45%), ni TEST_ACTIVE. Windows in Mobile sta omejeni testni izdaji, ne ekvivalent celotnega kataloga. WEB protected synthetic #428 main d2bc3864de9d72ad83e16ba0ae620c9eb41462a8, Hiper M run 50636782557 stage/promote and exact live marker PASS; API zgodovinski #409, nespremenjen.
+
+### Preostali konsolidirani cikli (ocena 7–10, ni garancija)
+1. SP04.9A: večvrstična nabava, delni prevzemi in količinske/cenovne uskladitve, korekcije dobavitelja, DMS sintetičen uvoz in varna obnova.
+2. SP04.9B: nativna proizvodnja in delovni nalogi, več avansov/vračil, uporabniške vloge/prilagoditve in ena nova ciljna Windows izdaja; P13/P14 fizična naprava in downgrade/rollback.
+3. SP05.2: avtenticiran sintetičen poslovni ACK, trajna vrsta, retry/konflikt in ročna rešitev, OCR predlog s potrditvijo; Android in drugi ciljni brskalnik, offline zagon, prenos na drugo napravo in enkratna poslovna obdelava. P15/P16 odprta do dokazil.
+4. SP06.1: Master in entitlements, odvisnosti, ločena platformna identiteta, RBAC in katalog vseh skupin (P17).
+5. SP06.2: RapidUpdate manifest, rollback, Academy, dostopnost in adaptiven UI (P18); dopolni B09/B10 in D04–D06 po inventuri, ne izključi obveznih modulov.
+6. SP07.1: skupni RC in ena sintetična baza, celoviti T1–T6, primerjava WEB/Windows/Mobile; neodvisni P09/P11/P12 uradni in fizični/varnostni testi (P19).
+7. SP07.2: enoten manifest, varovana namestitev WEB/API, Windows in Mobile testni izdaji, smoke in rollback; ločeni GO/NO-GO (P20).
+Dodatni do 3 cikli za ugotovitve po inventuri/QA; zunanji validatorji, ponudniški sandbox, fizični Windows/Android in neodvisni pregledi niso pod nadzorom CI in se ne štejejo kot opravljeni. Javna komercialna produkcija ostaja NO-GO.
