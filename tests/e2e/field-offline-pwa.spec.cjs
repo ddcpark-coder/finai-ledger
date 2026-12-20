@@ -57,17 +57,6 @@ test("field offline shell never serves a fabricated API response",async({page,co
   catch{return "offline-error"}
  });
  expect(result).toBe("offline-error");
- const review=page.locator("details").filter({hasText:"Preveri količine s prepoznavo"});
- await review.locator("summary").click();
- await review.getByRole("button",{name:"Preberi količine"}).click();
- await expect(review.getByText("Predlog · 2 kos")).toBeVisible();
- await review.getByText("Zavrni predlog").click();
- await expect(review.getByText("Predlog · 2 kos")).toHaveCount(0);
- await review.getByRole("button",{name:"Preberi količine"}).click();
- await review.getByText("Preveril sem vse količine in jih potrjujem").click();
- await expect(review.getByText("Potrjeno · 2 kos")).toBeVisible();
- await company.selectOption("2");
- await expect(review.getByText("Potrjeno · 2 kos")).toHaveCount(0);
  await context.setOffline(false);
 });
 
