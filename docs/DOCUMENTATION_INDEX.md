@@ -9,3 +9,5 @@ Operational records: [tasks](TASK_QUEUE.json), [development](DEVELOPMENT_REGISTE
 Architecture: [offline](OFFLINE_FIRST_ARCHITECTURE.md), [deployment](DEPLOYMENT_TARGETS.md), [Windows](../desktop/windows/README.md), [backend](../backend/README.md).
 
 Before editing reconcile live PRs and evidence; after editing record task ID, exact head, merge, tests, release scope and remaining work. Never infer formal acceptance from CI. Historical entries may be incomplete. No duplicate test runs for unchanged scope.
+
+Mobile field QA: [SP05.1 secure local proof and PWA](FINAI_SP05_MOBILE_PROTECTED_QA.md).

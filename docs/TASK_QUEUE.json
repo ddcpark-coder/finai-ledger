@@ -31,21 +31,15 @@
       ],
       "acceptance": "MASTER_PLAN_V4.md phase 3; native standalone encrypted business engine, exact totals, role isolation, clean offline install, wrong key and portable restore",
       "remaining": {
-        "P13": "SP04.6 quantity ledger PASS; SP04.7 separate fixed-cost valued stock with atomic GL and generated encrypted document archive PASS (synthetic scope). Production/procurement, invoice integration, external DMS file import, multiple advances/refunds and independent acceptance remain.",
-        "P14": "Exact 0.1.6→0.1.7 upgrade PASS; physical disconnected device and downgrade QA pending."
+        "P13": "SP04.8 integrated single-line procurement and full receipt→invoice→partial/final supplier settlement, generated archive/restore PASS. Remaining partial/multi-line deliveries, linked supplier credits/returns, external DMS synthetic file import, native production, multiple advances/refunds, complete adaptive UX and independent acceptance.",
+        "P14": "Exact 0.1.7→0.1.8 upgrade PASS; physical disconnected-device clean install and downgrade/recovery QA pending."
       },
-      "next": "SP04.8 candidate: verify exact Windows 0.1.8 head and original 0.1.7 upgrade, then reconcile evidence. Remaining P13 broader multi-line/partial receipts, external DMS, production, multi-advance/refund and adaptive UX; P14 physical disconnected device and downgrade. Continue SP05.1 independently after allowed Windows work.",
+      "next": "SP04.9: consolidate remaining native procurement/DMS and production paths with one targeted installer cycle, then independent clean-device and rollback evidence. Do not waive P13/P14.",
       "id": "FIN-P13-P14",
       "subtask_ids": [
         "FIN-P13",
         "FIN-P14"
-      ],
-      "active_candidate": {
-        "agent": "ChatGPT",
-        "branch": "feature/sp04-8-native-procurement-20261220",
-        "base": "cdae6982f6185084f523ce7d64fa18c1f5c0cea4",
-        "status": "pending_ci"
-      }
+      ]
     },
     {
       "id": "FIN-MEMORY",
@@ -56,13 +50,22 @@
     },
     {
       "id": "FIN-P15-P16",
-      "status": "planned",
-      "priority": 2,
+      "status": "open",
+      "priority": 1,
       "packages": [
         "P15",
         "P16"
       ],
-      "next": "Mobile PWA offline and physical device acceptance"
+      "next": "SP05.2: integrate actual synthetic authenticated server ACK with existing business engine, explicit reviewed OCR and conflict resolution; verify physical mobile install/offline and documented portability.",
+      "issue": 427,
+      "subtask_ids": [
+        "FIN-P15",
+        "FIN-P16"
+      ],
+      "remaining": {
+        "P15": "SP05.1 browser synthetic PWA and encrypted local unlock/write protection PASS; physical Android and second target browser, full offline identity, roles and adaptive coverage pending.",
+        "P16": "Verified authenticated transfer wrapper, retry/UUID/conflict, portable v2, offline 20 E2E PASS. Actual authenticated business ACK/sync, cross-device resolution, OCR with review and physical acceptance remain."
+      }
     },
     {
       "id": "FIN-P17-P20",
