@@ -34,7 +34,7 @@
         "P13": "Windows 0.1.10 verified combined billing, returns and refunds by receipt, material-only single-stage production and cumulative customer advances. Remaining production planning, overhead, broader DMS, adaptive layouts, roles and independent acceptance.",
         "P14": "Exact 0.1.9 to 0.1.10 upgrade and encrypted recovery PASS. Physical offline clean install and rollback pending."
       },
-      "next": "Extend production orders to saved plans and staged completion, persisted adaptive settings, user permissions, physical clean-device offline and rollback evidence.",
+      "next": "Verify Windows 0.1.11 saved plans and cost allocation, then add partial completions, persisted adaptive settings, user permissions, physical clean-device offline and rollback evidence.",
       "id": "FIN-P13-P14",
       "subtask_ids": [
         "FIN-P13",

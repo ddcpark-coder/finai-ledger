@@ -623,9 +623,37 @@ internal sealed class SyntheticOrdersDialog : Form
             var current=ActiveCompany();
             if(current.CompanyId!=company||current.Session!=auth||current.Store!=store)throw new UnauthorizedAccessException();
         }
+        if(production)
+        {
+            var done=store.ReadWorkOrders(auth,company).Select(x=>x.Id).ToHashSet();
+            var pending=store.ReadWorkPlans(auth,company).Where(x=>!done.Contains(x.Job.Id)).ToArray();
+            if(pending.Length>0)
+            {
+                using var pick=new Form {Text="Odprti nalogi QA",Size=new Size(740,420),StartPosition=FormStartPosition.CenterParent};
+                var list=new ListBox {Dock=DockStyle.Fill,HorizontalScrollbar=true,AccessibleName="Shranjeni načrti"};
+                foreach(var plan in pending)list.Items.Add($"{plan.Job.Document} · {plan.Job.Product.Sku} × {plan.Job.Product.Quantity} · {plan.Job.Cost} centov");
+                var start=ActionButton("Nov načrt");start.Dock=DockStyle.Bottom;start.DialogResult=DialogResult.Yes;
+                var finish=ActionButton("Preglej izbrani nalog");finish.Dock=DockStyle.Bottom;finish.DialogResult=DialogResult.OK;
+                pick.Controls.AddRange([list,start,finish]);
+                var choice=ShowProtectedDialog(pick);Check();
+                if(choice==DialogResult.OK&&list.SelectedIndex>=0)
+                {
+                    var plan=pending[list.SelectedIndex];var job=plan.Job;
+                    var summary=string.Join(Environment.NewLine,job.Materials.Select(m=>$"{m.Sku} · {m.Lot} × {m.Quantity}"));
+                    using var confirm=new Form {Text="Potrditev proizvodnje QA",Size=new Size(640,450),StartPosition=FormStartPosition.CenterParent};
+                    var post=ActionButton("Zaključi in knjiži");post.DialogResult=DialogResult.OK;post.Dock=DockStyle.Bottom;
+                    confirm.Controls.Add(new TextBox {Multiline=true,ReadOnly=true,Dock=DockStyle.Fill,ScrollBars=ScrollBars.Vertical,
+                        Text=$"{job.Document} · {job.Product.Sku} × {job.Product.Quantity}\r\n{summary}\r\nMaterial {job.Cost-plan.Labor-plan.Overhead}, delo {plan.Labor}, režija {plan.Overhead}, skupaj {job.Cost} centov."});
+                    confirm.Controls.Add(post);
+                    if(ShowProtectedDialog(confirm)==DialogResult.OK){Check();store.CompleteWork(auth,company,job);}
+                    return;
+                }
+                if(choice!=DialogResult.Yes)return;
+            }
+        }
         var receipts=store.ReadPurchases(auth,company).Where(x=>x.Receipt!=null&&x.Invoice==null).ToArray();
         var stock=store.ReadValuedStock(auth,company).Balances.ToArray();
-        using var form=new Form {Text=production?"Zaključek proizvodnega naloga QA":"Združeni račun dobavitelja QA",
+        using var form=new Form {Text=production?"Načrt in zaključek proizvodnje QA":"Združeni račun dobavitelja QA",
             Size=new Size(850,640),StartPosition=FormStartPosition.CenterParent};
         var flow=new FlowLayoutPanel {Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Padding=new Padding(12),BackColor=Surface,ForeColor=TextInk};
         form.Controls.Add(flow);
@@ -650,10 +678,15 @@ internal sealed class SyntheticOrdersDialog : Form
         var units=new NumericUpDown {Minimum=1,Maximum=1000000,Value=1};
         var net=new NumericUpDown {Maximum=1000000000000000m,Width=200};
         var tax=new NumericUpDown {Maximum=1000000000000000m,Width=200};
-        if(production)flow.Controls.AddRange([Labeled("Končni izdelek",product),Labeled("Izdelana količina",units)]);
+        if(production)
+        {
+            net.Maximum=tax.Maximum=1000000000;
+            flow.Controls.AddRange([Labeled("Končni izdelek",product),Labeled("Načrtovana količina",units),
+                Labeled("Delo (centi)",net),Labeled("Režija (centi)",tax)]);
+        }
         else flow.Controls.AddRange([Labeled("Neto po računu (centi)",net),Labeled("DDV po računu (centi)",tax)]);
         var totals=new Label {Width=760,Height=56};flow.Controls.Add(totals);
-        var ok=ActionButton("Potrdi knjiženje QA");ok.DialogResult=DialogResult.OK;
+        var ok=ActionButton(production?"Shrani načrt brez knjiženja":"Potrdi knjiženje QA");ok.DialogResult=DialogResult.OK;
         var cancel=ActionButton("Prekliči");cancel.DialogResult=DialogResult.Cancel;form.CancelButton=cancel;
         flow.Controls.AddRange([ok,cancel]);
         var quantities=new int[grid.Rows.Count];
@@ -681,7 +714,8 @@ internal sealed class SyntheticOrdersDialog : Form
             var chosen=Enumerable.Range(0,quantities.Length).Where(i=>quantities[i]>0).ToArray();
             if(production)
             {
-                totals.Text=$"Poraba {total} centov. Prevzem v SYN-WH-A. Cena na kos mora biti v celih centih.";
+                total+=(long)(net.Value+tax.Value);
+                totals.Text=$"Skupaj {total} centov. Prevzem v SYN-WH-A. Cena na kos mora biti v celih centih.";
                 ok.Enabled=chosen.Length is >0 and <=16&&total%(int)units.Value==0&&total/(int)units.Value<=10000000;
             }
             else
@@ -707,9 +741,9 @@ internal sealed class SyntheticOrdersDialog : Form
                 var s=stock[i].Stock;
                 return new EncryptedLedgerStore.StockMove(Id(),s.Sku,s.Lot,s.Serial,s.Warehouse,"-",quantities[i],Token("SYN-DOC-"));
             }).ToArray();
-            store.CompleteWork(auth,company,new(Id(),doc.Text.Trim(),materials,
+            store.PlanWork(auth,company,new(Id(),doc.Text.Trim(),materials,
                 new(Id(),product.Text.Trim(),Token("SYN-LOT-"),"-","-","SYN-WH-A",(int)units.Value,Token("SYN-DOC-")),
-                indices.Sum(i=>stock[i].UnitCents*quantities[i]),"-"));
+                indices.Sum(i=>stock[i].UnitCents*quantities[i])+(long)(net.Value+tax.Value),"-"),(long)net.Value,(long)tax.Value);
         }
     }
 
