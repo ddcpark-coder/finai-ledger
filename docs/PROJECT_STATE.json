@@ -20,7 +20,7 @@
     "P13": "Windows 0.1.10 verified combined billing, returns and refunds by receipt, material-only single-stage production and cumulative customer advances. Remaining production planning, overhead, broader DMS, adaptive layouts, roles and independent acceptance.",
     "P14": "Exact 0.1.9 to 0.1.10 upgrade and encrypted recovery PASS. Physical offline clean install and rollback pending.",
     "P15": "SP05.1 field PWA signature, encrypted vault mutations requiring current test phrase, explicit local lock, company switch guard, offline browser and isolated two-profile transfer PASS; physical device and full local identity/roles remain.",
-    "P16": "Mobile client and guarded test API correlate receipt by UUID, original revision and payload SHA256. Business posting, reviewed OCR, cross-device resolution and physical QA pending."
+    "P16": "Mobile client and guarded test API correlate receipt by UUID, original revision and payload SHA256. Manual local requeue of divergent synthetic evidence added. Business posting, reviewed OCR, multi-device QA and physical QA pending."
   },
   "last_verified_windows_merge": "2c60f3a3cc17490133802dd2d883dfdba97ffa67",
   "last_verified_mobile_merge": "e13c05127ff28719b888cb469911b77490f95799",
