@@ -91,6 +91,19 @@
       "status": "verified_synthetic_installer",
       "physical_device": "pending",
       "signed": false
+    },
+    {
+      "platform": "Windows",
+      "version": "0.1.10",
+      "pr": 432,
+      "head": "f6782dd7b36607d77d7c9550ad891391341ee794",
+      "merge": "2c60f3a3cc17490133802dd2d883dfdba97ffa67",
+      "run": 50675018752,
+      "sha256": "EEFC58A1F157442A8AB6D23FF635E9D431A04368A54BE075E7678C5F0690C261",
+      "artifact": "https://github.com/ddcpark-coder/finai-ledger/actions/runs/50675018752/artifacts/17385808349",
+      "physical_device": "pending",
+      "signed": false,
+      "status": "verified_synthetic_installer"
     }
   ]
 }

@@ -90,3 +90,7 @@ Dodatni do 3 cikli za ugotovitve po inventuri/QA; zunanji validatorji, ponudniš
 
 ### SP04.9A kandidat — 20. 12. 2026
 Večpostavkovno naročilo in delni prevzemi prek rezerviranih podnaročil: vsak prevzem ima lasten račun/poravnavo v istem obstoječem GL. Uvoz omejene sintetične UTF-8 listine je povezan z naročilom in hranjen v šifrirani revizijski verigi. Kandidat 0.1.9; CI in nadgradnja še nista potrjena. Združeni račun več prevzemov, dobropisi/vračila, proizvodnja, več avansov, razširjeni DMS in fizični testi ostajajo odprti.
+
+### 20. 12. 2026 – potrjena interna izdaja Windows 0.1.10
+#432 je nadomestil omejitev ločenih računov. Podprti so združeni račun, vračilo blaga z dobropisom po prevzemu, delna povračila, zaključek proizvodnje po materialnem strošku in več avansov z vračili pred računom. Nadgradnja iz originalne 0.1.9 in prenosna obnova sta uspeli. Še odprto pri P13/P14 so načrtovanje in fazna proizvodnja, stroški dela in režije, širša prilagodljivost, uporabniške pravice ter čista fizična namestitev in povrnitev.
+#433 je omejil ponovitve prejetih paketov na prvotno različico. Strežnik vrača UUID, izhodiščno različico in SHA256. Naslednji korak je preverjanje teh podatkov na odjemalcu ter ločena potrjena poslovna obdelava. Ostajajo OCR s potrditvijo, fizične naprave in neodvisni prevzemi. #434 omogoča izrecno izpustitev prenosa in objave API-ja z oznako [finai-no-host] v sporočilu združitve. Pred prihodnjim prenosom zahtevaj dokaz preverjanja baze in povrnitve pred pisanjem. Formalno 9/20.

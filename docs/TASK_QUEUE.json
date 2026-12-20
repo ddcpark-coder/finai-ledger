@@ -31,10 +31,10 @@
       ],
       "acceptance": "MASTER_PLAN_V4.md phase 3; native standalone encrypted business engine, exact totals, role isolation, clean offline install, wrong key and portable restore",
       "remaining": {
-        "P13": "SP04.9A group order with bounded partial receipt slices, linked synthetic DMS and per-slice invoice/payment verified. Remaining multi-receipt invoices, supplier credits/returns, native production/work orders, multi-advance/refunds, comprehensive UX and independent acceptance.",
-        "P14": "Exact 0.1.8→0.1.9 upgrade PASS; physical disconnected-device clean install and downgrade/recovery QA pending."
+        "P13": "Windows 0.1.10 verified combined billing, returns and refunds by receipt, material-only single-stage production and cumulative customer advances. Remaining production planning, overhead, broader DMS, adaptive layouts, roles and independent acceptance.",
+        "P14": "Exact 0.1.9 to 0.1.10 upgrade and encrypted recovery PASS. Physical offline clean install and rollback pending."
       },
-      "next": "0.1.10 candidate: verify combined invoice, returns, paid excess and work order conversion, upgrade and recovery. Next multiple customer advances/refunds, adaptive workflows, physical QA and SP05.2.",
+      "next": "Extend production orders to saved plans and staged completion, persisted adaptive settings, user permissions, physical clean-device offline and rollback evidence.",
       "id": "FIN-P13-P14",
       "subtask_ids": [
         "FIN-P13",
@@ -56,7 +56,7 @@
         "P15",
         "P16"
       ],
-      "next": "SP05.2: integrate actual synthetic authenticated server ACK with existing business engine, explicit reviewed OCR and conflict resolution; verify physical mobile install/offline and documented portability.",
+      "next": "Check ACK binding in mobile client, explicit reviewed business adapter and OCR proposal, preserve local/testing gates. Before Hiper M staging verify DB and rollback before any writes.",
       "issue": 427,
       "subtask_ids": [
         "FIN-P15",
@@ -64,7 +64,7 @@
       ],
       "remaining": {
         "P15": "SP05.1 browser synthetic PWA and encrypted local unlock/write protection PASS; physical Android and second target browser, full offline identity, roles and adaptive coverage pending.",
-        "P16": "Verified authenticated transfer wrapper, retry/UUID/conflict, portable v2, offline 20 E2E PASS. Actual authenticated business ACK/sync, cross-device resolution, OCR with review and physical acceptance remain."
+        "P16": "Guarded local/testing API revision-locked ACK with event ID and encrypted payload digest. Business posting, mobile verification of ACK binding, OCR review, cross-device resolution and physical QA pending."
       }
     },
     {
