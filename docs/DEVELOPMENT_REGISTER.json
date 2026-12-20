@@ -422,6 +422,24 @@
       "branch": "feature/sp05-1-mobile-vault-auth-20261220",
       "claim": "released_in_issue",
       "issue": 427
+    },
+    {
+      "id": "DEV-PR-430",
+      "pr": 430,
+      "head": "0dd6b36d6aa7a8db3aa49f20c73d9425c0cb3862",
+      "merge": "67d2e17b036831ca4b9e94cc32356962ec510db3",
+      "task_ids": [
+        "FIN-P13",
+        "FIN-P14"
+      ],
+      "scope": "SP04.9A exact-head 6/6 PASS; multi-line native order with dynamic partial receipt allocations and existing sealed purchase slice journals; bounded linked synthetic text DMS; encrypted restore. Exact 0.1.8→0.1.9 installer upgrade PASS. No physical acceptance, consolidated invoices, supplier credits/returns or production.",
+      "evidence_ref": "TEST_REGISTRY.json#PR-430",
+      "status": "merged",
+      "formal_acceptance": "not_inferred",
+      "agent": "ChatGPT",
+      "branch": "feature/sp04-9a-native-20261220",
+      "claim": "released_in_issue",
+      "issue": 411
     }
   ]
 }

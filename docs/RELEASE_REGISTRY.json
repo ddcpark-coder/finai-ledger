@@ -77,6 +77,20 @@
       "artifact": "https://github.com/ddcpark-coder/finai-ledger/actions/runs/50636782557/artifacts/17370930039",
       "api_changed": false,
       "real_data": false
+    },
+    {
+      "platform": "Windows",
+      "version": "0.1.9",
+      "pr": 430,
+      "head": "0dd6b36d6aa7a8db3aa49f20c73d9425c0cb3862",
+      "merge": "67d2e17b036831ca4b9e94cc32356962ec510db3",
+      "run": 50642207399,
+      "sha256": "3692D7D7CAEFF9B71D1BD6DFE667EF3B518A886B0733BACB40C338154730CD11",
+      "artifact": "https://github.com/ddcpark-coder/finai-ledger/actions/runs/50642207399/artifacts/17372832284",
+      "expires": "2026-12-27",
+      "status": "verified_synthetic_installer",
+      "physical_device": "pending",
+      "signed": false
     }
   ]
 }
