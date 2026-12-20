@@ -17,7 +17,7 @@ export default function DemoQuantityReview({companyId}){
  }
  return <details>
   <summary>Preveri količine s prepoznavo številk (OCR)</summary>
-  <p>Vgrajene testne slike za {doc.id}. Pregled velja le za ta pogled in ne spremeni dobavnice.</p>
+  <p>Vgrajene testne slike izbrane dobavnice. Pregled velja le za ta pogled in ne spremeni dobavnice.</p>
   {scans[companyId].map((rows,index)=><div key={index} className="row">
    <span>{doc.lines[index].description}</span>
    <svg width="96" height="48" viewBox="0 0 48 24" role="img" aria-label={"Slika količine za postavko "+(index+1)}>

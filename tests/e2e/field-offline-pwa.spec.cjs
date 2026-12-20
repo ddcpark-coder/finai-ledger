@@ -28,6 +28,17 @@ test("field app shell works without network after first visit and isolates synth
  await page.getByLabel("Podjetje").selectOption("3");
  await expect(page.getByText("SYNTH-DOB-2026-C001")).toBeVisible();
  await expect(page.getByRole("button",{name:"Shrani šifrirano"})).toBeDisabled();
+ const review=page.locator("details").filter({hasText:"Preveri količine s prepoznavo"});
+ await review.locator("summary").click();
+ await review.getByRole("button",{name:"Preberi količine"}).click();
+ await expect(review.getByText("Predlog · 2 kos")).toBeVisible();
+ await review.getByText("Zavrni predlog").click();
+ await expect(review.getByText("Predlog · 2 kos")).toHaveCount(0);
+ await review.getByRole("button",{name:"Preberi količine"}).click();
+ await review.getByText("Preveril sem vse količine in jih potrjujem").click();
+ await expect(review.getByText("Potrjeno · 2 kos")).toBeVisible();
+ await company.selectOption("2");
+ await expect(review.getByText("Potrjeno · 2 kos")).toHaveCount(0);
  await context.setOffline(false);
 });
 
@@ -46,5 +57,52 @@ test("field offline shell never serves a fabricated API response",async({page,co
   catch{return "offline-error"}
  });
  expect(result).toBe("offline-error");
+ const review=page.locator("details").filter({hasText:"Preveri količine s prepoznavo"});
+ await review.locator("summary").click();
+ await review.getByRole("button",{name:"Preberi količine"}).click();
+ await expect(review.getByText("Predlog · 2 kos")).toBeVisible();
+ await review.getByText("Zavrni predlog").click();
+ await expect(review.getByText("Predlog · 2 kos")).toHaveCount(0);
+ await review.getByRole("button",{name:"Preberi količine"}).click();
+ await review.getByText("Preveril sem vse količine in jih potrjujem").click();
+ await expect(review.getByText("Potrjeno · 2 kos")).toBeVisible();
+ await company.selectOption("2");
+ await expect(review.getByText("Potrjeno · 2 kos")).toHaveCount(0);
  await context.setOffline(false);
+});
+
+
+test("reviewed event and both sealed records survive IndexedDB reload",async({page:p})=>{
+ const fs=require("node:fs");
+ await p.route('**/*',r=>{
+  const path=new URL(r.request().url()).pathname;
+  if(path==='/synthetic-idb/')return r.fulfill({contentType:'text/html',body:'<title>FinAI IDB</title>'});
+  if(/^\/[a-zA-Z]+\.mjs$/.test(path))return r.fulfill({contentType:'text/javascript',body:fs.readFileSync('app/documents'+path)});
+  return r.abort();
+ });
+ await p.goto('/synthetic-idb/');
+ const ids=await p.evaluate(async()=>{
+  const q=await import('/demoReceiptOutbox.mjs'),d=await import('/demoDeliveryProof.mjs'),v=await import('/mobileProofVault.mjs');
+  const phrase='demo-browser-test-only-2026';
+  async function seal(signer){return v.encryptDemoProof(await d.finalizeDemoDelivery({companyId:1,document:d.deliverySample(1),signer,accepted:true,signature:'data:image/png;base64,iVBORw0KGgo'+'A'.repeat(100)}),1,phrase)}
+  const a=await q.queueEncryptedDemoProof(await seal('Demo A'),1,0,phrase);
+  const c=await q.updateDemoOutbox(q.markSyncConflict(a,1,1),1,phrase);
+  const remote={company_id:1,document_id:a.documentId,demo_only:true,real_sync_enabled:false,version:1,envelope:await seal('Demo B')};
+  const n=await q.requeueReviewedConflict(c,1,phrase,{latest:async()=>remote},()=>true);
+  return [a.clientEventId,n.clientEventId];
+ });
+ await p.reload();
+ const result=await p.evaluate(async([old,id])=>{
+  const q=await import('/demoReceiptOutbox.mjs'),v=await import('/mobileProofVault.mjs');
+  const n=await q.readDemoOutbox(1);
+  if(n.clientEventId!==id||n.expectedVersion!==1||id===old||n.state!=='queued'||await q.readDemoOutbox(2))throw Error('queue');
+  const history=await new Promise((resolve,reject)=>{
+    const db=indexedDB.open('finai-synthetic-receipt-outbox-v2',1);
+    db.onsuccess=()=>{const req=db.result.transaction('pending').objectStore('pending').get(n.id+':review:'+id);req.onsuccess=()=>resolve(req.result.value);req.onerror=reject};
+  });
+  const decrypt=e=>v.decryptDemoProof(e,1,'demo-browser-test-only-2026');
+  if(history.prior.clientEventId!==old||(await decrypt(history.prior.envelope)).signer!=='Demo A'||(await decrypt(history.serverEnvelope)).signer!=='Demo B')throw Error('history');
+  return 'Chromium IDB reload, isolation and both sealed records PASS';
+ },ids);
+ expect(result).toContain("PASS");
 });
