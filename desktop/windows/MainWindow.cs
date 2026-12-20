@@ -17,7 +17,8 @@ namespace EIntegrator.Desktop;
 internal sealed class MainWindow : Form
 {
     private const string LocalHost = "finai-desktop.invalid";
-    private const string LocalStart = "https://finai-desktop.invalid/offline/";
+    // Virtual folder mapping serves files, not web-server directory indexes.
+    private const string LocalStart = "https://finai-desktop.invalid/offline/index.html";
     private const string Protocol = "finai.offline.v1";
 
     private readonly WebView2 browser = new() { Dock = DockStyle.Fill };
@@ -287,7 +288,7 @@ internal sealed class MainWindow : Form
             {
                 status.Text = args.IsSuccess
                     ? "Lokalni način · deluje brez interneta · demo osnutki"
-                    : "Lokalni vmesnik se ni uspel prikazati.";
+                    : $"Lokalni vmesnik se ni uspel prikazati ({args.WebErrorStatus}).";
             };
             core.Navigate(LocalStart);
         }
