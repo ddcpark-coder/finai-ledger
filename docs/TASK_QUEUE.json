@@ -34,7 +34,7 @@
         "P13": "SP04.9A group order with bounded partial receipt slices, linked synthetic DMS and per-slice invoice/payment verified. Remaining multi-receipt invoices, supplier credits/returns, native production/work orders, multi-advance/refunds, comprehensive UX and independent acceptance.",
         "P14": "Exact 0.1.8→0.1.9 upgrade PASS; physical disconnected-device clean install and downgrade/recovery QA pending."
       },
-      "next": "SP04.9B and remaining SP04.9A: supplier corrections, combined invoices, production/advances/refunds and adaptive UI; then SP05.2 integrated ACK/OCR. Do not waive formal gates.",
+      "next": "0.1.10 candidate: verify combined invoice, returns, paid excess and work order conversion, upgrade and recovery. Next multiple customer advances/refunds, adaptive workflows, physical QA and SP05.2.",
       "id": "FIN-P13-P14",
       "subtask_ids": [
         "FIN-P13",
