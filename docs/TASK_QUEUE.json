@@ -34,7 +34,7 @@
         "P13": "SP04.8 integrated single-line procurement and full receipt→invoice→partial/final supplier settlement, generated archive/restore PASS. Remaining partial/multi-line deliveries, linked supplier credits/returns, external DMS synthetic file import, native production, multiple advances/refunds, complete adaptive UX and independent acceptance.",
         "P14": "Exact 0.1.7→0.1.8 upgrade PASS; physical disconnected-device clean install and downgrade/recovery QA pending."
       },
-      "next": "SP04.9: consolidate remaining native procurement/DMS and production paths with one targeted installer cycle, then independent clean-device and rollback evidence. Do not waive P13/P14.",
+      "next": "SP04.9A candidate: grouped order and reserved receipt slices, linked synthetic UTF-8 DMS, Windows 0.1.9 exact upgrade QA pending. After exact CI, finish combined invoice, supplier credits/returns, production, multi-advances and remaining formal gates.",
       "id": "FIN-P13-P14",
       "subtask_ids": [
         "FIN-P13",
