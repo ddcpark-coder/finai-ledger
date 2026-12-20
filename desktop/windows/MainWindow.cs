@@ -411,6 +411,15 @@ internal sealed class MainWindow : Form
                     var importEvent = root.GetProperty("eventId").GetString() ?? "";
                     Respond(id, new { ok = true, deleted = mobileImports.Remove(importDeleteCompany, importEvent) });
                     break;
+                case "workspace.open-protected":
+                    // Fixed native entry only; no credentials, tenant or posting parameters from JS.
+                    Respond(id, new { ok = true });
+                    BeginInvoke(new Action(() =>
+                    {
+                        using var dialog = new SyntheticOrdersDialog();
+                        dialog.ShowDialog(this);
+                    }));
+                    break;
                 case "offline.status":
                     Respond(id, new { ok = true, local = true, database = "sqlite-dpapi", sync = "disabled" });
                     break;

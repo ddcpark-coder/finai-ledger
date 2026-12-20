@@ -37,6 +37,9 @@ export default function OfflinePage() {
   const [connected, setConnected] = useState(false);
   const [activeModule,setActiveModule] = useState("overview");
   const [collapsed,setCollapsed] = useState(false);
+  useEffect(()=>{try{setCollapsed(localStorage.getItem("finai.desktop.nav.collapsed")==="1");}catch{}},[]);
+  function toggleMenu(){const next=!collapsed;setCollapsed(next);try{localStorage.setItem("finai.desktop.nav.collapsed",next?"1":"0");}catch{}}
+  function openProtected(){send("workspace.open-protected").catch(()=>setMessage("Zaščitenega okna ni mogoče odpreti."));}
   const [drafts, setDrafts] = useState([]);
   const [title, setTitle] = useState("");
   const [note, setNote] = useState("");
@@ -187,7 +190,7 @@ export default function OfflinePage() {
     <main className={`offline${collapsed?" collapsed":""}`}>
       <style>{css}</style>
       <nav className="sidebar" aria-label="Namizni moduli">
-        <button type="button" aria-label={collapsed?"Razširi meni":"Strni meni"} aria-expanded={!collapsed} onClick={()=>setCollapsed(v=>!v)}>☰ {!collapsed&&<span className="nav-label">Moduli</span>}</button>
+        <button type="button" aria-label={collapsed?"Razširi meni":"Strni meni"} aria-expanded={!collapsed} onClick={toggleMenu}>☰ {!collapsed&&<span className="nav-label">Moduli</span>}</button>
         {modules.map(([id,label,icon])=><button key={id} type="button" title={label} aria-label={label} aria-current={activeModule===id?"page":undefined} onClick={()=>setActiveModule(id)}><span className="nav-icon" aria-hidden="true">{icon}</span>{!collapsed&&<span className="nav-label">{label}</span>}</button>)}
       </nav>
       <div className="wrap">
@@ -195,6 +198,7 @@ export default function OfflinePage() {
           <div className="brand">e-<em>integrator</em> <span style={{fontWeight:400,color:"#90adbf",fontSize:13}}> / FinAI</span></div>
           <div className="pill">{connected ? "● Lokalna povezava aktivna" : "Predogled · namizni način"}</div>
         </header>
+        {["ledger","sales","stock","purchase","advance","production"].includes(activeModule)&&<div className="panel" style={{marginBottom:16}}><button type="button" disabled={!connected} onClick={openProtected}>Odpri zaščiteno lokalno poslovno okolje</button><p className="muted">Potrebna je lokalna prijava in izbira podjetja. Samo sintetični podatki.</p></div>}
         <section hidden={activeModule!=="overview"}>
         <div className="eyebrow">Samostojna namizna različica · OFFLINE-01</div>
         <h1>Nadzorna plošča</h1>
