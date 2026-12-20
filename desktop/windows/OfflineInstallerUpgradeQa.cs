@@ -320,6 +320,27 @@ internal static class OfflineInstallerUpgradeQa
         if(after is null || after.Paid!=12200 || after.AppliedAdvance!=6100 || after.Outstanding!=0 ||
            !balance.Balanced || balance.DebitCents!=77100 || balance.CreditCents!=77100 ||
            Net("9108")!=6100 || Net("9109")!=0 || Net("9104")!=0 || !store.VerifyAudit(viewer,company))return false;
+        var multi=store.SaveSyntheticOrderDraft(admin,company,Guid.NewGuid().ToString("D"),"SYN-ADV-002",2,7500);
+        string NewRef()=>Guid.NewGuid().ToString("D");
+        var first=store.ReceiveAdvance(admin,company,multi,5001,2200);
+        var key=NewRef();var add=store.ChangeAdvance(admin,company,multi,key,2499);
+        if(store.ChangeAdvance(admin,company,multi,key,2499)!=add||
+           store.ReceiveAdvance(admin,company,multi,5001,2200)!=first||
+           !Rejected(()=>store.ChangeAdvance(admin,company,multi,key,2498))||
+           !Rejected(()=>store.ChangeAdvance(admin,company,multi,NewRef(),-7501))||
+           !Denied(()=>store.ChangeAdvance(viewer,company,multi,NewRef(),1)))return false;
+        store.ChangeAdvance(admin,company,multi,NewRef(),-7500);
+        if(store.ReadAdvance(viewer,company,multi)!=null)return false;
+        store.ChangeAdvance(admin,company,multi,NewRef(),5000);
+        store.ChangeAdvance(admin,company,multi,NewRef(),2500);
+        store.ChangeAdvance(admin,company,multi,NewRef(),-1000);
+        if(store.ReadAdvance(viewer,company,multi)?.Gross!=7930)return false;
+        store.PostCreditDraft(admin,company,multi,5000,2200);
+        if(!Rejected(()=>store.ChangeAdvance(admin,company,multi,NewRef(),1)))return false;
+        store.ApplyAdvance(admin,company,multi);
+        store.PostCreditPayment(admin,company,multi,NewRef(),10370);
+        if(Net("9109")!=0||Net("9104")!=0||!store.ReadTrialBalance(viewer,company).Balanced)return false;
+        long turnover=store.ReadTrialBalance(viewer,company).DebitCents;
         var file=Path.Combine(root,"advance-recovery.finai");
         PortableEncryptedLedgerBackup.Export(store,file,RecoveryPhrase);
         var target=Path.Combine(root,"restored-advance-vault");
@@ -329,7 +350,8 @@ internal static class OfflineInstallerUpgradeQa
         if(recovered is null || !restored.VerifyRecoveryIntegrity())return false;
         var receipt=restored.ReadCreditDraft(recovered,company,id);
         return receipt is not null && receipt.Advance?.AppliedJournalId==applied && receipt.Outstanding==0 &&
-            restored.ReadTrialBalance(recovered,company).DebitCents==77100 && VerifyStock(restored,root);
+            restored.ReadTrialBalance(recovered,company).DebitCents==turnover &&
+            restored.ReadCreditDraft(recovered,company,multi) is {AppliedAdvance:7930,Outstanding:0} && VerifyStock(restored,root);
     }
 
 

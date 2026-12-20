@@ -246,6 +246,73 @@ internal sealed partial class EncryptedLedgerStore
         CheckLines(lines);return lines;
     }
 
+    private sealed record AdvanceChange(string Draft,string Reference,long Delta,long Previous,string Journal);
+    private static IReadOnlyList<Line> ChangeLines(long before,long delta,int rate)
+    {
+        long Tax(long net)=>checked((net*rate+5000)/10000);
+        long net=Math.Abs(delta),vat=Math.Abs(Tax(before+delta)-Tax(before));
+        var lines=AdvanceLines(new("",net,vat,rate,null),false);
+        return delta>0?lines:lines.Select(x=>new Line(x.Account,x.CreditCents,x.DebitCents)).ToArray();
+    }
+    private List<AdvanceChange> AdvanceChanges(Session session,string company,string draftId)
+    {
+        using var db=OpenDb();RequireRole(db,session,company,write:false);
+        using var cmd=db.CreateCommand();
+        cmd.CommandText="SELECT subject_id FROM audit_events WHERE company_id=$c AND action='advance.change.v1' ORDER BY event_id";
+        cmd.Parameters.AddWithValue("$c",company);
+        using var reader=cmd.ExecuteReader();
+        var result=new List<AdvanceChange>();
+        while(reader.Read())
+        {
+            var change=ReadPurchaseArchive<AdvanceChange>(reader.GetString(0));
+            if(change.Draft==draftId)result.Add(change);
+        }
+        return result;
+    }
+
+    // Positive net adds funds. A negative net returns funds before invoicing.
+    internal string ChangeAdvance(Session session,string company,string draftId,string reference,long delta)
+    {
+        company=ValidateUuid(company);draftId=ValidateUuid(draftId);reference=ValidateUuid(reference);
+        lock(receivableGate)
+        {
+            using var db=OpenDb();RequireRole(db,session,company,write:true);
+            var prior=ReadAdvance(session,company,draftId);
+            var changes=AdvanceChanges(session,company,draftId);
+            var retry=changes.SingleOrDefault(x=>x.Reference==reference);
+            if(retry is not null)
+            {
+                if(retry.Delta!=delta)throw new InvalidOperationException("Conflicting advance change");
+                return retry.Journal;
+            }
+            var draft=ListSyntheticOrderDrafts(session,company).Single(d=>d.DraftId==draftId);
+            var original=FindSealed(session,company,AdvanceKey(draftId,false))??throw new InvalidOperationException("Initial advance required");
+            long before=prior?.Net??0;
+            if(delta==0||delta < -before||delta>Math.Min(1000000000L,draft.TotalCents)-before||
+               reference==draftId||reference==AdvanceKey(draftId,true)||changes.Count>=1000||
+               FindSealed(session,company,draftId)!=null||FindSealed(session,company,reference)!=null)
+                throw new InvalidOperationException("Invalid advance change or issued invoice");
+            int rate=prior?.RateBps??int.Parse(original.Memo.Split(' ')[3],System.Globalization.CultureInfo.InvariantCulture);
+            var lines=ChangeLines(before,delta,rate);
+            using var tx=db.BeginTransaction();var now=PurchaseNow();
+            foreach(var account in lines.Select(x=>x.Account))
+            {
+                using var cmd=db.CreateCommand();cmd.Transaction=tx;
+                cmd.CommandText="INSERT OR IGNORE INTO accounts(company_id,code) VALUES($c,$a)";
+                cmd.Parameters.AddWithValue("$c",company);cmd.Parameters.AddWithValue("$a",account);cmd.ExecuteNonQuery();
+            }
+            var journal=PostJournalInTransaction(db,tx,session,company,reference,"SP04D "+draftId+" "+reference,lines,now);
+            AppendAudit(db,tx,company,session.UserId,"advance.change.v1",PurchaseArchive(new AdvanceChange(draftId,reference,delta,before,journal)),now);
+            tx.Commit();return journal;
+        }
+    }
+
+    internal int? OriginalAdvanceRate(Session session,string company,string draftId)
+    {
+        var entry=FindSealed(session,ValidateUuid(company),AdvanceKey(draftId,false));
+        return entry is null?null:int.Parse(entry.Value.Memo.Split(' ')[3],System.Globalization.CultureInfo.InvariantCulture);
+    }
+
     internal AdvanceReceipt? ReadAdvance(Session session,string company,string draftId)
     {
         company=ValidateUuid(company);draftId=ValidateUuid(draftId);
@@ -264,7 +331,21 @@ internal sealed partial class EncryptedLedgerStore
             var a=new AdvanceReceipt(entry.Value.Id,net,checked((net*rate+5000)/10000),rate,null);
             if(!Lines(session,company,a.JournalId).SequenceEqual(AdvanceLines(a,false)) || !VerifyAudit(session,company))
                 throw new InvalidDataException("Advance evidence changed");
+            var used=new HashSet<string>();
+            foreach(var change in AdvanceChanges(session,company,draftId))
+            {
+                if(change.Previous!=net||change.Delta==0||change.Delta < -net||
+                   change.Delta>Math.Min(1000000000L,draft.TotalCents)-net||!used.Add(change.Reference))
+                    throw new InvalidDataException("Invalid advance movement");
+                var record=FindSealed(session,company,change.Reference);
+                if(record is null||record.Value.Id!=change.Journal||record.Value.Memo!="SP04D "+draftId+" "+change.Reference||
+                   !Lines(session,company,change.Journal).SequenceEqual(ChangeLines(net,change.Delta,rate)))
+                    throw new InvalidDataException("Advance journal mismatch");
+                net+=change.Delta;
+            }
+            a=a with {Net=net,Vat=checked((net*rate+5000)/10000)};
             var applied=FindSealed(session,company,AdvanceKey(draftId,true));
+            if(net==0&&applied is null)return null;
             if(applied is null)return a;
             var invoice=FindSealed(session,company,draftId);
             if(invoice is null || !invoice.Value.Memo.StartsWith("SP04C ",StringComparison.Ordinal) ||
@@ -282,11 +363,13 @@ internal sealed partial class EncryptedLedgerStore
         {
             using(var db=OpenDb())RequireRole(db,session,company,write:true);
             var draft=ListSyntheticOrderDrafts(session,company).Single(d=>d.DraftId==draftId);
-            var prior=ReadAdvance(session,company,draftId);
-            if(prior is not null)
+            _=ReadAdvance(session,company,draftId);
+            var first=FindSealed(session,company,AdvanceKey(draftId,false));
+            if(first is not null)
             {
-                if(prior.Net!=net || prior.RateBps!=rate)throw new InvalidOperationException("Conflicting advance retry");
-                return prior.JournalId;
+                if(first.Value.Memo!=FormattableString.Invariant($"SP04A {draftId} {net} {rate}"))
+                    throw new InvalidOperationException("Conflicting advance retry");
+                return first.Value.Id;
             }
             if(net<=0 || net>draft.TotalCents || net>1000000000 || rate is <0 or >10000)
                 throw new ArgumentOutOfRangeException(nameof(net));

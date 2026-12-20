@@ -114,3 +114,5 @@ ChatGPT/Codex execution environment, branch feature/sp04-9a-native-20261220, bas
 
 ## 20.12.2026 • Codex • #411 candidate 0.1.10
 Branch feature/sp049-supplier-settlement-019 from 71c0076b6fc044376b4fab524619fd25d9d169e0. Combined supplier invoice, quantity return with credit, excess refund and single-stage material conversion. Target exact previous installer and portable recovery. CI pending. No hosting or acceptance change. See SP04_9A_NATIVE_QA.md. Remaining customer advances, deeper production, personalization, physical acceptance, SP05.2.
+
+#432 additional scope on same branch. First native QA 50674749746 PASS on f459f1371fb91e45b1a592a9f0ab51deb10e3a3d. Added multi-advance receipts with cumulative VAT, partial/full refunds before invoice and combined allocation, encrypted restore and conflict checks. Require fresh validation for the changed accounting and installer path. No formal acceptance.

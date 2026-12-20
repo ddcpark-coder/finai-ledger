@@ -1076,7 +1076,7 @@ internal sealed class SyntheticOrdersDialog : Form
         var draft=store.ListSyntheticOrderDrafts(auth,company).Single(d=>d.DraftId==id);
         var a=store.ReadAdvance(auth,company,id);
         var invoice=store.ReadCreditDraft(auth,company,id);
-        using var box=new Form {Text="Prejeti avans · samo QA",Width=600,Height=335,
+        using var box=new Form {Text="Prejeti avans · samo QA",Width=620,Height=460,
             StartPosition=FormStartPosition.CenterParent,MinimizeBox=false,MaximizeBox=false};
         var flow=new FlowLayoutPanel {Dock=DockStyle.Fill,Padding=new Padding(16),AutoScroll=true};box.Controls.Add(flow);
         var caption=new Label {Width=520,Height=80};flow.Controls.Add(caption);
@@ -1084,21 +1084,32 @@ internal sealed class SyntheticOrdersDialog : Form
         var cancel=new Button {Text="Zapri",Width=110,Height=42,DialogResult=DialogResult.Cancel};
         var amount=new NumericUpDown {Minimum=1,Maximum=Math.Min(draft.TotalCents,1000000000),Value=1,Width=150,AccessibleName="Neto avans v centih"};
         var rate=new NumericUpDown {Minimum=0,Maximum=100,Value=22,DecimalPlaces=2,Width=125,AccessibleName="Testni DDV"};
-        if(a is null)
+        int? firstRate=store.OriginalAdvanceRate(auth,company,id);
+        var refund=new CheckBox {Text="Vračilo avansa",AutoSize=true,Enabled=a!=null};
+        if(invoice is null)
         {
             if(invoice is not null || store.ReadPaidDraft(auth,company,id) is not null)
             {message.Text="Avans je dovoljen samo pred izdajo računa.";return;}
             flow.Controls.Add(Labeled("Neto avans (centi)",amount)); flow.Controls.Add(Labeled("Testni DDV (%)",rate));
+            if(firstRate.HasValue)
+            {
+                rate.Value=firstRate.Value/100m;rate.Enabled=false;flow.Controls.Add(refund);
+            }
             submit.Text="Potrdi prejeti avans QA";
             void Preview()
             {
-                var net=(long)amount.Value;var vat=(net*(long)(rate.Value*100m)+5000)/10000;
-                caption.Text=$"Prejeti znesek {(net+vat)/100m:N2} EUR (DDV {vat/100m:N2}). Brez bančnih transakcij. En avans na osnutek.";
+                long before=a?.Net??0,delta=(long)amount.Value*(refund.Checked?-1:1);
+                long after=before+delta;
+                submit.Enabled=after>=0&&after<=Math.Min(1000000000L,draft.TotalCents);
+                submit.Text=refund.Checked?"Potrdi vračilo QA":"Potrdi prejem QA";
+                long vat=(after*(long)(rate.Value*100m)+5000)/10000;
+                caption.Text=submit.Enabled?$"Sprememba z DDV {(delta+vat-(a?.Vat??0))/100m:N2} EUR. Stanje po knjiženju {(after+vat)/100m:N2} EUR. Brez bančnih prenosov.":"Znesek presega avans ali preostanek osnutka.";
             }
-            amount.ValueChanged+=(_,_)=>Preview();rate.ValueChanged+=(_,_)=>Preview();Preview();
+            refund.CheckedChanged+=(_,_)=>Preview();amount.ValueChanged+=(_,_)=>Preview();rate.ValueChanged+=(_,_)=>Preview();Preview();
         }
         else
         {
+            if(a is null){message.Text="Ni odprtega avansa.";return;}
             caption.Text=$"Prejeti avans {a.Gross/100m:N2} EUR (DDV {a.Vat/100m:N2}). "+
                 (a.AppliedJournalId is not null?"Že poravnan.":invoice is null?"Najprej ustvarite račun na odloženo plačilo.":"Poravnava zmanjša terjatev brez novega denarnega toka.");
             submit.Text="Poravnaj avans z računom";submit.Enabled=invoice is not null && a.AppliedJournalId is null && a.Gross<=invoice.Outstanding;
@@ -1107,9 +1118,10 @@ internal sealed class SyntheticOrdersDialog : Form
         if(ShowProtectedDialog(box)!=DialogResult.OK)return;
         var live=ActiveCompany();
         if(live.CompanyId!=company || live.Session!=auth || live.Store!=store)throw new UnauthorizedAccessException();
-        if(a is null)store.ReceiveAdvance(auth,company,id,(long)amount.Value,(int)(rate.Value*100m));
-        else store.ApplyAdvance(auth,company,id);
-        message.Text=a is null?"Prejeti sintetični avans knjižen. Ustvarite račun na odloženo plačilo.":"Avans poravnan z računom brez dodatnega plačila.";
+        if(invoice!=null)store.ApplyAdvance(auth,company,id);
+        else if(firstRate.HasValue)store.ChangeAdvance(auth,company,id,Guid.NewGuid().ToString("D"),(long)amount.Value*(refund.Checked?-1:1));
+        else store.ReceiveAdvance(auth,company,id,(long)amount.Value,(int)(rate.Value*100m));
+        message.Text=invoice!=null?"Avans poravnan z računom.":refund.Checked?"Vračilo avansa evidentirano.":"Prejem avansa evidentiran.";
     }
 
     private void ReviewCreditNote()
