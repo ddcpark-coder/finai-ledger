@@ -410,6 +410,21 @@
         "scope": "Protected static WEB/field PWA on main; isolated status and deny check, manifest, stage/promote, exact live HTTPS marker PASS; API untouched",
         "release_sha256": "38043606adc9a62169ffdd506937c7aef4be253ae3e030b1e4037fe6a60382fd"
       }
+    },
+    {
+      "pr": 430,
+      "head": "0dd6b36d6aa7a8db3aa49f20c73d9425c0cb3862",
+      "merge": "67d2e17b036831ca4b9e94cc32356962ec510db3",
+      "runs": [
+        50642207442,
+        50642207399,
+        50642207436,
+        50642207418,
+        50642207526,
+        50642207407
+      ],
+      "conclusion": "success",
+      "scope": "SP04.9A exact-head 6/6 PASS; multi-line native order with dynamic partial receipt allocations and existing sealed purchase slice journals; bounded linked synthetic text DMS; encrypted restore. Exact 0.1.8→0.1.9 installer upgrade PASS. No physical acceptance, consolidated invoices, supplier credits/returns or production."
     }
   ]
 }
