@@ -494,6 +494,21 @@
       ],
       "scope": "Manual review and explicit requeue of divergent encrypted synthetic receipts with sealed local history. No posting or deployment.",
       "conclusion": "success"
+    },
+    {
+      "pr": 439,
+      "head": "a3ba381a6e2d62559b9225ece6a073529f65966d",
+      "merge": "3a3fab0955bb911de6cbcd97d5f0c637ee374722",
+      "runs": [
+        50680355966,
+        50680355913,
+        50680355857,
+        50680355866,
+        50680355875,
+        50680355871
+      ],
+      "scope": "Fixed synthetic raster quantity review. Local 2/2. PWA 22/22 including real Chromium IndexedDB reload and tenant separation, UI 84/84. First PWA run 50680110355 failed on duplicate document text. Duplicate removed and offline assertions scoped to tenant switch. No physical QA or host publication.",
+      "conclusion": "success"
     }
   ]
 }
