@@ -645,8 +645,8 @@ internal sealed class SyntheticOrdersDialog : Form
                     var post=ActionButton("Zaključi in knjiži");post.DialogResult=DialogResult.OK;post.Dock=DockStyle.Bottom;
                     confirm.Controls.Add(new TextBox {Multiline=true,ReadOnly=true,Dock=DockStyle.Fill,ScrollBars=ScrollBars.Vertical,
                         Text=$"{job.Document} · {job.Product.Sku} × {job.Product.Quantity}\r\n{summary}\r\nMaterial {job.Cost-plan.Labor-plan.Overhead}, delo {plan.Labor}, režija {plan.Overhead}, skupaj {job.Cost} centov."});
-                    var cancel=ActionButton("Prekliči načrt");cancel.DialogResult=DialogResult.Abort;cancel.Dock=DockStyle.Bottom;
-                    confirm.Controls.Add(post);confirm.Controls.Add(cancel);
+                    var cancelPlan=ActionButton("Prekliči načrt");cancelPlan.DialogResult=DialogResult.Abort;cancelPlan.Dock=DockStyle.Bottom;
+                    confirm.Controls.Add(post);confirm.Controls.Add(cancelPlan);
                     var decision=ShowProtectedDialog(confirm);
                     if(decision==DialogResult.OK){Check();store.CompleteWork(auth,company,job);}
                     else if(decision==DialogResult.Abort)
