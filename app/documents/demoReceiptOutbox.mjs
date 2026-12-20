@@ -1,6 +1,7 @@
 // Synthetic-only manual outbox. No real invoices, identity, sync workers or background POSTs.
 // Fixed demo company/document pairs guard against cross-company queue operations.
 import {deliverySample} from "./demoDeliveryProof.mjs";
+import {decryptDemoProof} from "./mobileProofVault.mjs";
 
 const DB_NAME="finai-synthetic-receipt-outbox-v2";
 const STORE="pending";
@@ -129,7 +130,8 @@ export async function readDemoOutbox(companyId){
   return current;
  });
 }
-export async function queueEncryptedDemoProof(envelope,companyId,expectedVersion=0){
+export async function queueEncryptedDemoProof(envelope,companyId,expectedVersion,passphrase){
+ await decryptDemoProof(envelope,companyId,passphrase);
  const planned=createDemoPending(envelope,companyId,{expectedVersion});
  return operation(companyId,"readwrite",(store,key,current)=>{
   if(current){
@@ -144,8 +146,9 @@ export async function queueEncryptedDemoProof(envelope,companyId,expectedVersion
 // Import only an untouched, encrypted QUEUED synthetic event from a portable
 // package. Preserve its original UUID and expected revision; never overwrite
 // an existing conflicting local outbox or silently resume a POST.
-export async function importEncryptedDemoPending(record,companyId){
+export async function importEncryptedDemoPending(record,companyId,passphrase){
  assertDemoPending(record,companyId);
+ await decryptDemoProof(record.envelope,companyId,passphrase);
  if(record.state!==SYNC_STATE.queued||record.serverVersion!==null)
   throw new Error("Uvoz dovoljuje samo lokalno čakajoče demo dogodke.");
  if(typeof record.createdAt!=="string"||
@@ -164,8 +167,9 @@ export async function importEncryptedDemoPending(record,companyId){
  });
 }
 
-export async function updateDemoOutbox(record,companyId){
+export async function updateDemoOutbox(record,companyId,passphrase){
  assertDemoPending(record,companyId);
+ await decryptDemoProof(record.envelope,companyId,passphrase);
  return operation(companyId,"readwrite",(store,key,current)=>{
   if(!current||current.clientEventId!==record.clientEventId||
    current.expectedVersion!==record.expectedVersion||
@@ -180,10 +184,14 @@ export async function updateDemoOutbox(record,companyId){
   return record;
  });
 }
-export async function discardDemoOutbox(companyId,expectedEventId){
+export async function discardDemoOutbox(companyId,expectedEventId,passphrase){
+ const prior=await readDemoOutbox(companyId);
+ if(!prior)return false;
+ if(prior.clientEventId!==expectedEventId)throw new Error("Dogodek se je vmes spremenil.");
+ await decryptDemoProof(prior.envelope,companyId,passphrase);
  return operation(companyId,"readwrite",(store,key,current)=>{
   if(!current)return false;
-  if(current.clientEventId!==expectedEventId)
+  if(JSON.stringify(current)!==JSON.stringify(prior))
    throw new Error("Nov dogodkovni zahtevek ni bil izbrisan.");
   store.delete(key);
   return true;
@@ -209,4 +217,12 @@ export async function transmitDemoOutbox(record,companyId,client){
    throw new Error("Stanja konflikta ni mogoče preveriti.");
   return markSyncConflict(record,companyId,remote.version);
  }
+}
+
+// The production-disabled transport's pure protocol helper remains independently
+// testable. UI actions must use the authenticated wrapper before any network call.
+export async function transmitAuthenticatedDemoOutbox(record,companyId,passphrase,client){
+ const pending=assertDemoPending(record,companyId);
+ await decryptDemoProof(pending.envelope,companyId,passphrase);
+ return transmitDemoOutbox(pending,companyId,client);
 }

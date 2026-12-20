@@ -1,0 +1,11 @@
+# SP05.1 — terenski PWA: varovana lokalna hramba in vrsta
+Datum 20. 12. 2026. Kandidat za sintetični razvoj, ne produkcija.
+
+## Uporaba
+1. Odpri /field/ iz FinAI testnega HTTPS okolja; po prvem uspešnem predpomnjenju lahko zaženeš terenski zaslon offline. Izberi sintetično podjetje, nariši testni podpis, potrdi in shrani z lokalno testno frazo (12–128 znakov).
+2. Tudi zamenjava ali izbris obstoječega dokazila zahtevata pravilno frazo obstoječe kopije. Enako velja v WEB dokumentnem prostoru. Napačno geslo ne prepiše podatkov. IndexedDB primerja izvorno šifrirano kopijo in zavrne vmesno spremembo drugega zavihka. Vnos fraze se po uspehu počisti.
+3. Pred uvrstitvijo, odstranitvijo, uvozom ali ročnim prenosom šifriranega dogodka vnesi pravilno frazo. Lokalni UUID ostane nespremenjen ob ponovitvi; konflikt ostane ročni. Na gostovanem javnem predogledu je omrežni prenos izključen; lokalni testni API še vedno zahteva svojo ločeno avtenticirano sejo/CSRF. Lokalna fraza ni uporabniški račun niti nadomestilo za strežniško RBAC.
+4. Gumb »Zakleni lokalni pogled« počisti odprt podpis, PDF, frazo in vidni terenski nalog brez odstranitve šifrirane kopije. Ponovno odpri z geslom. Preklop podjetja med asinkrono operacijo je blokiran.
+
+## Dokazi in omejitve
+Local Node 24.24: 10 ciljnih testov PASS (obstoječa kriptografija in outbox ter nova avtenticirana zavrnitev pred mrežo in nespremenjen UUID ob uspehu). GitHub Node 22/browser CI pending. Razširjen PWA E2E scenarij preverja napačno frazo pri uvrstitvi, odstranitvi, zamenjavi in brisanju ter ohranjeno prvotno dokazilo in lokalni zaklep ob offline delovanju. Dva izolirana brskalniška profila preverita prenos v2; to nista fizična telefona. Po uspešnih testih je predviden arhiv statičnega izvoza s SHA256 (vključno s PWA), ne APK. Ni dejanske namestitve na fizično napravo ali podpisa/eIDAS, popolne lokalne uporabniške identitete, samodejne sinhronizacije, poslovnega knjiženja na mobilni napravi niti jamstva pred brisanjem IndexedDB prek OS/brskalnika. Dodatno odprto: nadzor sočasnih operacij med napravami, fizični Android in drugi ciljni brskalnik, enkratni poslovni ACK, OCR in uporabniški prevzem. P15–P16 nista formalno zaključena.

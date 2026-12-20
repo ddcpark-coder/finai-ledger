@@ -104,17 +104,42 @@ async function dbOperation(companyId,mode,apply){
   tx.onabort=()=>{db.close();reject(new Error("Lokalna operacija je bila preklicana."))};
  });
 }
-export async function storeEncryptedDemoProof(envelope,companyId){
- if(!envelope||envelope.companyId!==companyId||
-   envelope.documentId!==assertCompany(companyId).id||envelope.format!==FORMAT)
-   throw new Error("Neveljavno lokalno dokazilo.");
- await dbOperation(companyId,"readwrite",(store,id)=>
-   store.put({id,envelope}));
+// Read/decrypt outside IndexedDB's short-lived transaction, then atomically
+// compare the exact encrypted snapshot within the write transaction. A second
+// tab cannot replace/delete a different row after the password was checked.
+async function replaceProof(companyId,expected,replacement){
+ const id=keyFor(companyId),db=await openDb();
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction(STORE,"readwrite"),store=tx.objectStore(STORE);
+  const request=store.get(id);
+  let failure;
+  request.onsuccess=()=>{
+   if(JSON.stringify(request.result?.envelope??null)!==JSON.stringify(expected)){
+    failure=new Error("Lokalna kopija se je vmes spremenila; ponovno jo preveri.");
+    tx.abort();return;
+   }
+   if(replacement)store.put({id,envelope:replacement});
+   else store.delete(id);
+  };
+  tx.oncomplete=()=>{db.close();resolve()};
+  tx.onerror=()=>{db.close();reject(failure??new Error("Lokalna transakcija ni uspela."))};
+  tx.onabort=()=>{db.close();reject(failure??new Error("Lokalna transakcija je bila preklicana."))};
+ });
+}
+export async function storeEncryptedDemoProof(envelope,companyId,passphrase){
+ await decryptDemoProof(envelope,companyId,passphrase);
+ const prior=await readEncryptedDemoProof(companyId);
+ if(prior)await decryptDemoProof(prior,companyId,passphrase);
+ await replaceProof(companyId,prior,envelope);
 }
 export async function readEncryptedDemoProof(companyId){
  const row=await dbOperation(companyId,"readonly",(store,id)=>store.get(id));
  return row?.envelope??null;
 }
-export async function deleteEncryptedDemoProof(companyId){
- await dbOperation(companyId,"readwrite",(store,id)=>store.delete(id));
+export async function deleteEncryptedDemoProof(companyId,passphrase){
+ const prior=await readEncryptedDemoProof(companyId);
+ if(!prior)return false;
+ await decryptDemoProof(prior,companyId,passphrase);
+ await replaceProof(companyId,prior,null);
+ return true;
 }

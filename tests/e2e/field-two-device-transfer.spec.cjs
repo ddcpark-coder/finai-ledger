@@ -48,6 +48,7 @@ test("two independent emulated mobile profiles exchange only authenticated synth
   await pageA.getByLabel("Lokalno testno geslo").fill(phrase);
   await pageA.getByRole("button",{name:"Shrani šifrirano"}).click();
   await expect(pageA.getByText("Šifrirana kopija obstaja na tej napravi.")).toBeVisible();
+  await pageA.getByLabel("Lokalno testno geslo").fill(phrase);
   await pageA.getByRole("button",{name:"Uvrsti šifriran demo v vrsto"}).click();
   await expect(stateA).toContainText("queued");
   const uuid=(await stateA.textContent()).match(/[a-f0-9]{8}-[a-f0-9-]{27}/i)?.[0];

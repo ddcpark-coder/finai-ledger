@@ -11,6 +11,7 @@ import {
  encryptDemoProof,decryptDemoProof,storeEncryptedDemoProof,
  readEncryptedDemoProof,deleteEncryptedDemoProof
 } from "./mobileProofVault.mjs";
+import {readDemoOutbox} from "./demoReceiptOutbox.mjs";
 
 const docs=[
  {companyId:1,type:"Dobavnica",title:"DOB-2026-0048",link:"ABC d.o.o.",status:"Za podpis",date:"03. 11. 2026"},
@@ -74,6 +75,7 @@ export default function DocumentsWorkspace({context,companyId}){
  const [vaultBusy,setVaultBusy]=useState(false);
  const [vaultExists,setVaultExists]=useState(false);
  const [vaultMessage,setVaultMessage]=useState("");
+ const currentCompany=useRef(companyId);currentCompany.current=companyId;
  useEffect(()=>{
    let active=true;
    readEncryptedDemoProof(companyId)
@@ -98,6 +100,7 @@ export default function DocumentsWorkspace({context,companyId}){
      });
      if(!(await verifyDemoDelivery(evidence,companyId)))
        throw new Error("Celovitosti demonstracijskega dokazila ni bilo mogoče potrditi.");
+     if(currentCompany.current!==companyId)return;
      setProof(evidence);setPrintable(null);setCompleted(true);
    }catch(error){setProofError(error.message||"Zaključevanje ni uspelo.");}
    finally{setProofBusy(false);}
@@ -106,8 +109,10 @@ export default function DocumentsWorkspace({context,companyId}){
    if(!completed||!proof||vaultBusy)return;
    setVaultBusy(true);setVaultMessage("");
    try{
+     if(await readDemoOutbox(companyId))throw new Error("Najprej razreši čakajoči terenski dogodek.");
      const encrypted=await encryptDemoProof(proof,companyId,vaultPassword);
-     await storeEncryptedDemoProof(encrypted,companyId);
+     await storeEncryptedDemoProof(encrypted,companyId,vaultPassword);
+     if(currentCompany.current!==companyId)return;
      setVaultExists(true);setVaultPassword("");
      setVaultMessage("Sintetično dokazilo je šifrirano shranjeno samo na tej napravi. Sinhronizacija ni aktivna.");
    }catch(error){setVaultMessage(error.message||"Šifrirana hramba ni uspela.");}
@@ -119,6 +124,7 @@ export default function DocumentsWorkspace({context,companyId}){
    try{
      const encrypted=await readEncryptedDemoProof(companyId);
      const restored=await decryptDemoProof(encrypted,companyId,vaultPassword);
+     if(currentCompany.current!==companyId)return;
      setProof(restored);setPrintable(null);setSigner(restored.signer);
      setSignature(restored.signatureDataUrl);setAccepted(true);setCompleted(true);
      setVaultPassword("");
@@ -131,7 +137,9 @@ export default function DocumentsWorkspace({context,companyId}){
    if(!window.confirm("Odstranim šifrirano testno dokazilo iz te naprave?"))return;
    setVaultBusy(true);
    try{
-     await deleteEncryptedDemoProof(companyId);
+     if(await readDemoOutbox(companyId))throw new Error("Najprej razreši čakajoči terenski dogodek.");
+     await deleteEncryptedDemoProof(companyId,vaultPassword);
+     if(currentCompany.current!==companyId)return;
      setVaultExists(false);setVaultPassword("");
      setVaultMessage("Odstranjena je samo lokalna šifrirana kopija tega sintetičnega podjetja.");
    }catch{setVaultMessage("Lokalne kopije ni bilo mogoče odstraniti.");}
@@ -278,7 +286,7 @@ export default function DocumentsWorkspace({context,companyId}){
           Obnovi šifrirano demo kopijo
         </button>
         <button type="button" className="secondary" onClick={removeMobileProof}
-          disabled={!vaultExists||vaultBusy}>Izbriši lokalno demo kopijo</button>
+          disabled={!vaultExists||vaultBusy||vaultPassword.length<12}>Izbriši lokalno demo kopijo</button>
       </div>
       <p style={{fontSize:10,color:"var(--muted)"}}>
         {vaultExists?"Šifrirana kopija je prisotna na napravi.":"Šifrirana kopija še ni shranjena."}
