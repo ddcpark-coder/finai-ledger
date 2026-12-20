@@ -509,6 +509,23 @@
       "branch": "feature/sp052-bound-mobile-ack-preflight",
       "claim": "released_in_issue",
       "issue": 427
+    },
+    {
+      "id": "DEV-PR-438",
+      "pr": 438,
+      "head": "a0045fe709a16f6a1fe031be60a09124a0134774",
+      "merge": "e511d80f60d21a422c21ca395491564d4608ee9c",
+      "task_ids": [
+        "FIN-P15-P16"
+      ],
+      "scope": "Manual review and explicit requeue of divergent encrypted synthetic receipts with sealed local history. No posting or deployment.",
+      "evidence_ref": "TEST_REGISTRY.json#PR-438",
+      "status": "merged",
+      "formal_acceptance": "not_inferred",
+      "agent": "OpenAI Codex",
+      "branch": "feature/sp052-reviewed-conflict",
+      "claim": "released_in_issue",
+      "issue": 427
     }
   ]
 }

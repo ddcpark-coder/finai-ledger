@@ -56,7 +56,7 @@
         "P15",
         "P16"
       ],
-      "next": "Integrate reviewed field event with authenticated business adapter, OCR review and multi-device conflict QA. Before API staging use a dedicated verified gate upgrade with rollback. Historical installer is pinned to older bytes.",
+      "next": "Integrate reviewed field event with authenticated business adapter, general OCR review and multi-device conflict QA. Before API staging use a dedicated verified gate upgrade with rollback. Historical installer is pinned to older bytes.",
       "issue": 427,
       "subtask_ids": [
         "FIN-P15",
@@ -64,7 +64,7 @@
       ],
       "remaining": {
         "P15": "SP05.1 browser synthetic PWA and encrypted local unlock/write protection PASS; physical Android and second target browser, full offline identity, roles and adaptive coverage pending.",
-        "P16": "Mobile client and guarded test API correlate receipt by UUID, original revision and payload SHA256. Manual local requeue of divergent synthetic evidence added. Business posting, reviewed OCR, multi-device QA and physical QA pending."
+        "P16": "Mobile client and guarded test API correlate receipt by UUID, original revision and payload SHA256. Manual local requeue of divergent synthetic evidence added. Fixed synthetic quantity OCR with explicit in-memory review added. Business posting, general OCR, multi-device QA and physical QA pending."
       }
     },
     {

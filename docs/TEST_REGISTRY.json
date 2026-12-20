@@ -480,6 +480,20 @@
       ],
       "scope": "SP05.2 mobile loopback client verifies event, tenant, document, revisions, digest and storage flags. Schema 27 guarded staging candidate verified in CI only. Initial run 50677463307 failed on sign canvas visibility, corrected with explicit visibility wait. No hosted deployment or business posting.",
       "conclusion": "success"
+    },
+    {
+      "pr": 438,
+      "head": "a0045fe709a16f6a1fe031be60a09124a0134774",
+      "merge": "e511d80f60d21a422c21ca395491564d4608ee9c",
+      "runs": [
+        50679769076,
+        50679769056,
+        50679769067,
+        50679769125,
+        50679769220
+      ],
+      "scope": "Manual review and explicit requeue of divergent encrypted synthetic receipts with sealed local history. No posting or deployment.",
+      "conclusion": "success"
     }
   ]
 }

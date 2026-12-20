@@ -1,5 +1,6 @@
 "use client";
 import PaidWork from "./PaidWork";
+import DemoQuantityReview from "../documents/DemoQuantityReview";
 import OfflinePurchaseReview from "../procurement/OfflinePurchaseReview";
 import OfflineAdvanceReview from "../documents/OfflineAdvanceReview";
 import OfflineProductionReview from "../documents/OfflineProductionReview";
@@ -458,6 +459,7 @@ export default function FieldDemo(){
    <p><b>{document.id}</b> · {document.recipient}</p>
    <ul className="items">{document.lines.map((line,i)=>
     <li key={i}>{line.description}: {line.quantity} {line.unit}</li>)}</ul>
+   <DemoQuantityReview key={"ocr-"+companyId+"-"+lockEpoch} companyId={companyId}/>
   </section>
   <section className="card">
    <h2>2. Prejemnik in podpis</h2>
