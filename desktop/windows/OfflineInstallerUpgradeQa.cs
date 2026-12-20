@@ -627,7 +627,16 @@ internal static class OfflineInstallerUpgradeQa
             new(Id(),"SYN-FINAL","SYN-LOT-FINAL","-","-","SYN-WH-A",2,"SYN-DOC-FINAL"),5000,"-");
         if(!Reject(()=>store.CompleteWork(admin,plant,job with {Cost=4998}))||
            !Deny(()=>store.CompleteWork(viewer,plant,job)))return false;
-        var posted=store.CompleteWork(admin,plant,job);
+        job=job with {Cost=6000};
+        var journalCount=store.ReadJournalHistory(admin,plant).Count;
+        if(!Deny(()=>store.PlanWork(viewer,plant,job,800,200))||
+           !Reject(()=>store.PlanWork(admin,plant,job,700,200)))return false;
+        store.PlanWork(admin,plant,job,800,200);
+        store.PlanWork(admin,plant,job,800,200);
+        if(store.ReadJournalHistory(admin,plant).Count!=journalCount||
+           !Reject(()=>store.PlanWork(admin,plant,job,900,100))||
+           !Reject(()=>store.CompleteWork(admin,plant,job with {Cost=5000})))return false;
+        var posted=store.CompleteWork(admin,plant,store.ReadWorkPlans(admin,plant).Single().Job);
         if(store.CompleteWork(admin,plant,job).Journal!=posted.Journal||
            !Reject(()=>store.CorrectSupplier(admin,plant,raw.Id,Id(),"SYN-CN-SHORT",5,0,Id(),"SYN-DOC-SHORT")))return false;
         store.ClosePeriod(admin,plant,month);
@@ -639,9 +648,10 @@ internal static class OfflineInstallerUpgradeQa
             var trial=ledger.ReadTrialBalance(reader,plant);
             long Net(string code)=>trial.Accounts.Single(x=>x.Account==code).NetCents;
             return views.Count==2&&views.All(x=>x.Batch?.Journal==batch.Journal&&x.Balance==0)&&
+                ledger.ReadWorkPlans(reader,plant).Single().Job.Id==job.Id&&Net("9198")==-800&&Net("9199")==-200&&
                 ledger.ReadWorkOrders(reader,plant).Single().Journal==posted.Journal&&
-                balances.Count==2&&balances.Single(x=>x.Stock.Sku=="SYN-FINAL").ValueCents==5000&&
-                balances.Sum(x=>x.ValueCents)==10000&&trial.Balanced&&Net("9191")==10000&&Net("9192")==0&&
+                balances.Count==2&&balances.Single(x=>x.Stock.Sku=="SYN-FINAL").ValueCents==6000&&
+                balances.Sum(x=>x.ValueCents)==11000&&trial.Balanced&&Net("9191")==11000&&Net("9192")==0&&
                 Net("9193")==0&&Net("9194")==2200&&Net("9195")==0&&Net("9196")==-12200&&Net("9197")==0&&
                 ledger.ReadPurchaseDocument(reader,plant,batchId).Length>0&&ledger.ReadPurchaseDocument(reader,plant,creditId).Length>0;
         }
