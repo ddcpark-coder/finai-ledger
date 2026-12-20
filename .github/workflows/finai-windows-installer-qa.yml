@@ -7,6 +7,7 @@ on:
       - "desktop/windows/FinAI.iss"
       - "desktop/windows/OfflineInstallerUpgradeQa.cs"
       - "desktop/windows/Program.cs"
+      - "desktop/windows/MainWindow.cs"
       - "desktop/windows/Sp02Sale.cs"
       - "desktop/windows/SyntheticStock.cs"
       - "desktop/windows/SyntheticValuedStock.cs"
@@ -189,6 +190,9 @@ jobs:
           if ($newVersion -ne '0.1.12.0' -or (Get-FileHash $installedExe -Algorithm SHA256).Hash -eq $oldExeHash) {
             throw 'Upgrade did not replace previous executable with 0.1.12'
           }
+          $startup = Start-Process -FilePath $installedExe -ArgumentList '--qa-desktop-startup' -Wait -PassThru
+          if ($startup.ExitCode -ne 0) { throw "Installed graphical startup QA failed ($($startup.ExitCode))" }
+          Write-Output 'FINAI_INSTALLED_WEBVIEW_STARTUP=PASS'
           $verification = Start-Process -FilePath $installedExe -ArgumentList '--qa-installer-verify' -Wait -PassThru
           if ($verification.ExitCode -ne 0) {
             throw "Encrypted company/order/backup data changed during reinstall: $($verification.ExitCode)"

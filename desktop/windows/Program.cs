@@ -132,6 +132,15 @@ internal static class Program
         }
 
         ApplicationConfiguration.Initialize();
+        if (args.Length == 1 && args[0] == "--qa-desktop-startup")
+        {
+            using var window = new MainWindow(startupQa: true);
+            using var timeout = new System.Windows.Forms.Timer { Interval = 60000 };
+            timeout.Tick += (_, _) => { timeout.Stop(); window.Close(); };
+            timeout.Start();
+            Application.Run(window);
+            return window.StartupQaResult;
+        }
         Application.Run(new MainWindow());
         return 0;
     }

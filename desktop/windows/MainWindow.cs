@@ -41,8 +41,11 @@ internal sealed class MainWindow : Form
         Text = "Priprava lokalne aplikacije …"
     };
 
-    public MainWindow()
+    internal int StartupQaResult { get; private set; } = 91;
+    private readonly bool startupQa;
+    public MainWindow(bool startupQa = false)
     {
+        this.startupQa = startupQa;
         Text = "e-integrator — lokalna izdaja";
         Width = 1360;
         Height = 860;
@@ -284,11 +287,21 @@ internal sealed class MainWindow : Form
                     OpenExternal(args.Uri);
             };
             core.WebMessageReceived += OnWebMessage;
-            browser.NavigationCompleted += (_, args) =>
+            browser.NavigationCompleted += async (_, args) =>
             {
                 status.Text = args.IsSuccess
                     ? "Lokalni način · deluje brez interneta · demo osnutki"
                     : $"Lokalni vmesnik se ni uspel prikazati ({args.WebErrorStatus}).";
+                if (startupQa)
+                {
+                    try
+                    {
+                        var ready = args.IsSuccess && await core.ExecuteScriptAsync("document.readyState === 'complete' && !!document.querySelector('main') && document.querySelectorAll('script[src]').length > 0") == "true";
+                        StartupQaResult = ready ? 0 : 92;
+                    }
+                    catch { StartupQaResult = 93; }
+                    Close();
+                }
             };
             core.Navigate(LocalStart);
         }
