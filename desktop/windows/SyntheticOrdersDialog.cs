@@ -626,7 +626,8 @@ internal sealed class SyntheticOrdersDialog : Form
         if(production)
         {
             var done=store.ReadWorkOrders(auth,company).Select(x=>x.Id).ToHashSet();
-            var pending=store.ReadWorkPlans(auth,company).Where(x=>!done.Contains(x.Job.Id)).ToArray();
+            var cancelled=store.ReadCancelledWork(auth,company).ToHashSet();
+            var pending=store.ReadWorkPlans(auth,company).Where(x=>!done.Contains(x.Job.Id)&&!cancelled.Contains(x.Job.Id)).ToArray();
             if(pending.Length>0)
             {
                 using var pick=new Form {Text="Odprti nalogi QA",Size=new Size(740,420),StartPosition=FormStartPosition.CenterParent};
@@ -644,8 +645,15 @@ internal sealed class SyntheticOrdersDialog : Form
                     var post=ActionButton("Zaključi in knjiži");post.DialogResult=DialogResult.OK;post.Dock=DockStyle.Bottom;
                     confirm.Controls.Add(new TextBox {Multiline=true,ReadOnly=true,Dock=DockStyle.Fill,ScrollBars=ScrollBars.Vertical,
                         Text=$"{job.Document} · {job.Product.Sku} × {job.Product.Quantity}\r\n{summary}\r\nMaterial {job.Cost-plan.Labor-plan.Overhead}, delo {plan.Labor}, režija {plan.Overhead}, skupaj {job.Cost} centov."});
-                    confirm.Controls.Add(post);
-                    if(ShowProtectedDialog(confirm)==DialogResult.OK){Check();store.CompleteWork(auth,company,job);}
+                    var cancel=ActionButton("Prekliči načrt");cancel.DialogResult=DialogResult.Abort;cancel.Dock=DockStyle.Bottom;
+                    confirm.Controls.Add(post);confirm.Controls.Add(cancel);
+                    var decision=ShowProtectedDialog(confirm);
+                    if(decision==DialogResult.OK){Check();store.CompleteWork(auth,company,job);}
+                    else if(decision==DialogResult.Abort)
+                    {
+                        if(MessageBox.Show("Trajno prekličem neknjiženi proizvodni načrt?", "Preklic načrta", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2)==DialogResult.Yes)
+                        {Check();store.CancelWork(auth,company,job.Id);}
+                    }
                     return;
                 }
                 if(choice!=DialogResult.Yes)return;
