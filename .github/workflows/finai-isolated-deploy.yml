@@ -215,6 +215,7 @@ jobs:
     if: >-
       github.event_name != 'pull_request' &&
       github.ref == 'refs/heads/main' &&
+      (github.event_name != 'push' || !contains(github.event.head_commit.message, '[finai-no-host]')) &&
       vars.FINAI_STAGE_ENABLED == 'true' &&
       vars.FINAI_DEPLOY05_SERVER_READY == 'YES'
     runs-on: ubuntu-24.04
@@ -246,6 +247,7 @@ jobs:
     needs: [gate-tests, static-release, stage]
     if: >-
       github.ref == 'refs/heads/main' &&
+      (github.event_name != 'push' || !contains(github.event.head_commit.message, '[finai-no-host]')) &&
       vars.FINAI_PRODUCTION_ENABLED == 'true' &&
       vars.FINAI_DEPLOY05_SERVER_READY == 'YES' &&
       vars.FINAI_APP_DOCROOT_CONFIRMED == 'true' &&

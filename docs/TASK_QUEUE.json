@@ -56,7 +56,7 @@
         "P15",
         "P16"
       ],
-      "next": "Check ACK binding in mobile client, explicit reviewed business adapter and OCR proposal, preserve local/testing gates. Before Hiper M staging verify DB and rollback before any writes.",
+      "next": "Verify receipt binding and stage guards in CI, then explicit reviewed business adapter and OCR. Require dedicated host gate update and verification before API staging.",
       "issue": 427,
       "subtask_ids": [
         "FIN-P15",

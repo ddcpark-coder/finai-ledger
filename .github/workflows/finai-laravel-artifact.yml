@@ -6,6 +6,7 @@ on:
       - "backend/**"
       - "ops/finai-laravel-release.py"
       - "ops/finai-api-automation.py"
+      - "ops/finai-api-guarded.py"
       - "tests/test_finai_api_automation.py"
       - "ops/finai-isolated-ssh-gate.py"
       - "tests/test_finai_laravel_release.py"
@@ -20,6 +21,7 @@ on:
       - "backend/**"
       - "ops/finai-laravel-release.py"
       - "ops/finai-api-automation.py"
+      - "ops/finai-api-guarded.py"
       - "tests/test_finai_api_automation.py"
       - "ops/finai-isolated-ssh-gate.py"
       - "tests/test_finai_laravel_release.py"
@@ -222,6 +224,7 @@ jobs:
           [[ "$denied" == 64 ]]
           status="$(ssh "${opts[@]}" "$remote" finai:api:status:v1)"
           grep -Fxq FINAI_API_GATE=v1 <<<"$status"
+          grep -Fxq FINAI_API_STAGE_GUARD=db-recovery-v1 <<<"$status"
           old="$(sed -n 's/^active_commit=//p' <<<"$status")"
           oldsha="$(sed -n 's/^active_archive=//p' <<<"$status")"
           [[ "$old" =~ ^[0-9a-f]{40}$ && "$oldsha" =~ ^[0-9a-f]{64}$ && "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
