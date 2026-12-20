@@ -425,6 +425,45 @@
       ],
       "conclusion": "success",
       "scope": "SP04.9A exact-head 6/6 PASS; multi-line native order with dynamic partial receipt allocations and existing sealed purchase slice journals; bounded linked synthetic text DMS; encrypted restore. Exact 0.1.8→0.1.9 installer upgrade PASS. No physical acceptance, consolidated invoices, supplier credits/returns or production."
+    },
+    {
+      "pr": 434,
+      "head": "5856fa66b4c2e545d7d5f1a17bc2dae43c52b24c",
+      "merge": "a3222d3198cd65441ea5599c0cb4f3b966597986",
+      "runs": [
+        50675437013
+      ],
+      "scope": "API repository-only release marker. Push 50675514753 built the artifact and skipped host staging.",
+      "conclusion": "success"
+    },
+    {
+      "pr": 432,
+      "head": "f6782dd7b36607d77d7c9550ad891391341ee794",
+      "merge": "2c60f3a3cc17490133802dd2d883dfdba97ffa67",
+      "runs": [
+        50675018755,
+        50675018730,
+        50675018720,
+        50675018740,
+        50675018756,
+        50675018752
+      ],
+      "scope": "6/6 PASS. Exact 0.1.9 to 0.1.10 installed upgrade, combined invoice, paid and unpaid returns, partial refunds, material-only work order, multiple customer advances, cumulative VAT and encrypted recovery.",
+      "conclusion": "success"
+    },
+    {
+      "pr": 433,
+      "head": "cc91a6219107461e385314e6d7553f54cb45c383",
+      "merge": "b7be18248f6d59020b42030f75395d962c0fe088",
+      "runs": [
+        50675354474,
+        50675354502,
+        50675354564,
+        50675354481,
+        50675354513
+      ],
+      "scope": "5/5 PASS. Revision-bound synthetic receipt ACK. Initial audit 50675161963 failed. Updated Guzzle 8.8.1 and PSR-7 3.6.2. Audit and Laravel 213 tests/4792 assertions PASS. No client or business posting change.",
+      "conclusion": "success"
     }
   ]
 }
