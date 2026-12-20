@@ -31,10 +31,10 @@
       ],
       "acceptance": "MASTER_PLAN_V4.md phase 3; native standalone encrypted business engine, exact totals, role isolation, clean offline install, wrong key and portable restore",
       "remaining": {
-        "P13": "Windows 0.1.10 verified combined billing, returns and refunds by receipt, material-only single-stage production and cumulative customer advances. Remaining production planning, overhead, broader DMS, adaptive layouts, roles and independent acceptance.",
-        "P14": "Exact 0.1.9 to 0.1.10 upgrade and encrypted recovery PASS. Physical offline clean install and rollback pending."
+        "P13": "Windows 0.1.11 saved immutable plans and one final posting with synthetic labor and overhead. Partial output, cancellation, broader DMS, adaptive layouts, roles and independent acceptance pending.",
+        "P14": "Installed 0.1.10 to 0.1.11 upgrade and encrypted recovery PASS. Physical offline clean install and rollback pending."
       },
-      "next": "Verify Windows 0.1.11 saved plans and cost allocation, then add partial completions, persisted adaptive settings, user permissions, physical clean-device offline and rollback evidence.",
+      "next": "Add partial completions and plan cancellation, persisted adaptive settings, user permissions, physical clean-device offline and rollback evidence.",
       "id": "FIN-P13-P14",
       "subtask_ids": [
         "FIN-P13",
