@@ -533,6 +533,48 @@ internal static class OfflineInstallerUpgradeQa
            !Reject(()=>store.ReceivePurchase(admin,other,unreceived.Id))||
            !Reject(()=>store.CreatePurchaseOrder(admin,other,Order("CLOSED")))||
            store.ReadJournalHistory(admin,other).Count!=3)return false;
+        var grouped=store.CreateCompany(admin,"SYNTHETIC-GROUP-PURCHASE");
+        var group=new EncryptedLedgerStore.PurchaseGroup(Id(),"SYN-SUP-02","SYN-PO-GROUP",[
+            new(Id(),"SYN-ART-02","SYN-LOT-GROUP-A","SYN-WH-A",10,1250,2200),
+            new(Id(),"SYN-ART-03","SYN-LOT-GROUP-B","SYN-WH-A",3,1000,950)]);
+        if(!Deny(()=>store.CreatePurchaseGroup(viewer,other,group)))return false;
+        store.CreatePurchaseGroup(admin,grouped,group);
+        store.CreatePurchaseGroup(admin,grouped,group);
+        var firstId=Id();var firstReceipt=Id();
+        EncryptedLedgerStore.PurchaseOrder Reserve(string line,int qty,string suffix,string? id=null,string? receiptId=null)=>
+            store.ReservePurchaseSlice(admin,grouped,group.Id,line,id??Id(),receiptId??Id(),"SYN-PO-SLICE-"+suffix,"SYN-DOC-SLICE-"+suffix,qty);
+        var a=Reserve(group.Lines[0].Id,4,"A",firstId,firstReceipt);
+        if(Reserve(group.Lines[0].Id,4,"A",firstId,firstReceipt)!=a||
+            !Reject(()=>Reserve(group.Lines[0].Id,7,"OVER"))||
+            !Reject(()=>Reserve(group.Lines[0].Id,5,"A",firstId,firstReceipt))||
+            !Reject(()=>store.PostValuedStock(admin,grouped,a.Receipt with {Quantity=5},1250)))return false;
+        var b=Reserve(group.Lines[0].Id,6,"B");var c=Reserve(group.Lines[1].Id,3,"C");
+        if(store.ReadPurchaseGroups(admin,grouped).Single().Received(group.Lines[0].Id)!=0)return false;
+        foreach(var slice in new[]{a,b,c})
+        {
+            store.ReceivePurchase(admin,grouped,slice.Id);
+            var net=slice.Receipt.Quantity*slice.UnitCents;var tax=(net*slice.RateBps+5000)/10000;
+            var suffix=slice.Document[^1..];
+            store.PostSupplierInvoice(admin,grouped,slice.Id,Id(),"SYN-INV-GROUP-"+suffix,net,tax);
+            store.PaySupplierInvoice(admin,grouped,slice.Id,Id(),"SYN-PAY-GROUP-"+suffix,net+tax);
+        }
+        byte[] attachmentBytes=System.Text.Encoding.UTF8.GetBytes("FINAI SYNTHETIC QA\nSupplier document sample");
+        var attachmentId=Id();
+        var attachment=store.ImportPurchaseAttachment(admin,grouped,group.Id,attachmentId,"SYN-DOC-ATTACH",attachmentBytes);
+        if(store.ImportPurchaseAttachment(admin,grouped,group.Id,attachmentId,"SYN-DOC-ATTACH",attachmentBytes)!=attachment||
+            !Reject(()=>store.ImportPurchaseAttachment(admin,grouped,group.Id,Id(),"SYN-DOC-NONQA",[1,2,3]))||
+            !Deny(()=>store.ReadPurchaseAttachments(viewer,other,group.Id)))return false;
+        bool VerifyGroup(EncryptedLedgerStore ledger,EncryptedLedgerStore.Session reader)
+        {
+            var g=ledger.ReadPurchaseGroups(reader,grouped).Single();var trial=ledger.ReadTrialBalance(reader,grouped);
+            long Net(string code)=>trial.Accounts.Single(x=>x.Account==code).NetCents;
+            return g.Slices.Count==3&&g.Reserved(group.Lines[0].Id)==10&&g.Received(group.Lines[0].Id)==10&&
+                g.Received(group.Lines[1].Id)==3&&g.Slices.All(x=>x.Slice.Outstanding==0)&&
+                ledger.ReadValuedStock(reader,grouped).Balances.Sum(x=>x.ValueCents)==15500&&
+                trial.Balanced&&Net("9192")==0&&Net("9195")==0&&Net("9194")==3035&&Net("9196")==-18535&&
+                ledger.ReadPurchaseAttachments(reader,grouped,group.Id).Single()==attachment&&ledger.VerifyAudit(reader,grouped);
+        }
+        if(!VerifyGroup(store,admin))return false;
         var backup=Path.Combine(root,"procurement-recovery.finai");
         PortableEncryptedLedgerBackup.Export(store,backup,RecoveryPhrase);
         var target=Path.Combine(root,"restored-procurement-vault");
@@ -541,7 +583,7 @@ internal static class OfflineInstallerUpgradeQa
         var recovered=restored.Authenticate(login,phrase);
         var recoveredAdmin=restored.Authenticate(Admin,Password);
         return recovered is not null && recoveredAdmin is not null && restored.VerifyRecoveryIntegrity() &&
-           Verify(restored,recovered)&&restored.ReadClosedThrough(recoveredAdmin,other)==month&&
+           Verify(restored,recovered)&&VerifyGroup(restored,recoveredAdmin)&&restored.ReadClosedThrough(recoveredAdmin,other)==month&&
            restored.ReadPurchases(recoveredAdmin,other).Single(x=>x.Order.Id==open.Id).Outstanding==15250;
     }
 

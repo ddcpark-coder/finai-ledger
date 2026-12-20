@@ -173,7 +173,10 @@ internal sealed partial class EncryptedLedgerStore
     private static bool PurchaseReferenceUsed(IEnumerable<PurchaseView> prior,string id)=>
         prior.Any(x=>x.Order.Id==id||x.Order.Receipt.Reference==id||x.Invoice?.Id==id||x.Payments.Any(p=>p.Id==id));
 
-    internal PurchaseOrder CreatePurchaseOrder(Session session,string company,PurchaseOrder order)
+    internal PurchaseOrder CreatePurchaseOrder(Session session,string company,PurchaseOrder order) =>
+        CreatePurchaseOrderCore(session,company,order,null);
+
+    private PurchaseOrder CreatePurchaseOrderCore(Session session,string company,PurchaseOrder order,PurchaseAllocation? allocation)
     {
         company=ValidateUuid(company);ValidPurchaseOrder(order);
         lock(stockGate)
@@ -186,7 +189,9 @@ internal sealed partial class EncryptedLedgerStore
                 if(existing.Order!=order)throw new InvalidOperationException("Conflicting purchase order replay");
                 return existing.Order;
             }
-            if(PurchaseReferenceUsed(prior,order.Id)||PurchaseReferenceUsed(prior,order.Receipt.Reference)||
+            if(GroupEvents(db,company).Where(x=>x.Action==GroupAction).Select(x=>ReadPurchaseArchive<PurchaseGroup>(x.Payload))
+                    .Any(x=>x.Id==order.Id||x.Id==order.Receipt.Reference||x.Document==order.Document)||
+                PurchaseReferenceUsed(prior,order.Id)||PurchaseReferenceUsed(prior,order.Receipt.Reference)||
                 prior.Any(x=>x.Order.Document==order.Document||x.Order.Receipt.Document==order.Receipt.Document)||
                 ReadValuedStock(session,company).Moves.Any(x=>x.Move.Reference==order.Receipt.Reference||
                     x.Move.Reference==order.Id||x.Move.Document==order.Receipt.Document))
@@ -195,6 +200,7 @@ internal sealed partial class EncryptedLedgerStore
             using var tx=db.BeginTransaction();var now=PurchaseNow();
             CheckPurchasePeriod(db,tx,company,now);
             AppendAudit(db,tx,company,session.UserId,OrderAction,PurchaseArchive(order),now);
+            if(allocation is not null)AppendAudit(db,tx,company,session.UserId,AllocationAction,PurchaseArchive(allocation),now);
             tx.Commit();return order;
         }
     }

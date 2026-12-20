@@ -87,3 +87,6 @@ Enoten release ID in manifest z exact commit/shas, povezave do treh artefaktov/d
 6. SP07.1: skupni RC in ena sintetična baza, celoviti T1–T6, primerjava WEB/Windows/Mobile; neodvisni P09/P11/P12 uradni in fizični/varnostni testi (P19).
 7. SP07.2: enoten manifest, varovana namestitev WEB/API, Windows in Mobile testni izdaji, smoke in rollback; ločeni GO/NO-GO (P20).
 Dodatni do 3 cikli za ugotovitve po inventuri/QA; zunanji validatorji, ponudniški sandbox, fizični Windows/Android in neodvisni pregledi niso pod nadzorom CI in se ne štejejo kot opravljeni. Javna komercialna produkcija ostaja NO-GO.
+
+### SP04.9A kandidat — 20. 12. 2026
+Večpostavkovno naročilo in delni prevzemi prek rezerviranih podnaročil: vsak prevzem ima lasten račun/poravnavo v istem obstoječem GL. Uvoz omejene sintetične UTF-8 listine je povezan z naročilom in hranjen v šifrirani revizijski verigi. Kandidat 0.1.9; CI in nadgradnja še nista potrjena. Združeni račun več prevzemov, dobropisi/vračila, proizvodnja, več avansov, razširjeni DMS in fizični testi ostajajo odprti.
