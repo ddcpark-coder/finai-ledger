@@ -126,6 +126,19 @@
       "run": 50680355857,
       "status": "repository_only_not_deployed",
       "live_reverified": false
+    },
+    {
+      "platform": "Windows",
+      "version": "0.1.11",
+      "pr": 441,
+      "head": "9460510bec97182b767edef36ac80c077b014e17",
+      "merge": "b58f5f7edda42e0182bed77580ef9085f9081bd8",
+      "run": 50681647669,
+      "sha256": "9CCE4B52DE737363E83140684596CCF94E112DB87811B51B1A7422C1FC0CCA54",
+      "artifact": "https://github.com/ddcpark-coder/finai-ledger/actions/runs/50681647669/artifacts/17388986170",
+      "physical_device": "pending",
+      "signed": false,
+      "status": "verified_synthetic_installer"
     }
   ]
 }

@@ -509,6 +509,21 @@
       ],
       "scope": "Fixed synthetic raster quantity review. Local 2/2. PWA 22/22 including real Chromium IndexedDB reload and tenant separation, UI 84/84. First PWA run 50680110355 failed on duplicate document text. Duplicate removed and offline assertions scoped to tenant switch. No physical QA or host publication.",
       "conclusion": "success"
+    },
+    {
+      "pr": 441,
+      "head": "9460510bec97182b767edef36ac80c077b014e17",
+      "merge": "b58f5f7edda42e0182bed77580ef9085f9081bd8",
+      "runs": [
+        50681647668,
+        50681647629,
+        50681647635,
+        50681647676,
+        50681647636,
+        50681647669
+      ],
+      "scope": "Windows 0.1.11 saved work plans, material 5000 + labor 800 + overhead 200 cents, two units, replay and role checks, encrypted recovery. Synthetic-only.",
+      "conclusion": "success"
     }
   ]
 }

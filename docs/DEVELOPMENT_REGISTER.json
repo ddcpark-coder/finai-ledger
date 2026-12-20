@@ -543,6 +543,23 @@
       "branch": "feature/sp052-reviewed-quantities",
       "claim": "released_in_issue",
       "issue": 427
+    },
+    {
+      "id": "DEV-PR-441",
+      "pr": 441,
+      "head": "9460510bec97182b767edef36ac80c077b014e17",
+      "merge": "b58f5f7edda42e0182bed77580ef9085f9081bd8",
+      "task_ids": [
+        "FIN-P13-P14"
+      ],
+      "scope": "Windows 0.1.11 saved work plans, material 5000 + labor 800 + overhead 200 cents, two units, replay and role checks, encrypted recovery. Synthetic-only.",
+      "evidence_ref": "TEST_REGISTRY.json#PR-441",
+      "status": "merged",
+      "formal_acceptance": "not_inferred",
+      "agent": "OpenAI Codex",
+      "branch": "feature/sp0410-production-plans",
+      "claim": "released_in_issue",
+      "issue": 411
     }
   ]
 }
