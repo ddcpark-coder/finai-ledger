@@ -72,6 +72,7 @@ internal sealed class SyntheticOrdersDialog : Form
     private readonly Button journalHistory = ActionButton("Dnevnik knjiženja");
     private readonly Button paid = ActionButton("Plačana prodaja / pregled · QA");
     private readonly Button stockButton = ActionButton("Skladišča / LOT / serije · QA");
+    private readonly Button purchaseButton = ActionButton("Nabava in obveznosti · QA");
     private readonly Button valuedStockButton = ActionButton("Vrednostna zaloga / dokumenti · QA");
     private readonly Button advanceButton = ActionButton("Prejeti avans / poravnava · QA");
     private readonly Button creditNote = ActionButton("Delni dobropis · QA");
@@ -167,7 +168,8 @@ internal sealed class SyntheticOrdersDialog : Form
         journalBar.Controls.Add(paid);
         journalBar.Controls.Add(paidReturn);
         journalBar.Controls.Add(creditSale);
-        journalBar.Controls.Add(creditNote); journalBar.Controls.Add(closePeriod); journalBar.Controls.Add(advanceButton); journalBar.Controls.Add(stockButton); journalBar.Controls.Add(valuedStockButton);
+        journalBar.Controls.Add(creditNote); journalBar.Controls.Add(closePeriod); journalBar.Controls.Add(advanceButton); journalBar.Controls.Add(stockButton); journalBar.Controls.Add(valuedStockButton); journalBar.Controls.Add(purchaseButton);
+        purchaseButton.Click += (_,_) => Guard(ReviewPurchases,"Nabava zavrnjena. Preverite pravice, dokument, količine, obveznost in obdobje.");
         stockButton.Click += (_,_) => Guard(()=>ReviewStock(false),"Skladiščni premik zavrnjen. Preverite količino, serijo, pravice in obdobje.");
         valuedStockButton.Click += (_,_) => Guard(()=>ReviewStock(true),"Vrednostni premik zavrnjen. Preverite ceno, LOT, pravice, obdobje in ločeno testno podjetje.");
         advanceButton.Click += (_,_) => Guard(ReviewAdvance,"Avans zavrnjen. Preverite osnutek, račun, pravice in obdobje.");
@@ -328,7 +330,7 @@ internal sealed class SyntheticOrdersDialog : Form
         paid.Enabled = save.Enabled;
         paidReturn.Enabled = save.Enabled;
         creditSale.Enabled = save.Enabled;
-        creditNote.Enabled = save.Enabled; closePeriod.Enabled = save.Enabled; advanceButton.Enabled=save.Enabled; stockButton.Enabled=save.Enabled; valuedStockButton.Enabled=save.Enabled;
+        creditNote.Enabled = save.Enabled; closePeriod.Enabled = save.Enabled; advanceButton.Enabled=save.Enabled; stockButton.Enabled=save.Enabled; valuedStockButton.Enabled=save.Enabled; purchaseButton.Enabled=save.Enabled;
         trialBalance.Enabled = active && companies.SelectedItem is EncryptedLedgerStore.SyntheticCompany;
         journalHistory.Enabled = trialBalance.Enabled;
         manualTransfer.Enabled = save.Enabled;
@@ -610,6 +612,139 @@ internal sealed class SyntheticOrdersDialog : Form
 
 
 
+
+    private void ReviewPurchases()
+    {
+        var (store,auth,company)=ActiveCompany();
+        void RequireSame()
+        {
+            var current=ActiveCompany();
+            if(current.CompanyId!=company||current.Session!=auth||current.Store!=store)throw new UnauthorizedAccessException();
+        }
+        string Id()=>Guid.NewGuid().ToString("D");
+        string Token(string prefix)=>prefix+Guid.NewGuid().ToString("N")[..12].ToUpperInvariant();
+        string Money(long cents)=>(cents/100m).ToString("N2",CultureInfo.GetCultureInfo("sl-SI"))+" EUR";
+        while(true)
+        {
+            RequireSame();
+            var rows=store.ReadPurchases(auth,company).Reverse().ToArray();
+            using var box=new Form {Text="Nabava in obveznosti · sintetični QA",Size=new Size(880,620),
+                MinimumSize=new Size(620,450),StartPosition=FormStartPosition.CenterParent};
+            var flow=new FlowLayoutPanel {Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,
+                AutoScroll=true,Padding=new Padding(14),BackColor=Surface,ForeColor=TextInk};
+            box.Controls.Add(flow);
+            flow.Controls.Add(new Label {AutoSize=true,Text="Samo lokalni sintetični podatki. Eno naročilo → en celoten prevzem → en račun."});
+            var mode=new ComboBox {Width=150,DropDownStyle=ComboBoxStyle.DropDownList,AccessibleName="Raven podrobnosti"};
+            mode.Items.AddRange(["Osnovno","Običajno","Napredno"]);mode.SelectedIndex=0;
+            flow.Controls.Add(Labeled("Podrobnosti",mode));
+            var list=new ListBox {Width=800,Height=165,AccessibleName="Nabavna naročila in odprte obveznosti"};
+            flow.Controls.Add(list);
+            var details=new TextBox {Width=800,Height=123,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,
+                AccessibleName="Podrobnosti in zneski izbranega naročila"};
+            flow.Controls.Add(details);
+            var actions=new FlowLayoutPanel {AutoSize=true,WrapContents=true,MaximumSize=new Size(800,0)};
+            var create=ActionButton("Novo naročilo");var next=ActionButton("Naslednji korak");
+            var document=ActionButton("Šifrirani arhiv");var exit=ActionButton("Zapri");
+            actions.Controls.AddRange([create,next,document,exit]);flow.Controls.Add(actions);
+            string action="";
+            void Choose(string command){action=command;box.DialogResult=DialogResult.OK;}
+            create.Click+=(_,_)=>Choose("create");next.Click+=(_,_)=>Choose("next");document.Click+=(_,_)=>Choose("document");
+            exit.Click+=(_,_)=>{box.DialogResult=DialogResult.Cancel;};box.CancelButton=exit;
+            foreach(var v in rows)
+                list.Items.Add($"{v.Order.Document} · {v.Order.Supplier} · "+(v.Receipt is null?"Naročeno":v.Invoice is null?"Prevzeto":v.Outstanding==0?"Plačano":"Odprta obveznost "+Money(v.Outstanding)));
+            void Refresh()
+            {
+                bool selected=list.SelectedIndex>=0;
+                next.Enabled=selected;document.Enabled=selected;
+                if(!selected){details.Text="Izberite ali ustvarite sintetično naročilo.";return;}
+                var v=rows[list.SelectedIndex];next.Text=v.Receipt is null?"Potrdi prevzem":v.Invoice is null?"Vnesi račun":"Evidentiraj plačilo";
+                next.Enabled=v.Invoice is null||v.Outstanding>0;
+                details.Text=$"{v.Order.Receipt.Sku} · {v.Order.Receipt.Quantity} kos · neto {Money(checked(v.Order.UnitCents*v.Order.Receipt.Quantity))}\r\n"+
+                    (v.Invoice is null?"Račun še ni evidentiran.":$"DDV {Money(v.Invoice.Tax)} · skupaj {Money(v.Invoice.Gross)} · odprto {Money(v.Outstanding)}");
+                if(mode.SelectedIndex>=1)details.AppendText($"\r\nLOT {v.Order.Receipt.Lot} · skladišče {v.Order.Receipt.To} · testni DDV {v.Order.RateBps/100m:N2}%");
+                if(mode.SelectedIndex==2)details.AppendText($"\r\nTemeljnice: {v.Receipt?.Journal ?? "-"}; {v.Invoice?.Journal ?? "-"}; plačila {v.Payments.Count}.");
+            }
+            list.SelectedIndexChanged+=(_,_)=>Refresh();mode.SelectedIndexChanged+=(_,_)=>Refresh();
+            if(rows.Length>0)list.SelectedIndex=0;Refresh();
+            if(ShowProtectedDialog(box)!=DialogResult.OK)return;
+            RequireSame();
+            if(action=="create")
+            {
+                using var input=new Form {Text="Novo sintetično nabavno naročilo",Size=new Size(650,440),StartPosition=FormStartPosition.CenterParent};
+                var fields=new FlowLayoutPanel {Dock=DockStyle.Fill,AutoScroll=true,Padding=new Padding(16),BackColor=Surface};
+                input.Controls.Add(fields);
+                var supplier=new TextBox {Text="SYN-SUP-01",Width=180,MaxLength=48,AccessibleName="Testni dobavitelj"};
+                var sku=new TextBox {Text="SYN-ART-02",Width=180,MaxLength=48,AccessibleName="Artikel"};
+                var lot=new TextBox {Text=Token("SYN-LOT-"),Width=180,MaxLength=48,AccessibleName="LOT"};
+                var warehouse=new TextBox {Text="SYN-WH-A",Width=180,MaxLength=48,AccessibleName="Skladišče"};
+                var qty=new NumericUpDown {Minimum=1,Maximum=1000000,Value=10,Width=125,AccessibleName="Količina"};
+                var cost=new NumericUpDown {Minimum=1,Maximum=10000000,Value=1250,Width=125,AccessibleName="Nabavna cena v centih"};
+                var rate=new NumericUpDown {Minimum=0,Maximum=10000,Value=2200,Width=125,AccessibleName="Testni DDV v bazičnih točkah"};
+                fields.Controls.AddRange([Labeled("Dobavitelj SYN-SUP-",supplier),Labeled("Artikel SYN-",sku),Labeled("LOT",lot),
+                    Labeled("Skladišče",warehouse),Labeled("Količina",qty),Labeled("Cena (centi/kos)",cost),Labeled("DDV (2200 = 22 %)",rate)]);
+                var ok=ActionButton("Ustvari naročilo QA");ok.DialogResult=DialogResult.OK;
+                var cancel=ActionButton("Prekliči");cancel.DialogResult=DialogResult.Cancel;
+                fields.Controls.AddRange([ok,cancel]);input.CancelButton=cancel;
+                if(ShowProtectedDialog(input)!=DialogResult.OK)continue;
+                RequireSame();
+                var move=new EncryptedLedgerStore.StockMove(Id(),sku.Text.Trim(),lot.Text.Trim(),"-","-",warehouse.Text.Trim(),(int)qty.Value,Token("SYN-DOC-"));
+                store.CreatePurchaseOrder(auth,company,new(Id(),supplier.Text.Trim(),Token("SYN-PO-"),move,(long)cost.Value,(int)rate.Value));
+                continue;
+            }
+            if(list.SelectedIndex<0)continue;
+            var selected=store.ReadPurchases(auth,company).Single(x=>x.Order.Id==rows[list.SelectedIndex].Order.Id);
+            if(action=="document")
+            {
+                using var archive=new Form {Text="Šifrirani dokumentni arhiv · QA",Size=new Size(820,550),StartPosition=FormStartPosition.CenterParent};
+                var content=new TextBox {Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,WordWrap=true,AccessibleName="Preverjeni arhivski dokumenti in SHA256"};
+                var entries=new List<string>();
+                void Add(string id)
+                {
+                    var value=store.ReadPurchaseDocument(auth,company,id).Split(' ');
+                    entries.Add("SHA256 "+value[0]+"\r\n"+System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(value[1])));
+                }
+                Add(selected.Order.Id);
+                if(selected.Receipt is { } receipt)entries.Add("SHA256 "+receipt.DocumentHash+"\r\n"+System.Text.Encoding.ASCII.GetString(Convert.FromBase64String(receipt.DocumentBase64)));
+                if(selected.Invoice is { } invoice)Add(invoice.Id);
+                foreach(var payment in selected.Payments)Add(payment.Id);
+                content.Text=string.Join("\r\n\r\n",entries);archive.Controls.Add(content);
+                ShowProtectedDialog(archive);continue;
+            }
+            if(action!="next")continue;
+            using var confirm=new Form {Text="Potrditev sintetičnega poslovnega dogodka",Size=new Size(650,330),StartPosition=FormStartPosition.CenterParent};
+            var panel=new FlowLayoutPanel {Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,
+                Padding=new Padding(16),AutoScroll=true,BackColor=Surface,ForeColor=TextInk};
+            confirm.Controls.Add(panel);
+            long net=checked(selected.Order.UnitCents*selected.Order.Receipt.Quantity);
+            long tax=checked((net*selected.Order.RateBps+5000)/10000);
+            var doc=new TextBox {Width=260,MaxLength=48,AccessibleName="Sintetična številka listine"};
+            var amount=new NumericUpDown {Minimum=1,Maximum=Math.Max(1L,selected.Outstanding),Value=Math.Max(1L,selected.Outstanding),
+                Width=150,AccessibleName="Plačilo v centih"};
+            string description;
+            if(selected.Receipt is null)description=$"Prevzem {selected.Order.Receipt.Quantity} kos · {Money(net)}. Zaloga se poveča, nastane prehodna obveznost.";
+            else if(selected.Invoice is null)
+            {
+                description=$"Račun: neto {Money(net)} · DDV {Money(tax)} · skupaj {Money(net+tax)}. Zapre prehodni konto, zaloga ostane nespremenjena.";
+                doc.Text=Token("SYN-INV-");panel.Controls.Add(Labeled("Številka računa QA",doc));
+            }
+            else
+            {
+                if(selected.Outstanding<=0)continue;
+                description=$"Odprto {Money(selected.Outstanding)}. Lokalno knjiženje plačila, brez bančnega nakazila.";
+                doc.Text=Token("SYN-PAY-");panel.Controls.Add(Labeled("Listina plačila QA",doc));
+                panel.Controls.Add(Labeled("Znesek plačila (centi)",amount));
+            }
+            panel.Controls.Add(new Label {Width=540,Height=65,Text=description});
+            var submit=ActionButton("Potrdi knjiženje QA");submit.DialogResult=DialogResult.OK;
+            var abort=ActionButton("Prekliči");abort.DialogResult=DialogResult.Cancel;
+            panel.Controls.AddRange([submit,abort]);confirm.CancelButton=abort;
+            if(ShowProtectedDialog(confirm)!=DialogResult.OK)continue;
+            RequireSame();
+            if(selected.Receipt is null)store.ReceivePurchase(auth,company,selected.Order.Id);
+            else if(selected.Invoice is null)store.PostSupplierInvoice(auth,company,selected.Order.Id,Id(),doc.Text.Trim(),net,tax);
+            else store.PaySupplierInvoice(auth,company,selected.Order.Id,Id(),doc.Text.Trim(),(long)amount.Value);
+        }
+    }
 
     private void ReviewStock(bool valued)
     {

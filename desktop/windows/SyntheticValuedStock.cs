@@ -7,7 +7,7 @@ namespace EIntegrator.Desktop;
 
 internal sealed partial class EncryptedLedgerStore
 {
-    // Synthetic fixed receipt cost per SKU/LOT/serial; no VAT, invoice or payable settlement.
+    // Synthetic fixed receipt cost per SKU/LOT/serial; supplier invoicing is handled by SyntheticProcurement.
     // 9191 stock, 9192 receipt clearing, 9193 issue expense. Internal transfers do not post.
     internal sealed record ValuedMove(StockMove Move,long UnitCents,string Journal,string DocumentHash,string DocumentBase64);
     internal sealed record ValuedBalance(StockBalance Stock,long UnitCents,long ValueCents);
@@ -129,6 +129,7 @@ internal sealed partial class EncryptedLedgerStore
             if(prior.Moves.Count>=10000)throw new InvalidOperationException("Synthetic valued history limit");
             long unit=receipt?receiptUnitCents:prior.Moves.FirstOrDefault(x=>Key(x.Move)==Key(move))?.UnitCents
                 ?? throw new InvalidOperationException("No receipt cost found");
+            CheckPurchaseReceiptReservation(db,company,move,unit);
             // Preflight replay with placeholder archive; final record built inside same transaction.
             _=ReplayValued(prior.Moves.Append(new ValuedMove(move,unit,"-","","")).ToList());
             using var tx=db.BeginTransaction();

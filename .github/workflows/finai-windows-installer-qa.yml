@@ -10,6 +10,7 @@ on:
       - "desktop/windows/Sp02Sale.cs"
       - "desktop/windows/SyntheticStock.cs"
       - "desktop/windows/SyntheticValuedStock.cs"
+      - "desktop/windows/SyntheticProcurement.cs"
       - "desktop/windows/EncryptedLedgerStore.cs"
       - "desktop/windows/SyntheticOrdersDialog.cs"
       - "desktop/windows/EIntegrator.Desktop.csproj"
@@ -106,13 +107,13 @@ jobs:
           Write-Output "FINAI_UNSIGNED_SYNTHETIC_INSTALLER_SHA256=$hash"
           Write-Output 'FINAI_WINDOWS_OFFLINE_QA_INSTALLER=PASS'
 
-      - name: Retrieve exact previous 0.1.6 QA installer
+      - name: Retrieve exact previous 0.1.7 QA installer
         id: previous-artifact
         uses: actions/download-artifact@v4
         continue-on-error: true
         with:
           github-token: ${{ github.token }}
-          run-id: 50162558591
+          run-id: 50168643928
           name: finai-next13d-win-x64-offline-qa-unsigned
           path: previous-artifact
 
@@ -121,11 +122,11 @@ jobs:
       - uses: actions/checkout@v4
         if: steps.previous-artifact.outcome != 'success'
         with:
-          ref: 71a0f6765cd8dcea102e717c2e28af0d8e57aa9b
+          ref: 8168520420da9395c1a1bfac7904a715d6267d01
           path: previous-source
           persist-credentials: false
 
-      - name: Rebuild pinned 0.1.6 baseline only if old artifact unavailable
+      - name: Rebuild pinned 0.1.7 baseline only if old artifact unavailable
         if: steps.previous-artifact.outcome != 'success'
         shell: pwsh
         run: |
@@ -151,7 +152,7 @@ jobs:
             Write-Output 'FINAI_BASELINE_REBUILT_FROM_PINNED_SOURCE=PASS'
           } finally { Pop-Location }
 
-      - name: Upgrade installed 0.1.6 to 0.1.7 and verify encrypted vault and return
+      - name: Upgrade installed 0.1.7 to 0.1.8 and verify encrypted vault and return
         shell: pwsh
         run: |
           if ($env:GITHUB_ACTIONS -ne 'true' -or $env:CI -ne 'true' -or
@@ -164,7 +165,7 @@ jobs:
           $args = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $target + '"'))
           if ('${{ steps.previous-artifact.outcome }}' -eq 'success') {
             $old = (Resolve-Path 'previous-artifact/e-integrator-desktop-offline-setup-win-x64-unsigned.exe').Path
-            if ((Get-FileHash $old -Algorithm SHA256).Hash -ne '4FBE0AAF3C6BD43266FBE67C53DED400923C98D0668C000EFCF2970ADE5D328A') { throw 'Previous installer digest mismatch' }
+            if ((Get-FileHash $old -Algorithm SHA256).Hash -ne '2C9581B0D85ADECF4720CBC257579654EE637ECA3C99AADDEF6B3D8536B36C6F') { throw 'Previous installer digest mismatch' }
             Write-Output 'FINAI_PREVIOUS_EXACT_ARTIFACT=PASS'
           } else {
             $old = (Resolve-Path 'previous-source/dist/installer/e-integrator-desktop-offline-setup-win-x64-unsigned.exe').Path
@@ -177,27 +178,28 @@ jobs:
             throw 'Installed offline Windows app is incomplete'
           }
           $oldVersion = (Get-Item $installedExe).VersionInfo.FileVersion
-          if ($oldVersion -ne '0.1.6.0') { throw "Expected prior executable 0.1.6.0, got $oldVersion" }
+          if ($oldVersion -ne '0.1.7.0') { throw "Expected prior executable 0.1.7.0, got $oldVersion" }
           $oldExeHash = (Get-FileHash $installedExe -Algorithm SHA256).Hash
           $seed = Start-Process -FilePath $installedExe -ArgumentList '--qa-installer-seed' -Wait -PassThru
           if ($seed.ExitCode -ne 0) { throw "Synthetic encrypted upgrade fixture creation failed (category $($seed.ExitCode))" }
           $second = Start-Process -FilePath $installer -ArgumentList $args -Wait -PassThru
           if ($second.ExitCode -ne 0) { throw "Offline reinstall failed $($second.ExitCode)" }
           $newVersion = (Get-Item $installedExe).VersionInfo.FileVersion
-          if ($newVersion -ne '0.1.7.0' -or (Get-FileHash $installedExe -Algorithm SHA256).Hash -eq $oldExeHash) {
-            throw 'Upgrade did not replace previous executable with 0.1.7'
+          if ($newVersion -ne '0.1.8.0' -or (Get-FileHash $installedExe -Algorithm SHA256).Hash -eq $oldExeHash) {
+            throw 'Upgrade did not replace previous executable with 0.1.8'
           }
           $verification = Start-Process -FilePath $installedExe -ArgumentList '--qa-installer-verify' -Wait -PassThru
           if ($verification.ExitCode -ne 0) {
             throw "Encrypted company/order/backup data changed during reinstall: $($verification.ExitCode)"
           }
-          Write-Output 'FINAI_WINDOWS_VERSION_UPGRADE_016_TO_017=PASS'
+          Write-Output 'FINAI_WINDOWS_VERSION_UPGRADE_017_TO_018=PASS'
           Write-Output 'FINAI_WINDOWS_PAID_RETURN_AND_PORTABLE_RESTORE=PASS'
           Write-Output 'FINAI_WINDOWS_CREDIT_INVOICE_SETTLEMENT_RESTORE=PASS'
           Write-Output 'FINAI_WINDOWS_PARTIAL_CREDIT_AND_PERIOD_CLOSE_RESTORE=PASS'
           Write-Output 'FINAI_WINDOWS_ADVANCE_ALLOCATION_RESTORE=PASS'
           Write-Output 'FINAI_WINDOWS_STOCK_LOT_SERIAL_RESTORE=PASS'
           Write-Output 'FINAI_WINDOWS_VALUED_STOCK_GL_ARCHIVE_RESTORE=PASS'
+          Write-Output 'FINAI_WINDOWS_PROCUREMENT_PAYABLE_ARCHIVE_RESTORE=PASS'
           Write-Output 'FINAI_WINDOWS_REINSTALL_ENCRYPTED_VAULT_PRESERVED=PASS'
           Write-Output 'FINAI_OFFLINE_REINSTALL_WITHOUT_DATA_RESET=PASS'
 
