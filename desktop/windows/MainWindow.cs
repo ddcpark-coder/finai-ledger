@@ -296,7 +296,12 @@ internal sealed class MainWindow : Form
                 {
                     try
                     {
-                        var ready = args.IsSuccess && await core.ExecuteScriptAsync("document.readyState === 'complete' && !!document.querySelector('main') && document.querySelectorAll('script[src]').length > 0") == "true";
+                        var ready = false;
+                        for (var attempt = 0; args.IsSuccess && attempt < 30 && !ready; attempt++)
+                        {
+                            ready = await core.ExecuteScriptAsync("(() => { const nav=document.querySelector('nav[aria-label=\\\"Namizni moduli\\\"]'); const b=nav?.querySelector('button[aria-label=\\\"Dokumenti in osnutki\\\"]'); if(!b)return false; b.click(); return b.getAttribute('aria-current')==='page'; })()") == "true";
+                            if (!ready) await System.Threading.Tasks.Task.Delay(300);
+                        }
                         StartupQaResult = ready ? 0 : 92;
                     }
                     catch { StartupQaResult = 93; }

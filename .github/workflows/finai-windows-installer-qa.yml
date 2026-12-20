@@ -109,13 +109,13 @@ jobs:
           Write-Output "FINAI_UNSIGNED_SYNTHETIC_INSTALLER_SHA256=$hash"
           Write-Output 'FINAI_WINDOWS_OFFLINE_QA_INSTALLER=PASS'
 
-      - name: Retrieve exact previous 0.1.11 QA installer
+      - name: Retrieve exact previous 0.1.12 QA installer
         id: previous-artifact
         uses: actions/download-artifact@v4
         continue-on-error: true
         with:
           github-token: ${{ github.token }}
-          run-id: 50681647669
+          run-id: 50686430230
           name: finai-next13d-win-x64-offline-qa-unsigned
           path: previous-artifact
 
@@ -124,11 +124,11 @@ jobs:
       - uses: actions/checkout@v4
         if: steps.previous-artifact.outcome != 'success'
         with:
-          ref: 9460510bec97182b767edef36ac80c077b014e17
+          ref: 97a6f63869b118bc0cc6c526997bbeb5b37780f9
           path: previous-source
           persist-credentials: false
 
-      - name: Rebuild pinned 0.1.11 baseline only if old artifact unavailable
+      - name: Rebuild pinned 0.1.12 baseline only if old artifact unavailable
         if: steps.previous-artifact.outcome != 'success'
         shell: pwsh
         run: |
@@ -154,7 +154,7 @@ jobs:
             Write-Output 'FINAI_BASELINE_REBUILT_FROM_PINNED_SOURCE=PASS'
           } finally { Pop-Location }
 
-      - name: Upgrade installed 0.1.11 to 0.1.12 and verify encrypted vault and return
+      - name: Upgrade installed 0.1.12 to 0.1.13 and verify encrypted vault and return
         shell: pwsh
         run: |
           if ($env:GITHUB_ACTIONS -ne 'true' -or $env:CI -ne 'true' -or
@@ -167,7 +167,7 @@ jobs:
           $args = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $target + '"'))
           if ('${{ steps.previous-artifact.outcome }}' -eq 'success') {
             $old = (Resolve-Path 'previous-artifact/e-integrator-desktop-offline-setup-win-x64-unsigned.exe').Path
-            if ((Get-FileHash $old -Algorithm SHA256).Hash -ne '9CCE4B52DE737363E83140684596CCF94E112DB87811B51B1A7422C1FC0CCA54') { throw 'Previous installer digest mismatch' }
+            if ((Get-FileHash $old -Algorithm SHA256).Hash -ne 'AF4CD6C3F378F791ABE883E522649634D23705315C5D8406C663337021DB46A9') { throw 'Previous installer digest mismatch' }
             Write-Output 'FINAI_PREVIOUS_EXACT_ARTIFACT=PASS'
           } else {
             $old = (Resolve-Path 'previous-source/dist/installer/e-integrator-desktop-offline-setup-win-x64-unsigned.exe').Path
@@ -180,15 +180,15 @@ jobs:
             throw 'Installed offline Windows app is incomplete'
           }
           $oldVersion = (Get-Item $installedExe).VersionInfo.FileVersion
-          if ($oldVersion -ne '0.1.11.0') { throw "Expected prior executable 0.1.11.0, got $oldVersion" }
+          if ($oldVersion -ne '0.1.12.0') { throw "Expected prior executable 0.1.12.0, got $oldVersion" }
           $oldExeHash = (Get-FileHash $installedExe -Algorithm SHA256).Hash
           $seed = Start-Process -FilePath $installedExe -ArgumentList '--qa-installer-seed' -Wait -PassThru
           if ($seed.ExitCode -ne 0) { throw "Synthetic encrypted upgrade fixture creation failed (category $($seed.ExitCode))" }
           $second = Start-Process -FilePath $installer -ArgumentList $args -Wait -PassThru
           if ($second.ExitCode -ne 0) { throw "Offline reinstall failed $($second.ExitCode)" }
           $newVersion = (Get-Item $installedExe).VersionInfo.FileVersion
-          if ($newVersion -ne '0.1.12.0' -or (Get-FileHash $installedExe -Algorithm SHA256).Hash -eq $oldExeHash) {
-            throw 'Upgrade did not replace previous executable with 0.1.12'
+          if ($newVersion -ne '0.1.13.0' -or (Get-FileHash $installedExe -Algorithm SHA256).Hash -eq $oldExeHash) {
+            throw 'Upgrade did not replace previous executable with 0.1.13'
           }
           $startup = Start-Process -FilePath $installedExe -ArgumentList '--qa-desktop-startup' -Wait -PassThru
           if ($startup.ExitCode -ne 0) { throw "Installed graphical startup QA failed ($($startup.ExitCode))" }
@@ -197,7 +197,7 @@ jobs:
           if ($verification.ExitCode -ne 0) {
             throw "Encrypted company/order/backup data changed during reinstall: $($verification.ExitCode)"
           }
-          Write-Output 'FINAI_WINDOWS_VERSION_UPGRADE_0111_TO_0112=PASS'
+          Write-Output 'FINAI_WINDOWS_VERSION_UPGRADE_0112_TO_0113=PASS'
           Write-Output 'FINAI_WINDOWS_PAID_RETURN_AND_PORTABLE_RESTORE=PASS'
           Write-Output 'FINAI_WINDOWS_CREDIT_INVOICE_SETTLEMENT_RESTORE=PASS'
           Write-Output 'FINAI_WINDOWS_PARTIAL_CREDIT_AND_PERIOD_CLOSE_RESTORE=PASS'
