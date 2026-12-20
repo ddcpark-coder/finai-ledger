@@ -39,7 +39,7 @@ export default function OfflinePage() {
   const [collapsed,setCollapsed] = useState(false);
   useEffect(()=>{try{setCollapsed(localStorage.getItem("finai.desktop.nav.collapsed")==="1");}catch{}},[]);
   function toggleMenu(){const next=!collapsed;setCollapsed(next);try{localStorage.setItem("finai.desktop.nav.collapsed",next?"1":"0");}catch{}}
-  function openProtected(){send("workspace.open-protected").catch(()=>setMessage("Zaščitenega okna ni mogoče odpreti."));}
+  function openProtected(){send("workspace.open-protected",{module:activeModule}).then(result=>{if(!result.ok)throw new Error("Rejected");}).catch(()=>setMessage("Zaščitenega okna ni mogoče odpreti."));}
   const [drafts, setDrafts] = useState([]);
   const [title, setTitle] = useState("");
   const [note, setNote] = useState("");

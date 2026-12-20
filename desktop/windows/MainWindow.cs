@@ -412,11 +412,14 @@ internal sealed class MainWindow : Form
                     Respond(id, new { ok = true, deleted = mobileImports.Remove(importDeleteCompany, importEvent) });
                     break;
                 case "workspace.open-protected":
+                    var module = root.TryGetProperty("module", out var moduleElement) ? moduleElement.GetString() : null;
+                    if (module is not ("ledger" or "sales" or "stock" or "purchase" or "advance" or "production"))
+                    { Respond(id, new { ok = false }); break; }
                     // Fixed native entry only; no credentials, tenant or posting parameters from JS.
                     Respond(id, new { ok = true });
                     BeginInvoke(new Action(() =>
                     {
-                        using var dialog = new SyntheticOrdersDialog();
+                        using var dialog = new SyntheticOrdersDialog(module);
                         dialog.ShowDialog(this);
                     }));
                     break;

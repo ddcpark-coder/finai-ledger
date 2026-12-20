@@ -94,7 +94,7 @@ internal sealed class SyntheticOrdersDialog : Form
     private EncryptedLedgerStore? ledger;
     private EncryptedLedgerStore.Session? session;
 
-    public SyntheticOrdersDialog()
+    public SyntheticOrdersDialog(string? module = null)
     {
         Text = "FinAI — šifrirani sintetični osnutki in predpregled (lokalni QA)";
         MinimumSize = new Size(920, 610);
@@ -179,6 +179,22 @@ internal sealed class SyntheticOrdersDialog : Form
         paidReturn.Click += (_,_) => Guard(ReturnPaidOrder,"Vračilo ni bilo izvedeno. Preverite pravice in izvorno prodajo.");
         paid.Click += (_,_) => Guard(PostPaidOrder,"Preverite izbrani osnutek, pravice in predhodno knjižbo.");
 
+        if (module is not null)
+        {
+            // Reuse existing purchase button for production access; all handlers retain native guards.
+            Control[] selected = module switch
+            {
+                "ledger" => [journalCents.Parent!, prepareAccounts, reviewJournal, trialBalance, journalHistory, closePeriod],
+                "sales" => [paid, paidReturn, creditSale, creditNote],
+                "stock" => [stockButton, valuedStockButton],
+                "purchase" => [purchaseButton],
+                "advance" => [advanceButton],
+                "production" => [purchaseButton],
+                _ => []
+            };
+            foreach (Control control in journalBar.Controls) control.Visible = selected.Contains(control);
+            heading.Text = "Zaščiteni lokalni modul · " + (module switch { "ledger"=>"Računovodstvo", "sales"=>"Prodaja", "stock"=>"Zaloge", "purchase"=>"Nabava", "advance"=>"Avansi", "production"=>"Proizvodnja / nabava", _=>"QA" });
+        }
         var listing = new GroupBox
         {
             Text = "Šifrirani osnutki · za lokalno knjiženje izberite en osnutek",
