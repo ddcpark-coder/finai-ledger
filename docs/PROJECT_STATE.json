@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "as_of": "2026-12-18",
+  "as_of": "2026-12-20",
   "integration_branch": "integration/sp01-4",
   "formal": {
     "accepted": 9,
@@ -19,5 +19,14 @@
     "P12": "targeted internal evidence PASS; full independent accessibility/document evidence pending",
     "P13": "SP04.7 valued stock and generated archive PASS in synthetic scope; integrated procurement/invoice, DMS and production remain",
     "P14": "0.1.6→0.1.7 exact installer upgrade PASS; physical offline device and downgrade pending"
+  },
+  "candidate": {
+    "branch": "feature/sp04-8-native-procurement-20261220",
+    "base": "cdae6982f6185084f523ce7d64fa18c1f5c0cea4",
+    "agent": "ChatGPT",
+    "package": "SP04.8",
+    "version": "0.1.8",
+    "scope": "Linked synthetic one-line purchase order, full valued receipt, supplier invoice, partial/final payment, same encrypted GL and archive; exact-head CI pending",
+    "status": "candidate_not_verified"
   }
 }

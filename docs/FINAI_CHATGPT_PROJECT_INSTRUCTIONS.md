@@ -53,3 +53,6 @@ Račun `laskot48` je za FinAI **read-only** in je samo zgodovinski vir; zanj ni 
 ## Veljavnost
 
 To je repozitorijska kopija pravil. Nastavitve **ChatGPT Project → Instructions** je treba posodobiti posebej. Nobeno pravilo samo po sebi ne izvede strežniške selitve, ne potrdi dejanskega SSH/ACL stanja, ne izbriše starih datotek in ne spremeni produkcijskega načina aplikacije.
+
+## Aktivni razvojni izvajalci (20. 12. 2026)
+Razvoj izvajata samo ChatGPT in OpenAI Codex. Google Antigravity je začasno neaktiven, Jules se ne uporablja. Zahtevki, veje in dokazi ostanejo v GitHubu.

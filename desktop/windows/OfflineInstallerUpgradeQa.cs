@@ -451,7 +451,98 @@ internal static class OfflineInstallerUpgradeQa
         if(recovered is null || !restored.VerifyRecoveryIntegrity())return false;
         var after=restored.ReadValuedStock(recovered,company);
         return after.Moves.SequenceEqual(snapshot.Moves) && after.Balances.SequenceEqual(snapshot.Balances) &&
-           Balances(restored,recovered) && restored.ReadClosedThrough(recovered,company)==month;
+           Balances(restored,recovered) && restored.ReadClosedThrough(recovered,company)==month && VerifyProcurement(restored,root);
+    }
+
+    private static bool VerifyProcurement(EncryptedLedgerStore store,string root)
+    {
+        var admin=store.Authenticate(Admin,Password);
+        if(admin is null)return false;
+        var company=store.CreateCompany(admin,"SYNTHETIC-PURCHASE-CHAIN");
+        var other=store.CreateCompany(admin,"SYNTHETIC-PURCHASE-CLOSED");
+        const string login="qa.procurement.viewer",phrase="SYNTHETIC-PROCUREMENT-VIEWER-NOT-REAL-2026";
+        store.AddUser(admin,company,login,phrase,"viewer");
+        var viewer=store.Authenticate(login,phrase);
+        if(viewer is null)return false;
+        string Id()=>Guid.NewGuid().ToString("D");
+        EncryptedLedgerStore.PurchaseOrder Order(string suffix)=>new(Id(),"SYN-SUP-01","SYN-PO-"+suffix,
+            new(Id(),"SYN-ART-02","SYN-LOT-"+suffix,"-","-","SYN-WH-A",10,"SYN-DOC-"+suffix),1250,2200);
+        bool Reject(Action operation)
+        {try{operation();return false;}catch(InvalidOperationException){return true;}catch(ArgumentException){return true;}}
+        bool Deny(Action operation)
+        {try{operation();return false;}catch(UnauthorizedAccessException){return true;}}
+        var order=Order("FIRST");var invoiceId=Id();var paymentId=Id();
+        if(!Deny(()=>store.CreatePurchaseOrder(viewer,company,order))||!Deny(()=>store.ReadPurchases(viewer,other)))return false;
+        if(store.CreatePurchaseOrder(admin,company,order)!=order||store.CreatePurchaseOrder(admin,company,order)!=order||
+            !Reject(()=>store.CreatePurchaseOrder(admin,company,order with {UnitCents=1300}))||
+            !Reject(()=>store.PostSupplierInvoice(admin,company,order.Id,invoiceId,"SYN-INV-01",12500,2750))||
+            !Reject(()=>store.PostValuedStock(admin,company,order.Receipt with {Quantity=9},1250))||
+            !Reject(()=>store.PostValuedStock(admin,company,order.Receipt,1300))||
+            !Deny(()=>store.ReceivePurchase(viewer,company,order.Id))||
+            store.ReadJournalHistory(admin,company).Count!=0)return false;
+        var receipt=store.ReceivePurchase(admin,company,order.Id);
+        if(store.ReceivePurchase(admin,company,order.Id)!=receipt||
+            !Reject(()=>store.PostSupplierInvoice(admin,company,order.Id,invoiceId,"SYN-INV-01",12501,2750))||
+            !Reject(()=>store.PostSupplierInvoice(admin,company,order.Id,invoiceId,"SYN-INV-01",12500,2749))||
+            !Deny(()=>store.PostSupplierInvoice(viewer,company,order.Id,invoiceId,"SYN-INV-01",12500,2750)))return false;
+        var invoice=store.PostSupplierInvoice(admin,company,order.Id,invoiceId,"SYN-INV-01",12500,2750);
+        if(invoice.Gross!=15250||store.PostSupplierInvoice(admin,company,order.Id,invoiceId,"SYN-INV-01",12500,2750)!=invoice||
+            !Reject(()=>store.PostSupplierInvoice(admin,company,order.Id,Id(),"SYN-INV-02",12500,2750))||
+            !Reject(()=>store.PaySupplierInvoice(admin,company,order.Id,Id(),"SYN-PAY-OVER",15251))||
+            !Deny(()=>store.PaySupplierInvoice(viewer,company,order.Id,paymentId,"SYN-PAY-01",5000)))return false;
+        var payment=store.PaySupplierInvoice(admin,company,order.Id,paymentId,"SYN-PAY-01",5000);
+        if(store.PaySupplierInvoice(admin,company,order.Id,paymentId,"SYN-PAY-01",5000)!=payment||
+           !Reject(()=>store.PaySupplierInvoice(admin,company,order.Id,paymentId,"SYN-PAY-01",5001))||
+           !Reject(()=>store.PaySupplierInvoice(admin,company,order.Id,Id(),"SYN-PAY-01",5000))||
+           store.ReadPurchases(viewer,company).Single().Outstanding!=10250)return false;
+        var final=store.PaySupplierInvoice(admin,company,order.Id,Id(),"SYN-PAY-02",10250);
+        if(!Reject(()=>store.PaySupplierInvoice(admin,company,order.Id,Id(),"SYN-PAY-03",1)))return false;
+        bool Verify(EncryptedLedgerStore ledger,EncryptedLedgerStore.Session reader)
+        {
+            var view=ledger.ReadPurchases(reader,company).Single();
+            var stock=ledger.ReadValuedStock(reader,company);
+            var trial=ledger.ReadTrialBalance(reader,company);
+            long Net(string code)=>trial.Accounts.Single(x=>x.Account==code).NetCents;
+            if(view.Order!=order||view.Receipt!=receipt||view.Invoice!=invoice||
+               !view.Payments.SequenceEqual(new[]{payment,final})||view.Outstanding!=0||
+               stock.Moves.Count!=1||stock.Balances.Single().ValueCents!=12500||stock.Balances.Single().Stock.Quantity!=10||
+               !trial.Balanced||trial.DebitCents!=43000||trial.CreditCents!=43000||
+               Net("9191")!=12500||Net("9192")!=0||Net("9194")!=2750||Net("9195")!=0||Net("9196")!=-15250||
+               ledger.ReadJournalHistory(reader,company).Count!=4||!ledger.VerifyAudit(reader,company))return false;
+            foreach(var id in new[]{order.Id,invoice.Id,payment.Id,final.Id})
+            {
+                var parts=ledger.ReadPurchaseDocument(reader,company,id).Split(' ');
+                if(parts.Length!=2||Convert.ToHexString(SHA256.HashData(Convert.FromBase64String(parts[1])))!=parts[0])return false;
+            }
+            return true;
+        }
+        if(!Verify(store,viewer))return false;
+        // A separate synthetic company proves duplicate supplier documents,
+        // closed-period invoice/payment rejection and tenant scoping.
+        var open=Order("OPEN");var pending=Order("PENDING");var unreceived=Order("UNRECEIVED");
+        store.CreatePurchaseOrder(admin,other,open);store.ReceivePurchase(admin,other,open.Id);
+        store.PostSupplierInvoice(admin,other,open.Id,Id(),"SYN-INV-01",12500,2750);
+        store.CreatePurchaseOrder(admin,other,pending);store.ReceivePurchase(admin,other,pending.Id);
+        store.CreatePurchaseOrder(admin,other,unreceived);
+        if(!Reject(()=>store.PostSupplierInvoice(admin,other,pending.Id,Id(),"SYN-INV-01",12500,2750))||
+           !Deny(()=>store.ReadPurchaseDocument(viewer,other,open.Id)))return false;
+        string month=DateTime.UtcNow.ToString("yyyy-MM",System.Globalization.CultureInfo.InvariantCulture);
+        store.ClosePeriod(admin,other,month);
+        if(!Reject(()=>store.PostSupplierInvoice(admin,other,pending.Id,Id(),"SYN-INV-02",12500,2750))||
+           !Reject(()=>store.PaySupplierInvoice(admin,other,open.Id,Id(),"SYN-PAY-CLOSED",100))||
+           !Reject(()=>store.ReceivePurchase(admin,other,unreceived.Id))||
+           !Reject(()=>store.CreatePurchaseOrder(admin,other,Order("CLOSED")))||
+           store.ReadJournalHistory(admin,other).Count!=3)return false;
+        var backup=Path.Combine(root,"procurement-recovery.finai");
+        PortableEncryptedLedgerBackup.Export(store,backup,RecoveryPhrase);
+        var target=Path.Combine(root,"restored-procurement-vault");
+        PortableEncryptedLedgerBackup.RestoreIntoNewDirectory(backup,target,RecoveryPhrase);
+        using var restored=EncryptedLedgerStore.OpenExisting(target);
+        var recovered=restored.Authenticate(login,phrase);
+        var recoveredAdmin=restored.Authenticate(Admin,Password);
+        return recovered is not null && recoveredAdmin is not null && restored.VerifyRecoveryIntegrity() &&
+           Verify(restored,recovered)&&restored.ReadClosedThrough(recoveredAdmin,other)==month&&
+           restored.ReadPurchases(recoveredAdmin,other).Single(x=>x.Order.Id==open.Id).Outstanding==15250;
     }
 
     private static bool CheckReturnBalance(EncryptedLedgerStore ledger,EncryptedLedgerStore.Session reader,string company)
