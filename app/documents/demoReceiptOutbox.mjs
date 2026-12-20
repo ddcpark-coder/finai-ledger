@@ -66,7 +66,7 @@ export function markSyncConflict(record,companyId,serverVersion){
 // Manual conflict review NEVER issues a POST or asserts that our original UUID
 // was acknowledged. It only recognizes identical ciphertext at the exact
 // already-observed server revision. Divergent or moving revisions stay blocked.
-export function reviewIdenticalDemoConflict(record,companyId,remote){
+function checkedConflict(record,companyId,remote){
  const pending=assertDemoPending(record,companyId);
  if(pending.state!==SYNC_STATE.conflict)
   throw new Error("Pregled je dovoljen samo za konfliktni sintetični dogodek.");
@@ -78,6 +78,10 @@ export function reviewIdenticalDemoConflict(record,companyId,remote){
   remote.version<=pending.expectedVersion)
   throw new Error("Strežniška različica se je spremenila; konflikt ostane odprt.");
  validateDemoEnvelope(remote.envelope,companyId);
+ return pending;
+}
+export function reviewIdenticalDemoConflict(record,companyId,remote){
+ const pending=checkedConflict(record,companyId,remote);
  if(JSON.stringify(remote.envelope)!==JSON.stringify(pending.envelope))
   throw new Error("Šifrirani kopiji se razlikujeta; obdrži lokalni dogodek za ročni pregled.");
  // Matched is deliberately NOT acknowledged: no delivery ACK for clientEventId.
@@ -225,4 +229,35 @@ export async function transmitAuthenticatedDemoOutbox(record,companyId,passphras
  const pending=assertDemoPending(record,companyId);
  await decryptDemoProof(pending.envelope,companyId,passphrase);
  return transmitDemoOutbox(pending,companyId,client);
+}
+
+// A new event requires two authenticated snapshots, explicit operator choice
+// and a fresh read. The separate manual upload still enforces expectedVersion.
+export async function requeueReviewedConflict(record,companyId,password,client,chooseLocal){
+ const prior=structuredClone(assertDemoPending(record,companyId));
+ if(prior.state!==SYNC_STATE.conflict)throw new Error("Dogodek ni v konfliktu.");
+ const local=await decryptDemoProof(prior.envelope,companyId,password);
+ const remote=structuredClone(await client.latest(companyId));
+ checkedConflict(prior,companyId,remote);
+ const server=await decryptDemoProof(remote.envelope,companyId,password);
+ if(local.evidenceSha256===server.evidenceSha256)
+  throw new Error("Dokazili sta vsebinsko enaki. Ponovno pošiljanje je blokirano.");
+ const summary=({signer,signedAt,evidenceSha256})=>({signer,signedAt,evidenceSha256});
+ if(await chooseLocal({local:summary(local),server:summary(server),
+    documentId:prior.documentId,version:remote.version})!==true)return null;
+ const latest=await client.latest(companyId);
+ checkedConflict(prior,companyId,latest);
+ if(JSON.stringify(latest.envelope)!==JSON.stringify(remote.envelope))
+  throw new Error("Strežniška kopija se je spremenila. Ponovi pregled.");
+ const next=createDemoPending(prior.envelope,companyId,{expectedVersion:remote.version});
+ return operation(companyId,"readwrite",(store,key,current)=>{
+  if(JSON.stringify(current)!==JSON.stringify(prior))
+   throw new Error("Lokalna vrsta se je spremenila. Ponovi pregled.");
+  // Retain both sealed versions and the UUID link atomically, never plaintext.
+  store.add({id:key+":review:"+next.clientEventId,value:{
+   prior,serverEnvelope:remote.envelope,replacementId:next.clientEventId,reviewedAt:next.createdAt
+  }});
+  store.put({id:key,value:next});
+  return next;
+ });
 }

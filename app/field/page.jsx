@@ -20,7 +20,7 @@ import {
  createSyntheticSyncClient,syntheticSyncAvailable,planSyntheticUpload
 } from "../documents/syntheticSyncClient.mjs";
 import {SYNC_STATE,readDemoOutbox,queueEncryptedDemoProof,transmitAuthenticatedDemoOutbox,
- updateDemoOutbox,discardDemoOutbox,reviewIdenticalDemoConflict,
+ updateDemoOutbox,discardDemoOutbox,reviewIdenticalDemoConflict,requeueReviewedConflict,
  importEncryptedDemoPending} from "../documents/demoReceiptOutbox.mjs";
 import {packPortableDemoOutbox,unpackPortableDemoOutbox} from "../documents/demoOutboxPortable.mjs";
 import {diagnoseFieldDevice,validateFieldDiagnostic} from "./deviceReadiness.mjs";
@@ -291,6 +291,19 @@ export default function FieldDemo(){
    setSyncMessage("Šifrirani kopiji sta identični pri isti strežniški različici. "+
      "To NI potrditev dostave UUID in nič ni bilo prepisano ali poslano.");
  });
+ const resolveConflict=()=>perform(async()=>{
+   if(!syncEnabled||!online)throw new Error("Potrebna je lokalna testna povezava.");
+   const format=proof=>JSON.stringify(proof.signer)+" · "+proof.signedAt+"\nSHA256 "+proof.evidenceSha256;
+   const next=await requeueReviewedConflict(queued,companyId,password,createSyntheticSyncClient(),
+    ({local,server,documentId,version})=>window.confirm(
+     documentId+" · podjetje "+companyId+"\nLokalno: "+format(local)+
+     "\nStrežnik v"+version+": "+format(server)+
+     "\nPripravim lokalno dokazilo kot novo različico? Obe šifrirani kopiji ostaneta v lokalni zgodovini. Pošiljanje je ločeno."));
+   setPassword("");
+   if(!next){setSyncMessage("Pregled preklican. Konflikt ostaja odprt.");return;}
+   setQueued(next);setSyncVersion(next.expectedVersion);setSyncState("ready");
+   setSyncMessage("Lokalna različica je v vrsti z novim UUID. Ni še poslana.");
+ });
  const removeQueue=()=>perform(async()=>{
    const current=await readDemoOutbox(companyId);
    if(!current)return;
@@ -509,6 +522,8 @@ export default function FieldDemo(){
     <button type="button" className="secondary"
      disabled={!syncEnabled||!online||busy||queued?.state!==SYNC_STATE.conflict||password.length<12}
      onClick={reviewConflict}>Ročno preveri ujemanje konflikta</button>
+    <button type="button" disabled={!syncEnabled||!online||busy||queued?.state!==SYNC_STATE.conflict||password.length<12}
+     onClick={resolveConflict}>Primerjaj dokazili in izberi lokalno različico</button>
    </div>
    <p className="small" role="status" aria-label="Lokalna sinhronizacijska vrsta">Lokalna vrsta: {queued?queued.state+" · UUID "+queued.clientEventId:"prazna"}.</p>
    <div className="row">

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {deliverySample,finalizeDemoDelivery} from "../app/documents/demoDeliveryProof.mjs";
 import {encryptDemoProof} from "../app/documents/mobileProofVault.mjs";
 import {
- SYNC_STATE,createDemoPending,assertDemoPending,syncRequestPayload,
+ requeueReviewedConflict,SYNC_STATE,createDemoPending,assertDemoPending,syncRequestPayload,
  markSyncAccepted,markSyncConflict,transmitDemoOutbox,demoOutboxKey,reviewIdenticalDemoConflict,transmitAuthenticatedDemoOutbox
 } from "../app/documents/demoReceiptOutbox.mjs";
 const envelope={
@@ -123,4 +123,50 @@ test("authenticated synthetic upload preserves original event UUID and ciphertex
  assert.equal(sent.length,1);
  assert.equal(sent[0][1].eventId,pending.clientEventId);
  assert.deepEqual(sent[0][1].envelope,sealed);
+});
+
+test("review binds both proofs and requeues only after explicit choice and fresh CAS",async t=>{
+ const phrase="synthetic-review-phrase-2026";
+ const seal=async signer=>encryptDemoProof(await finalizeDemoDelivery({
+  companyId:1,document:deliverySample(1),signer,accepted:true,
+  signature:"data:image/png;base64,iVBORw0KGgo"+"A".repeat(100)
+ }),1,phrase);
+ const prior=markSyncConflict(createDemoPending(await seal("Demo A"),1),1,3);
+ const remote={...ack(3),envelope:await seal("Demo B")};
+ const run=(choose,latest=async()=>remote,password=phrase)=>
+  requeueReviewedConflict(prior,1,password,{latest},choose);
+ await assert.rejects(run(()=>true,()=>assert.fail("GET"),"wrong-password-2026"));
+ await assert.rejects(run(()=>true,async()=>({...remote,company_id:2})),/različica/);
+ await assert.rejects(run(()=>true,async()=>({...remote,envelope:prior.envelope})),/enaki/);
+ assert.equal(await run(()=>false),null);
+ let reads=0;
+ await assert.rejects(run(()=>true,async()=>++reads===1?remote:{...remote,version:4}),/različica/);
+ const rows=new Map([[prior.id,prior]]);
+ const store={
+  get(id){const req={result:{value:rows.get(id)}};queueMicrotask(()=>req.onsuccess());return req},
+  add(row){rows.set(row.id,row.value)},
+  put(row){rows.set(row.id,row.value);queueMicrotask(()=>tx.oncomplete())}
+ };
+ const tx={objectStore:()=>store,abort:()=>{}};
+ const original=globalThis.indexedDB;
+ t.after(()=>{if(original===undefined)delete globalThis.indexedDB;else globalThis.indexedDB=original});
+ globalThis.indexedDB={open(){
+  const req={result:{transaction:()=>tx,close(){}}};
+  queueMicrotask(()=>req.onsuccess());return req;
+ }};
+ rows.delete(prior.id);
+ await assert.rejects(run(()=>true),/Lokalna vrsta/);
+ assert.equal(rows.size,0);
+ rows.set(prior.id,prior);
+ const next=await run(({local,server})=>{
+  assert.equal(local.signer,"Demo A");assert.equal(server.signer,"Demo B");return true;
+ });
+ assert.notEqual(next.clientEventId,prior.clientEventId);
+ assert.equal(next.expectedVersion,3);
+ assert.equal(next.state,"queued");
+ assert.deepEqual(next.envelope,prior.envelope);
+ const history=rows.get(prior.id+":review:"+next.clientEventId);
+ assert.deepEqual(history.serverEnvelope,remote.envelope);
+ assert.deepEqual(history.prior,prior);
+ assert.ok(!JSON.stringify(history).includes("Demo A"));
 });
