@@ -134,3 +134,8 @@ Repository-only merge uses [finai-no-host] for WEB and API. Before any API stage
 ## 20.12.2026 • Codex • #427 • feature/sp052-reviewed-conflict
 Base 9db980c768d3f209ee62c97bfed1b9e376a9d2e6. Local node --test --test-name-pattern='review|conflict' tests/demoReceiptOutbox.test.mjs 4/4 PASS (simulated IndexedDB). No deployment, no business posting. Formal 9/20.
 Na /field/ v lokalnem testnem okolju pri konfliktu izberi »Primerjaj dokazili in izberi lokalno različico«. Obe dokazili morata biti dostopni z istim testnim geslom. Preveri podjetje, dokument, podpisnika, čas in odtisa. Preklic ohrani konflikt. Potrditev po ponovnem branju pripravi nov UUID za prikazano verzijo. Obe šifrirani kopiji ostaneta v lokalni zgodovini IndexedDB, ki ni del prenosnega izvoza vrste. Pošiljanje zahteva ločeno dejanje. Ob drugačni verziji ponovi pregled po uskladitvi stanja. Za več naprav, prenos zgodovine, OCR in knjiženje je potreben nadaljnji razvoj oziroma QA.
+
+#438 verified a0045fe709a16f6a1fe031be60a09124a0134774, merge e511d80f60d21a422c21ca395491564d4608ee9c. CI PASS [50679769076, 50679769056, 50679769067, 50679769125, 50679769220]. Manual review and explicit requeue of divergent encrypted synthetic receipts with sealed local history. No posting or deployment. Formal 9/20.
+
+## 20.12.2026 • Codex • #427 • feature/sp052-reviewed-quantities
+Na /field/ razširi »Preveri količine«, izberi »Preberi količine«, primerjaj sliko vsake postavke in potrdi ali zavrni. Potrditev velja samo v trenutnem pogledu. Vgrajene enobarvne slike s tremi števkami, brez kamere ali uvoza uporabniških slik. Brez knjiženja. Lokalni tests/demoQuantityReview.test.mjs 2/2 PASS. Naslednji koraki so poslovna potrditev, širša prepoznava dokumentov in preverjanje na napravah.
