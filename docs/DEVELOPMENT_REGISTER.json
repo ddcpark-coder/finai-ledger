@@ -492,6 +492,23 @@
       "branch": "feature/sp052-receipt-replay",
       "claim": "released_in_issue",
       "issue": 427
+    },
+    {
+      "id": "DEV-PR-436",
+      "pr": 436,
+      "head": "01a74ad78c3d1f8831b528be1fd84a9e4fbf3257",
+      "merge": "e13c05127ff28719b888cb469911b77490f95799",
+      "task_ids": [
+        "FIN-P15-P16"
+      ],
+      "scope": "SP05.2 mobile loopback client verifies event, tenant, document, revisions, digest and storage flags. Schema 27 guarded staging candidate verified in CI only. Initial run 50677463307 failed on sign canvas visibility, corrected with explicit visibility wait. No hosted deployment or business posting.",
+      "evidence_ref": "TEST_REGISTRY.json#PR-436",
+      "status": "merged",
+      "formal_acceptance": "not_inferred",
+      "agent": "OpenAI Codex",
+      "branch": "feature/sp052-bound-mobile-ack-preflight",
+      "claim": "released_in_issue",
+      "issue": 427
     }
   ]
 }

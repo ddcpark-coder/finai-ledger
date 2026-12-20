@@ -104,6 +104,18 @@
       "physical_device": "pending",
       "signed": false,
       "status": "verified_synthetic_installer"
+    },
+    {
+      "platform": "API",
+      "version": "schema27-guarded-candidate",
+      "pr": 436,
+      "head": "01a74ad78c3d1f8831b528be1fd84a9e4fbf3257",
+      "merge": "e13c05127ff28719b888cb469911b77490f95799",
+      "run": 50677671907,
+      "artifact": "https://github.com/ddcpark-coder/finai-ledger/actions/runs/50677671907/artifacts/17387245302",
+      "sha256": "e80ebd780eea547a64d7d2aae383064ba73dd473d8e3446475b0b79591924f0d",
+      "status": "guarded_gate_candidate_not_installed",
+      "live_reverified": false
     }
   ]
 }
