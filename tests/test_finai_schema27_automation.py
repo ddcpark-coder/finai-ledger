@@ -62,6 +62,22 @@ class Schema27Tests(unittest.TestCase):
         for name,pin in builder.PINS.items():
             self.assertEqual(builder.blob((root/'ops'/name).read_bytes()),pin)
 
+    def test_guarded_variant_preserves_schema_and_rebinds_gate(self):
+        guarded=builder.build(root/'ops',guarded=True)
+        path='automation-v2/finai-api-automation.py'
+        self.assertEqual({k for k in guarded if guarded[k]!=self.files[k]}, {path,builder.GATE})
+        self.assertIn(b'FINAI_API_STAGE_GUARD=db-recovery-v1',guarded[path])
+        self.assertIn(builder.NEW_MIGRATION_SHA.encode(),guarded[path])
+        self.assertIn(builder.blob(guarded[path]).encode(),guarded[builder.GATE])
+        self.assertNotIn(builder.blob(self.files[path]).encode(),guarded[builder.GATE])
+        with tempfile.TemporaryDirectory() as tmp:
+            p=pathlib.Path(tmp)
+            for name in builder.PINS:
+                (p/name).write_bytes((root/'ops'/name).read_bytes())
+            (p/'finai-api-guarded.py').write_bytes(b'changed')
+            with self.assertRaises(ValueError):
+                builder.build(p,guarded=True)
+
     def test_modified_input_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=pathlib.Path(tmp)

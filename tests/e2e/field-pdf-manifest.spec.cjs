@@ -9,6 +9,8 @@ test("mobile/desktop: PDF and manifest refer to the exact same unsigned syntheti
  });
  await page.goto("/field/");
  const canvas=page.getByLabel("Površina za demonstracijski podpis");
+ await expect(canvas).toBeVisible();
+ await canvas.scrollIntoViewIfNeeded();
  const box=await canvas.boundingBox();
  expect(box).toBeTruthy();
  const start={x:Math.round(box.x+20),y:Math.round(box.y+40),id:1};

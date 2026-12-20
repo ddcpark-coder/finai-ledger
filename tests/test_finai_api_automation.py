@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
 
-p = Path(__file__).resolve().parents[1] / "ops" / "finai-api-automation.py"
+p = Path(__file__).resolve().parents[1] / "ops" / "finai-api-guarded.py"
 spec = importlib.util.spec_from_file_location("api", p)
 api = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(api)

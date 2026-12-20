@@ -20,7 +20,7 @@ def once(source, old, new):
         raise ValueError('unexpected pinned source structure')
     return source.replace(old,new,1)
 
-def build(source):
+def build(source, *, guarded=False):
     inputs={}
     for name,pin in PINS.items():
         p=source/name
@@ -72,6 +72,14 @@ def build(source):
     snapshot=once(snapshot,"or data['migrations'] != EXPECTED_MIGRATIONS","or data['migrations'] != EXPECTED_MIGRATIONS\n            or 'company_document_approval_policies' not in data['tables']")
     inputs['finai-next44-db-snapshot.py']=snapshot
     automation=inputs['finai-api-automation.py']
+    if guarded:
+        candidate=source/'finai-api-guarded.py'
+        if candidate.is_symlink() or not candidate.is_file():
+            raise ValueError('unsafe guarded source')
+        raw=candidate.read_bytes()
+        if blob(raw)!='117f4b682afde26a166f27e4530c6a0b912c6e53':
+            raise ValueError('guarded API pin mismatch')
+        automation=raw.decode('utf-8')
     old='    if not migration_rows(old) or migration_rows(old) != migration_rows(new):'
     new=('    expected = '+repr(['database/migrations/'+n+'.php' for n in MIGRATIONS])+'\n'
          '    before, after = migration_rows(old), migration_rows(new)\n'
@@ -94,8 +102,9 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--source',type=Path,default=Path(__file__).resolve().parent)
     parser.add_argument('--output',type=Path,required=True)
+    parser.add_argument('--guarded', action='store_true')
     args=parser.parse_args()
-    files=build(args.source)
+    files=build(args.source, guarded=args.guarded)
     # Only a new local build directory; not an installation command.
     args.output.mkdir(mode=0o700,parents=False,exist_ok=False)
     (args.output/'automation-v2').mkdir(mode=0o700)
