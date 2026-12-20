@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {deliverySample,finalizeDemoDelivery} from "../app/documents/demoDeliveryProof.mjs";
+import {encryptDemoProof} from "../app/documents/mobileProofVault.mjs";
 import {
  SYNC_STATE,createDemoPending,assertDemoPending,syncRequestPayload,
- markSyncAccepted,markSyncConflict,transmitDemoOutbox,demoOutboxKey,reviewIdenticalDemoConflict
+ markSyncAccepted,markSyncConflict,transmitDemoOutbox,demoOutboxKey,reviewIdenticalDemoConflict,transmitAuthenticatedDemoOutbox
 } from "../app/documents/demoReceiptOutbox.mjs";
 const envelope={
  format:"finai-mobile-synthetic-vault-v1",companyId:1,documentId:"SYNTH-DOB-2026-0048",
@@ -101,4 +103,24 @@ test("manual conflict review rejects changed ciphertext, moving versions, other 
  }
  assert.throws(()=>reviewIdenticalDemoConflict(sample(),1,good),/samo za konfliktni/);
  assert.throws(()=>reviewIdenticalDemoConflict(p,2,good),/podjetju/);
+});
+
+test("authenticated transmission rejects wrong password before any transport",async()=>{
+ let calls=0;
+ const fake={upload:async()=>{calls++;return ack(1)},latest:async()=>{calls++;throw Error("unexpected GET")}};
+ await assert.rejects(transmitAuthenticatedDemoOutbox(sample(),1,"wrong-synthetic-phrase",fake),/Obnova ni uspela/);
+ assert.equal(calls,0);
+});
+
+test("authenticated synthetic upload preserves original event UUID and ciphertext",async()=>{
+ const phrase="synthetic-authenticated-transfer-not-real-2026";
+ const proof=await finalizeDemoDelivery({companyId:1,document:deliverySample(1),signer:"Sintetična oseba",signature:"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+Xz9sAAAAASUVORK5CYII=",accepted:true});
+ const sealed=await encryptDemoProof(proof,1,phrase);
+ const pending=createDemoPending(sealed,1);
+ const sent=[];
+ const result=await transmitAuthenticatedDemoOutbox(pending,1,phrase,{upload:async(company,payload)=>{sent.push([company,payload]);return ack(1)},latest:async()=>{throw Error("unexpected GET")}});
+ assert.equal(result.state,SYNC_STATE.acknowledged);
+ assert.equal(sent.length,1);
+ assert.equal(sent[0][1].eventId,pending.clientEventId);
+ assert.deepEqual(sent[0][1].envelope,sealed);
 });

@@ -19,7 +19,7 @@ import {
 import {
  createSyntheticSyncClient,syntheticSyncAvailable,planSyntheticUpload
 } from "../documents/syntheticSyncClient.mjs";
-import {SYNC_STATE,readDemoOutbox,queueEncryptedDemoProof,transmitDemoOutbox,
+import {SYNC_STATE,readDemoOutbox,queueEncryptedDemoProof,transmitAuthenticatedDemoOutbox,
  updateDemoOutbox,discardDemoOutbox,reviewIdenticalDemoConflict,
  importEncryptedDemoPending} from "../documents/demoReceiptOutbox.mjs";
 import {packPortableDemoOutbox,unpackPortableDemoOutbox} from "../documents/demoOutboxPortable.mjs";
@@ -135,9 +135,11 @@ export default function FieldDemo(){
  const [hasLocalCopy,setHasLocalCopy]=useState(false);
  const [status,setStatus]=useState("");
  const [busy,setBusy]=useState(false);
+ const busyRef=useRef(false);
  const [online,setOnline]=useState(true);
  const [install,setInstall]=useState(null);
  const [pdfBundle,setPdfBundle]=useState(null);
+ const [lockEpoch,setLockEpoch]=useState(0);
  const [syncState,setSyncState]=useState("local-only");
  const [syncVersion,setSyncVersion]=useState(null);
  const [syncMessage,setSyncMessage]=useState("");
@@ -186,16 +188,23 @@ export default function FieldDemo(){
   return()=>{active=false};
  },[companyId]);
  const changeCompany=value=>{
+  if(busyRef.current)return;
   setCompanyId(value);setSigner("Sintetični prejemnik");setSignature("");
   setConsent(false);setProof(null);setPrintable(null);setPassword("");setHasLocalCopy(false);setStatus("");
   setPdfBundle(null);setQueued(null);
   setSyncState("local-only");setSyncVersion(null);setSyncMessage("");
  };
+ const lockLocal=()=>{
+  if(busyRef.current)return;
+  setProof(null);setPrintable(null);setSignature("");setSigner("Sintetični prejemnik");
+  setConsent(false);setPassword("");setPdfBundle(null);setLockEpoch(x=>x+1);
+  setStatus("Lokalni pogled je zaklenjen. Shranjeno dokazilo odpri z geslom.");
+ };
  const perform=async(fn)=>{
-  if(busy)return;
-  setBusy(true);setStatus("");
+  if(busyRef.current)return;
+  busyRef.current=true;setBusy(true);setStatus("");
   try{await fn()}catch(error){setStatus(error?.message||"Operacija ni uspela.")}
-  finally{setBusy(false)}
+  finally{busyRef.current=false;setBusy(false)}
  };
  const finalize=()=>perform(async()=>{
   const result=await finalizeDemoDelivery({document,companyId,signer,signature,accepted:consent});
@@ -207,7 +216,7 @@ export default function FieldDemo(){
   if(await readDemoOutbox(companyId))
     throw new Error("Najprej ročno razreši oziroma odstrani obstoječi dogodek iz vrste.");
    const encrypted=await encryptDemoProof(proof,companyId,password);
-  await storeEncryptedDemoProof(encrypted,companyId);
+  await storeEncryptedDemoProof(encrypted,companyId,password);
   setPassword("");setHasLocalCopy(true);
   setStatus("Šifrirana kopija je shranjena na tej napravi; nič ni poslano na strežnik.");
  });
@@ -222,7 +231,8 @@ export default function FieldDemo(){
   if(await readDemoOutbox(companyId))
     throw new Error("Pred brisanjem kopije ročno odstrani dogodek iz vrste.");
    if(!window.confirm("Izbrišem samo lokalno šifrirano demo kopijo?"))return;
-  await deleteEncryptedDemoProof(companyId);
+  await deleteEncryptedDemoProof(companyId,password);
+  setPassword("");setProof(null);setPrintable(null);setSignature("");setConsent(false);setPdfBundle(null);setLockEpoch(x=>x+1);
   setHasLocalCopy(false);setStatus("Lokalna šifrirana kopija izbrisana.");
  });
  const queueProof=()=>perform(async()=>{
@@ -230,7 +240,8 @@ export default function FieldDemo(){
    if(!envelope)throw new Error("Najprej shrani lokalno šifrirano demo dokazilo.");
    const meta=syncMeta(companyId);
    const version=Number.isSafeInteger(meta.ackVersion)&&meta.ackVersion>=0?meta.ackVersion:0;
-   const result=await queueEncryptedDemoProof(envelope,companyId,version);
+   const result=await queueEncryptedDemoProof(envelope,companyId,version,password);
+   setPassword("");
    setQueued(result);setSyncState("ready");
    setSyncMessage("Demo šifrirana kopija je v trajni lokalni vrsti. Nič ni poslano.");
  });
@@ -259,7 +270,7 @@ export default function FieldDemo(){
    if(file.size>302000)throw new Error("Prenosni sintetični paket je prevelik.");
    if(password.length<12)throw new Error("Za varen uvoz vnesi lokalno testno frazo.");
    const record=await unpackPortableDemoOutbox(await file.text(),companyId,password);
-   const imported=await importEncryptedDemoPending(record,companyId);
+   const imported=await importEncryptedDemoPending(record,companyId,password);
    setQueued(imported);setSyncState("ready");setPassword("");
    setSyncMessage("Uvoz v2: HMAC in AES-GCM dokazilo sta preverjena; UUID ohranjen. Ni bil poslan.");
  });
@@ -270,9 +281,11 @@ export default function FieldDemo(){
    if(!current||current.state!==SYNC_STATE.conflict)
      throw new Error("Ni lokalnega konfliktnega dogodka za pregled.");
    // Strictly a GET. The original UUID and encrypted data are never sent again.
+   await decryptDemoProof(current.envelope,companyId,password);
    const remote=await createSyntheticSyncClient().latest(companyId);
    const verified=reviewIdenticalDemoConflict(current,companyId,remote);
-   await updateDemoOutbox(verified,companyId);
+   await updateDemoOutbox(verified,companyId,password);
+   setPassword("");
    setQueued(verified);setSyncVersion(verified.serverVersion);
    setSyncState("reviewed");
    setSyncMessage("Šifrirani kopiji sta identični pri isti strežniški različici. "+
@@ -282,7 +295,8 @@ export default function FieldDemo(){
    const current=await readDemoOutbox(companyId);
    if(!current)return;
    if(!window.confirm("Odstranim samo šifrirani dogodek iz vrste? Lokalna kopija ostane."))return;
-   await discardDemoOutbox(companyId,current.clientEventId);
+   await discardDemoOutbox(companyId,current.clientEventId,password);
+   setPassword("");
    setQueued(null);setSyncState("local-only");
    setSyncMessage("Dogodek je odstranjen iz vrste. Šifrirana lokalna kopija ostaja.");
  });
@@ -319,8 +333,9 @@ export default function FieldDemo(){
    if(!pending||pending.state!==SYNC_STATE.queued)
      throw new Error("Najprej izrecno uvrsti šifriran demo v vrsto.");
    // No GET before POST: preserves original UUID when an acknowledgment is lost.
-   const next=await transmitDemoOutbox(pending,companyId,createSyntheticSyncClient());
-   await updateDemoOutbox(next,companyId);
+   const next=await transmitAuthenticatedDemoOutbox(pending,companyId,password,createSyntheticSyncClient());
+   await updateDemoOutbox(next,companyId,password);
+   setPassword("");
    setQueued(next);setSyncVersion(next.serverVersion);
    if(next.state===SYNC_STATE.conflict){
      setSyncState("conflict");
@@ -344,7 +359,7 @@ export default function FieldDemo(){
    if(existing&&!window.confirm(
      "Lokalna šifrirana kopija obstaja. Jo izrecno zamenjam s preverjeno testno strežniško različico?"
    )){setSyncState("conflict");setSyncMessage("Obstoječa lokalna kopija je ohranjena.");return;}
-   await storeEncryptedDemoProof(latest.envelope,companyId);
+   await storeEncryptedDemoProof(latest.envelope,companyId,password);
    const hash=await hashEnvelope(latest.envelope);
    localStorage.setItem(syncMetaKey(companyId),JSON.stringify({
      hash,ackVersion:latest.version
@@ -424,7 +439,7 @@ export default function FieldDemo(){
   <section className="card">
    <h2>1. Izberi podjetje in preveri dobavnico</h2>
    <label htmlFor="field-company">Podjetje</label>
-   <select id="field-company" value={companyId} onChange={e=>changeCompany(Number(e.target.value))}>
+   <select id="field-company" disabled={busy} value={companyId} onChange={e=>changeCompany(Number(e.target.value))}>
     {companyOptions.map(id=><option value={id} key={id}>Sintetično podjetje {id}</option>)}
    </select>
    <p><b>{document.id}</b> · {document.recipient}</p>
@@ -434,18 +449,18 @@ export default function FieldDemo(){
   <section className="card">
    <h2>2. Prejemnik in podpis</h2>
    <label htmlFor="field-signer">Ime podpisnika (testni podatki)</label>
-   <input id="field-signer" value={signer} maxLength={120} disabled={Boolean(proof)}
+   <input id="field-signer" value={signer} maxLength={120} disabled={Boolean(proof)||busy}
     onChange={e=>setSigner(e.target.value)}/>
    {proof?<img src={proof.signatureDataUrl} alt="Slika sintetičnega podpisa"
     style={{height:175,width:"100%",objectFit:"contain",background:"#fff",borderRadius:10}}/>:
-    <DrawSignature key={companyId} onChange={setSignature} locked={Boolean(proof)}/>}
-   <label className="check"><input type="checkbox" checked={consent} disabled={Boolean(proof)}
+    <DrawSignature key={companyId+":"+lockEpoch} onChange={setSignature} locked={Boolean(proof)||busy}/>}
+   <label className="check"><input type="checkbox" checked={consent} disabled={Boolean(proof)||busy}
     onChange={e=>setConsent(e.target.checked)}/>
     Potrjujem, da sem pregledal navedeno sintetično dobavnico.</label>
    <div className="row">
     <button type="button" onClick={finalize}
      disabled={busy||Boolean(proof)||!signature||!consent}>Zaključi demo prevzem</button>
-    {proof&&<button className="secondary" type="button" onClick={()=>{
+    {proof&&<button className="secondary" type="button" disabled={busy} onClick={()=>{
      setProof(null);setPrintable(null);setSignature("");setConsent(false);setStatus("");setPdfBundle(null);
     }}>Nov lokalni podpis</button>}
    </div>
@@ -457,11 +472,12 @@ export default function FieldDemo(){
    <label htmlFor="field-pass">Lokalno testno geslo</label>
    <input id="field-pass" type="password" value={password} maxLength={128}
     autoComplete="new-password" onChange={e=>setPassword(e.target.value)}/>
+   <button type="button" className="secondary" disabled={busy} onClick={lockLocal}>Zakleni lokalni pogled</button>
    <p className="small">{hasLocalCopy?"Šifrirana kopija obstaja na tej napravi.":"Za izbrano podjetje še ni šifrirane kopije."}</p>
    <div className="row">
     <button type="button" disabled={!proof||password.length<12||busy} onClick={save}>Shrani šifrirano</button>
     <button className="secondary" type="button" disabled={!hasLocalCopy||password.length<12||busy} onClick={restore}>Obnovi z geslom</button>
-    <button className="secondary" type="button" disabled={!hasLocalCopy||busy} onClick={remove}>Izbriši kopijo</button>
+    <button className="secondary" type="button" disabled={!hasLocalCopy||busy||password.length<12} onClick={remove}>Izbriši kopijo</button>
    </div>
    <div className="row">
     <button className="secondary" type="button" disabled={!proof||busy} onClick={pdf}>Prenesi demo PDF</button>
@@ -476,7 +492,7 @@ export default function FieldDemo(){
   <DeliveryPrintPreview printable={printable} onClose={()=>setPrintable(null)}/>
   <section className="card" aria-label="Ročna testna sinhronizacija">
    <h2>4. Sinhronizacija naprav (razvojni preizkus)</h2>
-   <p className="small">Šifrirano demo dokazilo lahko uvrstiš v lokalno vrsto brez omrežja. Prenosna datoteka v2 pred izvozom in uvozom zahteva lokalno testno frazo, preveri HMAC celotnega dogodka in AES-GCM dokazilo. Stari paket v1 je zavrnjen. Pošiljanje je izključno ročno in na javnem gostovanju varnostno izključeno.</p>
+   <p className="small">Šifrirano demo dokazilo lahko uvrstiš v lokalno vrsto brez omrežja. Uvrstitev, odstranjevanje, prenos in spremembe šifriranega dogodka zahtevajo lokalno testno frazo. Prenosna datoteka v2 pred izvozom in uvozom zahteva lokalno testno frazo, preveri HMAC celotnega dogodka in AES-GCM dokazilo. Stari paket v1 je zavrnjen. Pošiljanje je izključno ročno in na javnem gostovanju varnostno izključeno.</p>
    <p className="small">Vključi se samo na lokalnem razvojno prijavljenem FinAI strežniku.
      Ni samodejnega pošiljanja, produkcijske sinhronizacije ali prenosa na javni račun.
      Druga naprava potrebuje prijavo istega uporabnika in isto lokalno testno geslo.</p>
@@ -486,19 +502,19 @@ export default function FieldDemo(){
      syncState==="ready"?"pripravljeno za ročni prenos":"samo lokalno"}.
      {syncVersion!==null?" Strežniška različica: "+syncVersion+"." : ""}</p>
    <div className="row">
-    <button type="button" className="secondary" disabled={!hasLocalCopy||busy||Boolean(queued)} onClick={queueProof}>Uvrsti šifriran demo v vrsto</button>
+    <button type="button" className="secondary" disabled={!hasLocalCopy||busy||Boolean(queued)||password.length<12} onClick={queueProof}>Uvrsti šifriran demo v vrsto</button>
     <button type="button" className="secondary" disabled={!queued||busy||password.length<12||queued.state!==SYNC_STATE.queued} onClick={exportQueue}>Izvozi šifrirano vrsto</button>
     <button type="button" className="secondary" disabled={Boolean(queued)||busy||password.length<12} onClick={importQueue}>Uvozi šifrirano vrsto</button>
-    <button type="button" className="secondary" disabled={!queued||busy} onClick={removeQueue}>Odstrani iz vrste</button>
+    <button type="button" className="secondary" disabled={!queued||busy||password.length<12} onClick={removeQueue}>Odstrani iz vrste</button>
     <button type="button" className="secondary"
-     disabled={!syncEnabled||!online||busy||queued?.state!==SYNC_STATE.conflict}
+     disabled={!syncEnabled||!online||busy||queued?.state!==SYNC_STATE.conflict||password.length<12}
      onClick={reviewConflict}>Ročno preveri ujemanje konflikta</button>
    </div>
    <p className="small" role="status" aria-label="Lokalna sinhronizacijska vrsta">Lokalna vrsta: {queued?queued.state+" · UUID "+queued.clientEventId:"prazna"}.</p>
    <div className="row">
     <button type="button" className="secondary" disabled={!syncEnabled||busy||!online}
       onClick={checkRemote}>Preveri testno različico</button>
-    <button type="button" className="secondary" disabled={!syncEnabled||busy||!online||queued?.state!==SYNC_STATE.queued}
+    <button type="button" className="secondary" disabled={!syncEnabled||busy||!online||queued?.state!==SYNC_STATE.queued||password.length<12}
       onClick={pushEncrypted}>Ročno pošlji šifriran demo</button>
     <button type="button" className="secondary" disabled={!syncEnabled||busy||!online||password.length<12||Boolean(queued)}
       onClick={retrieveEncrypted}>Ročno obnovi iz testnega API-ja</button>
@@ -539,7 +555,7 @@ export default function FieldDemo(){
     po izklopu omrežja in ponovnem odprtju aplikacije. Diagnostično
     poročilo ne vsebuje podpisov, lokalnih gesel ali identifikatorjev dokazil.</p>
   </section>
-  <PaidWork key={"work-"+companyId} company={companyId} proof={proof}/>
+  <PaidWork key={"work-"+companyId+"-"+lockEpoch} company={companyId} proof={proof}/>
   <OfflinePurchaseReview/>
         <OfflineAdvanceReview/>
         <OfflineProductionReview/>
