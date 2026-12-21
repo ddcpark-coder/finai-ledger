@@ -1,0 +1,37 @@
+name: FinAI isolated guarded V3 transition QA
+on:
+  pull_request:
+    paths:
+      - 'ops/finai-guarded-upgrade.py'
+      - 'ops/finai-install-schema27-automation.py'
+      - 'ops/finai-build-schema27-automation.py'
+      - 'ops/finai-api-guarded.py'
+      - 'tests/test_finai_guarded_upgrade.py'
+      - '.github/workflows/finai-guarded-upgrade-qa.yml'
+permissions:
+  contents: read
+jobs:
+  offline-transition:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -I -B tests/test_finai_guarded_upgrade.py -v
+      - name: Package deterministic pinned transition for operator review
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -m 700 "$RUNNER_TEMP/guarded-transition"
+          cp ops/finai-{guarded-upgrade,install-schema27-automation}.py "$RUNNER_TEMP/guarded-transition/"
+          python3 -I -B ops/finai-guarded-upgrade.py --build > "$RUNNER_TEMP/guarded-transition/guarded-v3.zip"
+          cd "$RUNNER_TEMP/guarded-transition"
+          sha256sum *.py guarded-v3.zip > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finai-guarded-v3-operator-review
+          path: ${{ runner.temp }}/guarded-transition/
+          retention-days: 7
+          if-no-files-found: error

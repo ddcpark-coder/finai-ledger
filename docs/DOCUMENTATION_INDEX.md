@@ -11,3 +11,5 @@ Architecture: [offline](OFFLINE_FIRST_ARCHITECTURE.md), [deployment](DEPLOYMENT_
 Before editing reconcile live PRs and evidence; after editing record task ID, exact head, merge, tests, release scope and remaining work. Never infer formal acceptance from CI. Historical entries may be incomplete. No duplicate test runs for unchanged scope.
 
 Mobile field QA: [SP05.1 secure local proof and PWA](FINAI_SP05_MOBILE_PROTECTED_QA.md).
+
+Terenski pregled in povezava dobavnice v lokalnem QA sta opisana v [SP05.3](SP05_3_FIELD_REVIEW.md). Za omejeni postopek posodobitve glej [SP06.2](SP06_2_GUARDED_TRANSITION.md).

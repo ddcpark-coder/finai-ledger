@@ -31,10 +31,10 @@
       ],
       "acceptance": "MASTER_PLAN_V4.md phase 3; native standalone encrypted business engine, exact totals, role isolation, clean offline install, wrong key and portable restore",
       "remaining": {
-        "P13": "Windows 0.1.13 physical navigation and cancellation QA. SP04.12 reservations and staged work candidate pending verification.",
-        "P14": "Installed 0.1.12 to 0.1.13 upgrade and encrypted recovery PASS. Physical offline clean install and rollback pending."
+        "P13": "0.1.14 verified reserved material, phased consumption/output, WIP, early close, GL/supplier report. Native partial sales, wider CRM, DMS, adaptive layouts and permissions pending.",
+        "P14": "Exact 0.1.13 to 0.1.14 install and restore PASS. Physical clean offline, rollback and independent evidence pending."
       },
-      "next": "Verify SP04.12, extend partial sales, adaptive settings and permissions. Clean offline device and rollback pending.",
+      "next": "Native source-linked partial sales and invoice chain, then clean offline Windows acceptance, rollback and independent review.",
       "id": "FIN-P13-P14",
       "subtask_ids": [
         "FIN-P13",
@@ -46,7 +46,7 @@
       "status": "open",
       "priority": 2,
       "packages": [],
-      "next": "Verify merge evidence, reconcile registers, detect stale records; continue SP04.8 independently."
+      "next": "Continue recording exact head, CI, merge, artifact digest and separate host evidence on each cycle."
     },
     {
       "id": "FIN-P15-P16",
@@ -56,20 +56,20 @@
         "P15",
         "P16"
       ],
-      "next": "Integrate reviewed field event with authenticated business adapter, general OCR review and multi-device conflict QA. Before API staging use a dedicated verified gate upgrade with rollback. Historical installer is pinned to older bytes.",
+      "next": "Correct mixed-unit commercial support, reviewed financial posting adapter, camera/device testing and conflict correction. No automatic posting from storage ACK.",
       "issue": 427,
       "subtask_ids": [
         "FIN-P15",
         "FIN-P16"
       ],
       "remaining": {
-        "P15": "SP05.1 browser synthetic PWA and encrypted local unlock/write protection PASS; physical Android and second target browser, full offline identity, roles and adaptive coverage pending.",
-        "P16": "Mobile client and guarded test API correlate receipt by UUID, original revision and payload SHA256. Manual local requeue of divergent synthetic evidence added. Fixed synthetic quantity OCR with explicit in-memory review added. Business posting, general OCR, multi-device QA and physical QA pending."
+        "P15": "Encrypted PWA and signature with synthetic digit capture control. Physical camera, Android, second browser, offline identity and role QA pending.",
+        "P16": "Explicit, authenticated and idempotent audit link to existing issued synthetic delivery notes for samples 2/3. Mixed units denied. Broader OCR, posting, revisions and multi-device QA pending."
       }
     },
     {
       "id": "FIN-P17-P20",
-      "status": "planned",
+      "status": "open",
       "priority": 3,
       "packages": [
         "P17",
@@ -77,7 +77,7 @@
         "P19",
         "P20"
       ],
-      "next": "Follow approved master plan and test-active roadmap"
+      "next": "Expand pilot entitlements and role administration. Verify guarded transition on dedicated account only. Complete signed updates, Academy and T1–T6 before common RC."
     },
     {
       "id": "UI-UX-FINAL-POLISH",
