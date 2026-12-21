@@ -406,3 +406,43 @@ test("VD-SP01.3: palette add, type/dataSource switch, locks, and cross-container
   assert.equal(findNodeById(movedContainer.config.root, stackRes.newId).children[0].id, added.newId);
   assert.equal(validateLayoutConfig(movedContainer.config, registries).valid, true);
 });
+
+test("VD-SP01 final: pre-serialization UTF-8 byte counting, extreme depth 5000, cyclic props, invalid JSON values", () => {
+  const registries = createDefaultRegistries();
+
+  // 1. Extreme nesting depth 5000 must abort cleanly with INPUT_TOO_DEEP (no stack overflow)
+  const ultraDeep = createDefaultWorkspace();
+  let node = { leaf: 1 };
+  for (let i = 0; i < 5000; i += 1) node = { n: node };
+  ultraDeep.root.children[0].props.deep = node;
+  const deepRes = validateLayoutConfig(ultraDeep, registries);
+  assert.equal(deepRes.valid, false);
+  assert.ok(deepRes.errors.some((e) => e.code === "INPUT_TOO_DEEP"));
+
+  // 2. Multibyte UTF-8 payload exceeding 262144 bytes while .length < 262144
+  const utf8Huge = createDefaultWorkspace();
+  utf8Huge.root.children[0].props.text = "€".repeat(100000); // 100k chars = 300k UTF-8 bytes
+  assert.ok(utf8Huge.root.children[0].props.text.length < 262144);
+  const utf8Res = validateLayoutConfig(utf8Huge, registries);
+  assert.equal(utf8Res.valid, false);
+  assert.ok(utf8Res.errors.some((e) => e.code === "PAYLOAD_TOO_LARGE"));
+
+  // 3. Cycle inside props rejected before any serialization
+  const cyclicProps = createDefaultWorkspace();
+  const loop = {};
+  loop.self = loop;
+  cyclicProps.root.children[0].props.loop = loop;
+  const cycRes = validateLayoutConfig(cyclicProps, registries);
+  assert.equal(cycRes.valid, false);
+  assert.ok(cycRes.errors.some((e) => e.code === "CYCLE_DETECTED"));
+
+  // 4. Invalid JSON values (function, Infinity, NaN)
+  const fnCfg = createDefaultWorkspace();
+  fnCfg.root.children[0].props.bad = () => 1;
+  assert.equal(validateLayoutConfig(fnCfg, registries).valid, false);
+  assert.ok(validateLayoutConfig(fnCfg, registries).errors.some((e) => e.code === "INVALID_JSON_VALUE"));
+
+  const nanCfg = createDefaultWorkspace();
+  nanCfg.root.children[0].props.bad = Number.NaN;
+  assert.ok(validateLayoutConfig(nanCfg, registries).errors.some((e) => e.code === "INVALID_JSON_VALUE"));
+});

@@ -133,76 +133,122 @@ function checkAllowedKeys(obj, allowedSet, path, errors) {
   }
 }
 
-function estimatePayloadBytes(value, maxBytes) {
-  try {
-    const encoded = JSON.stringify(value);
-    if (typeof encoded !== "string") return 0;
-    return encoded.length;
-  } catch {
-    // Circular reference or unserializable value handled by traversal checks.
-    return maxBytes >= 0 ? -1 : 0;
-  }
+const UTF8_ENCODER = new TextEncoder();
+
+function utf8ByteLength(str) {
+  return UTF8_ENCODER.encode(str).byteLength;
 }
 
-// Iterative (stack-safe) defensive scan for forbidden keys, extreme nesting, and oversized objects.
-function scanInputSafety(rootValue, policy, errors) {
-  const stack = [{ value: rootValue, path: "$", depth: 0 }];
+// Single-pass iterative (stack-safe) pre-serialization inspection:
+// - Measures actual UTF-8 bytes without calling JSON.stringify on untrusted input.
+// - Rejects cyclic references everywhere (including inside props).
+// - Rejects non-JSON values (function, symbol, bigint, NaN, Infinity, -Infinity).
+// - Enforces maxScanDepth, maxVisitedObjects, maxKeysPerObject, maxArrayLength, maxPayloadBytes.
+function inspectAndMeasureInput(rootValue, policy, errors) {
+  const stack = [{ value: rootValue, path: "$", depth: 0, exiting: false }];
+  const activePath = new WeakSet();
   const seenObjects = new WeakSet();
   let visited = 0;
+  let totalBytes = 0;
+
+  const abortWith = (code, path, message) => {
+    errors.push({ code, path, message });
+    return { aborted: true, payloadBytes: totalBytes };
+  };
 
   while (stack.length > 0) {
-    const { value, path, depth } = stack.pop();
-    if (value === null || typeof value !== "object") continue;
+    const frame = stack.pop();
+    const { value, path, depth, exiting } = frame;
+
+    if (exiting) {
+      activePath.delete(value);
+      continue;
+    }
+
+    if (value === null || value === undefined) {
+      totalBytes += value === null ? 4 : 0;
+      if (totalBytes > policy.maxPayloadBytes) {
+        return abortWith("PAYLOAD_TOO_LARGE", path, `Konfiguracija presega največjo dovoljeno velikost (>${policy.maxPayloadBytes} UTF-8 B).`);
+      }
+      continue;
+    }
+
+    const t = typeof value;
+    if (t === "string") {
+      totalBytes += utf8ByteLength(value) + 2;
+      if (totalBytes > policy.maxPayloadBytes) {
+        return abortWith("PAYLOAD_TOO_LARGE", path, `Konfiguracija presega največjo dovoljeno velikost (>${policy.maxPayloadBytes} UTF-8 B).`);
+      }
+      continue;
+    }
+    if (t === "number") {
+      if (!Number.isFinite(value)) {
+        errors.push({ code: "INVALID_JSON_VALUE", path, message: `Neveljavna JSON številka: ${String(value)}.` });
+        return { aborted: true, payloadBytes: totalBytes };
+      }
+      totalBytes += String(value).length;
+      if (totalBytes > policy.maxPayloadBytes) {
+        return abortWith("PAYLOAD_TOO_LARGE", path, `Konfiguracija presega največjo dovoljeno velikost (>${policy.maxPayloadBytes} UTF-8 B).`);
+      }
+      continue;
+    }
+    if (t === "boolean") {
+      totalBytes += value ? 4 : 5;
+      continue;
+    }
+    if (t !== "object") {
+      errors.push({ code: "INVALID_JSON_VALUE", path, message: `Neveljaven JSON tip '${t}' v konfiguraciji.` });
+      return { aborted: true, payloadBytes: totalBytes };
+    }
+
+    if (activePath.has(value)) {
+      return abortWith("CYCLE_DETECTED", path, "Zaznana ciklična referenca v vhodni konfiguraciji.");
+    }
 
     if (depth > policy.maxScanDepth) {
-      errors.push({
-        code: "INPUT_TOO_DEEP",
-        path,
-        message: `Vhodna struktura presega varnostno mejo globine pregleda (${policy.maxScanDepth}).`,
-      });
-      return;
+      return abortWith("INPUT_TOO_DEEP", path, `Vhodna struktura presega varnostno mejo globine pregleda (${policy.maxScanDepth}).`);
     }
 
-    if (seenObjects.has(value)) continue;
-    seenObjects.add(value);
-
+    // Track visited count (even for shared non-cyclic refs, prevent exponential blowup).
     visited += 1;
     if (visited > policy.maxVisitedObjects) {
-      errors.push({
-        code: "INPUT_TOO_COMPLEX",
-        path,
-        message: `Vhodna konfiguracija vsebuje preveč gnezdenih objektov/tabel (>${policy.maxVisitedObjects}).`,
-      });
-      return;
+      return abortWith("INPUT_TOO_COMPLEX", path, `Vhodna konfiguracija vsebuje preveč gnezdenih objektov/tabel (>${policy.maxVisitedObjects}).`);
     }
+
+    if (seenObjects.has(value)) {
+      // Non-cyclic shared ref already measured; skip duplicate descent.
+      continue;
+    }
+    seenObjects.add(value);
+    activePath.add(value);
+    stack.push({ value, path, depth, exiting: true });
 
     if (Array.isArray(value)) {
       if (value.length > policy.maxArrayLength) {
-        errors.push({
-          code: "ARRAY_TOO_LARGE",
-          path,
-          message: `Seznam presega največjo dovoljeno dolžino (${value.length} > ${policy.maxArrayLength}).`,
-        });
-        return;
+        return abortWith("ARRAY_TOO_LARGE", path, `Seznam presega največjo dovoljeno dolžino (${value.length} > ${policy.maxArrayLength}).`);
+      }
+      totalBytes += 2 + Math.max(0, value.length - 1);
+      if (totalBytes > policy.maxPayloadBytes) {
+        return abortWith("PAYLOAD_TOO_LARGE", path, `Konfiguracija presega največjo dovoljeno velikost (>${policy.maxPayloadBytes} UTF-8 B).`);
       }
       for (let i = value.length - 1; i >= 0; i -= 1) {
-        stack.push({ value: value[i], path: `${path}[${i}]`, depth: depth + 1 });
+        stack.push({ value: value[i], path: `${path}[${i}]`, depth: depth + 1, exiting: false });
       }
       continue;
     }
 
     const keys = Object.keys(value);
     if (keys.length > policy.maxKeysPerObject) {
-      errors.push({
-        code: "OBJECT_TOO_MANY_KEYS",
-        path,
-        message: `Objekt presega največje dovoljeno število ključev (${keys.length} > ${policy.maxKeysPerObject}).`,
-      });
-      return;
+      return abortWith("OBJECT_TOO_MANY_KEYS", path, `Objekt presega največje dovoljeno število ključev (${keys.length} > ${policy.maxKeysPerObject}).`);
     }
+    totalBytes += 2 + Math.max(0, keys.length - 1);
 
     for (let i = keys.length - 1; i >= 0; i -= 1) {
       const key = keys[i];
+      totalBytes += utf8ByteLength(key) + 3; // quotes + colon
+      if (totalBytes > policy.maxPayloadBytes) {
+        return abortWith("PAYLOAD_TOO_LARGE", path, `Konfiguracija presega največjo dovoljeno velikost (>${policy.maxPayloadBytes} UTF-8 B).`);
+      }
       if (FORBIDDEN_KEYS.has(key)) {
         errors.push({
           code: "FORBIDDEN_KEY",
@@ -210,10 +256,12 @@ function scanInputSafety(rootValue, policy, errors) {
           message: `Prepovedan ključ '${key}' v uporabniški konfiguraciji.`,
         });
       } else {
-        stack.push({ value: value[key], path: `${path}.${key}`, depth: depth + 1 });
+        stack.push({ value: value[key], path: `${path}.${key}`, depth: depth + 1, exiting: false });
       }
     }
   }
+
+  return { aborted: false, payloadBytes: totalBytes };
 }
 
 export function rectsOverlap(a, b) {
@@ -239,28 +287,14 @@ export function validateLayoutConfig(config, registries, policyOverrides = {}) {
     };
   }
 
-  const payloadBytes = estimatePayloadBytes(config, policy.maxPayloadBytes);
-  if (payloadBytes > policy.maxPayloadBytes) {
-    errors.push({
-      code: "PAYLOAD_TOO_LARGE",
-      path: "$",
-      message: `Konfiguracija presega največjo dovoljeno velikost (${payloadBytes} > ${policy.maxPayloadBytes} B).`,
-    });
+  const scan = inspectAndMeasureInput(config, policy, errors);
+  const payloadBytes = scan.payloadBytes;
+  if (scan.aborted) {
     return {
       valid: false,
       errors,
       warnings,
-      stats: { nodeCount: 0, maxDepthObserved: 0, payloadBytes },
-    };
-  }
-
-  scanInputSafety(config, policy, errors);
-  if (errors.some((e) => e.code === "INPUT_TOO_DEEP" || e.code === "INPUT_TOO_COMPLEX" || e.code === "ARRAY_TOO_LARGE" || e.code === "OBJECT_TOO_MANY_KEYS")) {
-    return {
-      valid: false,
-      errors,
-      warnings,
-      stats: { nodeCount, maxDepthObserved, payloadBytes: Math.max(0, payloadBytes) },
+      stats: { nodeCount, maxDepthObserved, payloadBytes },
     };
   }
 
