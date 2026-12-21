@@ -18,7 +18,7 @@ test("VD-SP03 consolidated designer flow and screenshots", async ({ page }) => {
   // Open Command Palette via Ctrl+K and jump to Analyst Mode
   await page.locator('[data-uvd-cmd-open]').click();
   await expect(page.locator('[data-uvd-cmd-palette]')).toBeVisible();
-  await page.getByRole("button", { name: /Analyst/i }).click();
+  await page.locator('[data-uvd-cmd-palette]').getByRole("button", { name: "Odpri Analyst način", exact: true }).click();
   await expect(page.locator('[data-uvd-analyst-view]')).toBeVisible();
 
   // Run Discovery Engine & verify safe proposal + rejected script manifest
