@@ -1,0 +1,218 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  createActionRegistry,
+  createComponentRegistry,
+  createDataSourceRegistry,
+  createDefaultRegistries,
+} from "../../app/uvd/core/registries.mjs";
+import { validateLayoutConfig } from "../../app/uvd/core/validator.mjs";
+import { createMockDataAdapter } from "../../app/uvd/core/mockDataAdapter.mjs";
+import {
+  cloneConfig,
+  createDefaultWorkspace,
+  updateGridDimensions,
+  updateNode,
+} from "../../app/uvd/core/defaults.mjs";
+import {
+  createHistory,
+  lastValidKey,
+  loadWorkspace,
+  pushHistory,
+  redoHistory,
+  saveWorkspace,
+  storageKeyForScope,
+  undoHistory,
+} from "../../app/uvd/core/persistence.mjs";
+
+function createMemoryStorage() {
+  const map = new Map();
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k),
+  };
+}
+
+test("validates default 3x2 configuration", () => {
+  const registries = createDefaultRegistries();
+  const config = createDefaultWorkspace();
+  const result = validateLayoutConfig(config, registries);
+  assert.equal(result.valid, true);
+  assert.equal(result.errors.length, 0);
+  assert.equal(config.root.gridConfig.cols, 3);
+  assert.equal(config.root.gridConfig.rows, 2);
+});
+
+test("rejects excessive nesting depth (> 6) and respects configurable policy", () => {
+  const registries = createDefaultRegistries();
+  const config = createDefaultWorkspace();
+  let cur = {
+    id: "leaf-widget",
+    type: "widget",
+    componentId: "uvd.alerts",
+    dataSourceId: "finai.demo.alerts",
+  };
+  for (let i = 6; i >= 1; i -= 1) {
+    cur = { id: `stack-${i}`, type: "stack", children: [cur] };
+  }
+  config.root.children = [cur]; // root(1) -> stack-1..6(2..7) -> leaf(8)
+
+  const strictResult = validateLayoutConfig(config, registries);
+  assert.equal(strictResult.valid, false);
+  assert.ok(strictResult.errors.some((e) => e.code === "MAX_DEPTH_EXCEEDED"));
+
+  const relaxedResult = validateLayoutConfig(config, registries, { maxDepth: 10 });
+  assert.equal(relaxedResult.valid, true);
+});
+
+test("rejects cycles and forbidden security keys", () => {
+  const registries = createDefaultRegistries();
+  const cyclic = createDefaultWorkspace();
+  const selfNode = { id: "self-stack", type: "stack", children: [] };
+  selfNode.children.push(selfNode);
+  cyclic.root.children = [selfNode];
+
+  const cycleRes = validateLayoutConfig(cyclic, registries);
+  assert.equal(cycleRes.valid, false);
+  assert.ok(cycleRes.errors.some((e) => e.code === "CYCLE_DETECTED"));
+
+  const unsafe = createDefaultWorkspace();
+  unsafe.root.children[0].props.permissions = ["admin"];
+  const unsafeRes = validateLayoutConfig(unsafe, registries);
+  assert.equal(unsafeRes.valid, false);
+  assert.ok(unsafeRes.errors.some((e) => e.code === "FORBIDDEN_KEY"));
+});
+
+test("rejects unknown data source and unsupported SP03 containers explicitly", () => {
+  const registries = createDefaultRegistries();
+  const badSource = createDefaultWorkspace();
+  badSource.root.children[0].dataSourceId = "unknown.source.live";
+  const resSource = validateLayoutConfig(badSource, registries);
+  assert.equal(resSource.valid, false);
+  assert.ok(resSource.errors.some((e) => e.code === "UNKNOWN_DATA_SOURCE"));
+
+  const sp03Container = createDefaultWorkspace();
+  sp03Container.root.children.push({ id: "future-flex", type: "flex", children: [] });
+  const resContainer = validateLayoutConfig(sp03Container, registries);
+  assert.equal(resContainer.valid, false);
+  assert.ok(resContainer.errors.some((e) => e.code === "UNSUPPORTED_CONTAINER_IN_SP01"));
+});
+
+test("validates coordinates and grid dimensions", () => {
+  const registries = createDefaultRegistries();
+  const outOfBounds = createDefaultWorkspace();
+  outOfBounds.root.children[0].geometry = { x: 2, y: 0, w: 2, h: 1 }; // x+w=4 > cols=3
+  const res1 = validateLayoutConfig(outOfBounds, registries);
+  assert.equal(res1.valid, false);
+  assert.ok(res1.errors.some((e) => e.code === "GEOMETRY_OUT_OF_BOUNDS"));
+
+  const negative = createDefaultWorkspace();
+  negative.root.children[0].geometry = { x: -1, y: 0, w: 0, h: 1 };
+  const res2 = validateLayoutConfig(negative, registries);
+  assert.equal(res2.valid, false);
+  assert.ok(res2.errors.some((e) => e.code === "NEGATIVE_COORDINATE"));
+  assert.ok(res2.errors.some((e) => e.code === "INVALID_DIMENSION"));
+});
+
+test("enforces registry contracts and rejects duplicates", () => {
+  const comps = createComponentRegistry();
+  comps.register({ id: "test.kpi", category: "kpi" });
+  assert.equal(comps.has("test.kpi"), true);
+  assert.throws(() => comps.register({ id: "test.kpi", category: "kpi" }));
+
+  const ds = createDataSourceRegistry();
+  ds.register({ id: "test.ds", kind: "collection", maxLimit: 50 });
+  assert.equal(ds.get("test.ds").syntheticOnly, true);
+  assert.throws(() => ds.register({ id: "test.ds", kind: "invalid" }));
+
+  const acts = createActionRegistry();
+  acts.register({ id: "test.act", handler: () => ({ ok: true }) });
+  assert.deepEqual(acts.invoke("test.act", {}), { ok: true });
+  assert.throws(() => acts.invoke("missing.act", {}));
+});
+
+test("supports Undo/Redo history", () => {
+  const base = createDefaultWorkspace();
+  let history = createHistory(base);
+  const changed = updateGridDimensions(base, 4, 3);
+  history = pushHistory(history, changed);
+
+  assert.equal(history.present.root.gridConfig.cols, 4);
+  history = undoHistory(history);
+  assert.equal(history.present.root.gridConfig.cols, 3);
+  history = redoHistory(history);
+  assert.equal(history.present.root.gridConfig.cols, 4);
+});
+
+test("recovers last valid configuration when primary storage is corrupted", () => {
+  const registries = createDefaultRegistries();
+  const storage = createMemoryStorage();
+  const fallback = createDefaultWorkspace();
+  const key = storageKeyForScope(fallback.scope);
+
+  const custom = updateGridDimensions(fallback, 4, 3);
+  const saved = saveWorkspace(storage, key, custom, registries);
+  assert.equal(saved.saved, true);
+
+  // Corrupt primary entry while keeping last-valid backup intact.
+  storage.setItem(key, "{invalid-json");
+  assert.ok(storage.getItem(lastValidKey(key)));
+
+  const loaded = loadWorkspace(storage, key, registries, fallback);
+  assert.equal(loaded.recovered, true);
+  assert.equal(loaded.status, "recovered_last_valid");
+  assert.equal(loaded.config.root.gridConfig.cols, 4);
+  assert.equal(loaded.config.root.gridConfig.rows, 3);
+});
+
+test("consolidated integration scenario: 3x2 -> 4x3, invoices limit 10 -> 25, add column, save, reload", () => {
+  const registries = createDefaultRegistries();
+  const adapter = createMockDataAdapter();
+  const storage = createMemoryStorage();
+  const initial = createDefaultWorkspace();
+  const key = storageKeyForScope(initial.scope);
+
+  // 1. Start at 3x2 with invoices limit 10
+  assert.equal(initial.root.gridConfig.cols, 3);
+  assert.equal(initial.root.gridConfig.rows, 2);
+  const initialTable = initial.root.children.find((n) => n.id === "widget-invoices");
+  assert.equal(initialTable.props.limit, 10);
+  assert.equal(initialTable.props.columns.includes("vat"), false);
+
+  // 2. Resize grid 3x2 -> 4x3
+  let working = updateGridDimensions(cloneConfig(initial), 4, 3);
+
+  // 3. Select invoice table, change limit 10 -> 25, add 'vat' column
+  working = updateNode(working, "widget-invoices", (node) => ({
+    ...node,
+    props: {
+      ...node.props,
+      limit: 25,
+      columns: [...node.props.columns, "vat"],
+    },
+  }));
+
+  // 4. Save
+  const saveRes = saveWorkspace(storage, key, working, registries);
+  assert.equal(saveRes.saved, true);
+
+  // 5. Reload and verify persistence
+  const reloaded = loadWorkspace(storage, key, registries, initial);
+  assert.equal(reloaded.status, "loaded");
+  assert.equal(reloaded.config.root.gridConfig.cols, 4);
+  assert.equal(reloaded.config.root.gridConfig.rows, 3);
+  const reloadedTable = reloaded.config.root.children.find((n) => n.id === "widget-invoices");
+  assert.equal(reloadedTable.props.limit, 25);
+  assert.equal(reloadedTable.props.columns.includes("vat"), true);
+
+  // 6. Verify adapter serves 25 synthetic rows
+  const queryRes = adapter.query(reloadedTable.dataSourceId, {
+    limit: reloadedTable.props.limit,
+    sortBy: reloadedTable.props.sortBy,
+    sortDir: reloadedTable.props.sortDir,
+  });
+  assert.equal(queryRes.synthetic, true);
+  assert.equal(queryRes.items.length, 25);
+});

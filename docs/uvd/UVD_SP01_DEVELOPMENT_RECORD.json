@@ -1,0 +1,43 @@
+{
+  "version": "4.1.0",
+  "package": "VD-SP01",
+  "branch": "feature/uvd-sp01-core-studio",
+  "baseCommit": "f91d0a0b94378b4f1ffb139ae489215b63194740",
+  "status": "implemented_pending_review",
+  "approvalDate": "2026-12-21",
+  "syntheticOnly": true,
+  "hostWrites": false,
+  "note": "Ločen zapis za izogibanje konfliktom z odprtim PR #450 (docs/uvd-v41-foundation). Po združitvi PR #450 se prenese v UVD_DEVELOPMENT_REGISTER.json.",
+  "implementedFeatures": [
+    "VD-SP01-1: rekurzivni kanonični LayoutNode in JSON Schema Draft 2020-12",
+    "VD-SP01-2: grid in stack adapterja (ostali tipi vsebnika v shemi, eksplicitno zavrnjeni v VD-SP01)",
+    "VD-SP01-3: nastavljivo število vrstic in stolpcev",
+    "VD-SP01-4: Drag & Drop, spreminjanje dimenzij, združevanje celic, podvajanje",
+    "VD-SP01-5: hierarhično drevo komponent, osrednje platno, Property Inspector",
+    "VD-SP01-6: KPI, tabela računov, lokalni SVG grafikon, opozorila",
+    "VD-SP01-7: nastavljiv limit zapisov, vidni stolpci, razvrščanje",
+    "VD-SP01-8: oblikovalski tokeni, slogovni razredi, svetla in temna tema",
+    "VD-SP01-9: odzivni predogledi (Namizje / Tablica / Mobilno)",
+    "VD-SP01-10: osnovno upravljanje s tipkovnico",
+    "VD-SP01-11: Undo/Redo, lokalno shranjevanje, obnovitev zadnje veljavne konfiguracije",
+    "VD-SP01-12: razširljiva slovenska in angleška lokalizacija"
+  ],
+  "tests": [
+    {
+      "suite": "tests/uvd/uvd-core.test.mjs",
+      "command": "node --test tests/uvd/uvd-core.test.mjs",
+      "passed": 9,
+      "failed": 0
+    }
+  ],
+  "knownLimitations": [
+    "Peskovnik nima neposrednega dostopa do registry.npmjs.org; npm install in revizija tranzitivnih licenc za react-grid-layout, @tanstack/react-table, echarts in ajv>=8.20.0 nista bili izvedeni lokalno.",
+    "next build ni bil zagnan v tem ciklu, ker node_modules v klonu niso nameščeni in npm register ni dosegljiv.",
+    "Lokalno shranjevanje v brskalniku je samo demo/offline-first osnutek brez sinhronizacije med napravami."
+  ],
+  "nextSteps": [
+    "Pregled in združitev PR #450 ter tega VD-SP01 PR.",
+    "V okolju z dostopom do npm registra zakleniti package-lock.json in preveriti priklop opcijskih adapterjev (RGL 3.1.0, TanStack Table 9.3.1, ECharts 6.1.0, Ajv >=8.20.0 brez new Function).",
+    "Zagon polnega next build in vizualne QA poti /uvd v CI."
+  ]
+}

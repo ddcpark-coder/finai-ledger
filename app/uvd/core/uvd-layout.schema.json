@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://e-integrator.si/schemas/uvd/v4.1/layout.schema.json",
+  "title": "FinAI Universal Visual Designer V4.1 Canonical Layout Schema",
+  "description": "Declarative recursive LayoutNode configuration schema. Pure JSON only: no executable code, no SQL, and no trusted authorization claims.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "title", "theme", "locale", "root"],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "4.1.0"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]*$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "moduleKey": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "subviewKey": { "type": "string", "minLength": 1, "maxLength": 64 }
+      }
+    },
+    "theme": {
+      "type": "string",
+      "enum": ["dark", "light"]
+    },
+    "locale": {
+      "type": "string",
+      "enum": ["sl", "en"]
+    },
+    "density": {
+      "type": "string",
+      "enum": ["comfortable", "compact"]
+    },
+    "tokens": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 120
+      }
+    },
+    "root": {
+      "$ref": "#/$defs/layoutNode"
+    }
+  },
+  "$defs": {
+    "geometry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "w", "h"],
+      "properties": {
+        "x": { "type": "integer", "minimum": 0 },
+        "y": { "type": "integer", "minimum": 0 },
+        "w": { "type": "integer", "minimum": 1 },
+        "h": { "type": "integer", "minimum": 1 },
+        "minW": { "type": "integer", "minimum": 1 },
+        "minH": { "type": "integer", "minimum": 1 },
+        "maxW": { "type": "integer", "minimum": 1 },
+        "maxH": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "gridConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cols", "rows"],
+      "properties": {
+        "cols": { "type": "integer", "minimum": 1, "maximum": 12 },
+        "rows": { "type": "integer", "minimum": 1, "maximum": 12 },
+        "gap": { "type": "integer", "minimum": 0, "maximum": 64 }
+      }
+    },
+    "layoutNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]*$"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "grid",
+            "stack",
+            "flex",
+            "split",
+            "dock",
+            "tabs",
+            "bounded-absolute",
+            "widget"
+          ]
+        },
+        "label": { "type": "string", "maxLength": 120 },
+        "componentId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "dataSourceId": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "actionIds": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "maxItems": 16
+        },
+        "geometry": { "$ref": "#/$defs/geometry" },
+        "gridConfig": { "$ref": "#/$defs/gridConfig" },
+        "direction": {
+          "type": "string",
+          "enum": ["vertical", "horizontal"]
+        },
+        "styleClasses": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[a-zA-Z0-9_-]{1,64}$" },
+          "maxItems": 16
+        },
+        "props": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "children": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/layoutNode" }
+        }
+      }
+    }
+  }
+}
