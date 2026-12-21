@@ -1,0 +1,31 @@
+{
+  "release": "4.1.0-rc03",
+  "branch": "feature/uvd-rc03-implementation-engine",
+  "baseBranch": "feature/uvd-rc02-profile-manager",
+  "baseCommit": "2616834ba1f0b2e189d3c13803d5f657464c5a3a",
+  "scope": "IM01-IM16 Universal Implementation Engine & real FinAI WEB/Windows runtime integration",
+  "implemented": [
+    "app/uvd/im/implementationEngine.mjs (Modes A, B, C, convertProfileMode A<->B<->C, compatibility check, history, rollback)",
+    "app/uvd/im/runtimeConfigAdapter.mjs (presentation-only runtime reader with SafeMode fallback)",
+    "app/uvd/im/ImplementationCenter.jsx & app/uvd/implementation/page.jsx (/uvd/implementation/)",
+    "app/issued/IssuedInvoicesWorkspace.jsx (real FinAI WEB screen consumes active runtime presentation)",
+    "desktop/windows/UvdRuntimeApplier.cs & desktop/windows/MainWindow.cs (real FinAI Windows screen fail-safe applier)",
+    "desktop/uvd-studio/MainForm.cs (Aktiviraj v FinAI (A) atomic writer to runtime-windows.json, title bumped to RC03)",
+    "Windows installer configs & workflow bumped to 4.1.0-rc03 (STANDARD, FULL OFFLINE, SHA256SUMS)"
+  ],
+  "prototypes": [
+    "Mode B central distribution uses local storage adapter (no server API connected yet)",
+    "Mode C prepares validated bundle & PR payload; remote write requires scoped GitHub token (blocked_no_scoped_token)"
+  ],
+  "blockers": [
+    "Windows installers are unsigned development builds",
+    "No physical Windows / WebView2 host in CI VM for DPI 125%/150% visual verification",
+    "No scoped GitHub write token configured for automated Mode C PR creation"
+  ],
+  "safety": {
+    "syntheticDataOnly": true,
+    "autoProductionDeploy": false,
+    "otherProjectsModified": false,
+    "accountingLogicModified": false
+  }
+}

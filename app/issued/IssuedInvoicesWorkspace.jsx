@@ -5,6 +5,7 @@ import {useEffect,useMemo,useState} from "react";
 import DemoInvoiceCreator from "./DemoInvoiceCreator";
 import {issueDraft,simulateSending} from "./demoInvoice.mjs";
 import {checkEInvoiceReadiness,E_INVOICE_PROFILES} from "./eInvoiceReadiness.mjs";
+import {DEFAULT_RUNTIME_PRESENTATION,loadActiveScreenPresentation} from "../uvd/im/runtimeConfigAdapter.mjs";
 
 const invoices=[
  {companyId:1,id:"IR-2026-0054",number:"2026-0054",partner:"ABC d.o.o.",net:"1.000,00 €",tax:"220,00 €",gross:"1.220,00 €",issue:"02. 11. 2026",due:"17. 11. 2026",status:"Plačano",delivery:"E-pošta",sent:true,paid:true},
@@ -28,6 +29,7 @@ export default function IssuedInvoicesWorkspace({context,companyId,supplierName,
  const [newId,setNewId]=useState(null);
  const [eInvoiceProfile,setEInvoiceProfile]=useState("eslog");
  const [showEInvoice,setShowEInvoice]=useState(false);
+ const [uvdPresentation,setUvdPresentation]=useState(DEFAULT_RUNTIME_PRESENTATION);
  const companyRecords=useMemo(()=>records.filter(row=>row.companyId===companyId),[records,companyId]);
  const selected=companyRecords.find(x=>x.id===selectedId)??companyRecords[0];
  const readiness=checkEInvoiceReadiness(selected??{},{name:supplierName,taxNumber:supplierTaxNumber},eInvoiceProfile);
@@ -75,12 +77,17 @@ export default function IssuedInvoicesWorkspace({context,companyId,supplierName,
    setShowPreview(false);setShowEInvoice(false);setNotice("");
  },[companyId]);
  useEffect(()=>{
+   if(typeof window==="undefined")return;
+   const tenantId=companyId===1?"demo-company-1":`demo-company-${companyId}`;
+   setUvdPresentation(loadActiveScreenPresentation({storage:window.localStorage,tenantId,screenId:"finai.screen.issued_invoices"}));
+ },[companyId]);
+ useEffect(()=>{
    if(list.length&&!list.some(row=>row.id===selectedId)){
      setSelectedId(list[0].id);setShowPreview(false);
    }
  },[list,selectedId]);
 
- return <section className="issuedWorkspace">
+ return <section className="issuedWorkspace" data-uvd-screen="finai.screen.issued_invoices" data-uvd-mode={uvdPresentation.mode} data-uvd-density={uvdPresentation.density} data-uvd-accent={uvdPresentation.accent}>
    <style>{`
    .issuedWorkspace{margin-top:10px}.issuedGrid{display:grid;grid-template-columns:minmax(0,1.42fr) 370px;gap:10px}
    .issuedCard{border:1px solid var(--line);background:linear-gradient(155deg,var(--panel),var(--panel2));border-radius:15px;overflow:hidden}

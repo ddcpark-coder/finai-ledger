@@ -70,6 +70,9 @@ function buildFullProfilePayload(layout, extras = {}) {
     }),
     nativeWinForms: cloneConfig(extras.nativeWinForms ?? { allowedControls: [] }),
     interactions: cloneConfig(extras.interactions ?? []),
+    ...(extras.presentation && typeof extras.presentation === "object"
+      ? { presentation: cloneConfig(extras.presentation) }
+      : {}),
   };
 }
 

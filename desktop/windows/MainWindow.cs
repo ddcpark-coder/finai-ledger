@@ -118,6 +118,7 @@ internal sealed class MainWindow : Form
         top.Controls.Add(refresh, 5, 0);
         top.Controls.Add(zoomOut, 6, 0);
         top.Controls.Add(zoomReset, 7, 0);
+        UvdRuntimeApplier.ApplySafe(this, brand, status);
         top.Controls.Add(zoomIn, 8, 0);
 
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };

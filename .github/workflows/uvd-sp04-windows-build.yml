@@ -1,11 +1,13 @@
-name: FinAI UVD V4.1 RC02 Windows Studio Build
+name: FinAI UVD V4.1 RC03 Windows Studio Build
 on:
   pull_request:
     paths:
       - "desktop/uvd-studio/**"
       - "desktop/uvd-shared/**"
-      - "app/uvd/pm/**"
-      - "app/uvd/components/ProfileManagerBar.jsx"
+      - "desktop/windows/UvdRuntimeApplier.cs"
+      - "desktop/windows/MainWindow.cs"
+      - "app/uvd/im/**"
+      - "app/uvd/implementation/**"
       - ".github/workflows/uvd-sp04-windows-build.yml"
   workflow_dispatch:
 permissions:
@@ -24,13 +26,13 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
-      - name: Build static web UI export (/uvd and /uvd/designer)
+      - name: Build static web UI export (/uvd, /uvd/designer, /uvd/implementation, real FinAI)
         run: |
           npm install --no-audit --no-fund --package-lock=false
           npm run build
         env:
           NEXT_TELEMETRY_DISABLED: "1"
-      - name: Publish standalone FinAI.UvdStudio RC02 (win-x64, unsigned dev)
+      - name: Publish standalone FinAI.UvdStudio RC03 (win-x64, unsigned dev)
         run: |
           dotnet publish desktop/uvd-studio/FinAI.UvdStudio.csproj `
             -c Release `
@@ -38,7 +40,7 @@ jobs:
             --self-contained true `
             -o dist/uvd-studio
           Copy-Item -Path out -Destination dist/uvd-studio/wwwroot -Recurse -Force
-      - name: Build RC02 STANDARD + FULL OFFLINE installers and SHA256SUMS.txt
+      - name: Build RC03 STANDARD + FULL OFFLINE installers and SHA256SUMS.txt
         shell: pwsh
         run: |
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
@@ -52,21 +54,21 @@ jobs:
           $hashes = Get-FileHash dist/uvd-installer/*.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" }
           $hashes | Out-File -FilePath dist/uvd-installer/SHA256SUMS.txt -Encoding ascii
           Get-Content dist/uvd-installer/SHA256SUMS.txt
-      - name: Upload RC02 STANDARD unsigned installer
+      - name: Upload RC03 STANDARD unsigned installer
         uses: actions/upload-artifact@v4
         with:
-          name: finai-uvd-studio-RC02-STANDARD-unsigned-win-x64
-          path: dist/uvd-installer/FinAI-UVD-Studio-RC02-STANDARD-win-x64-unsigned.exe
+          name: finai-uvd-studio-RC03-STANDARD-unsigned-win-x64
+          path: dist/uvd-installer/FinAI-UVD-Studio-RC03-STANDARD-win-x64-unsigned.exe
           retention-days: 14
-      - name: Upload RC02 FULL OFFLINE unsigned installer
+      - name: Upload RC03 FULL OFFLINE unsigned installer
         uses: actions/upload-artifact@v4
         with:
-          name: finai-uvd-studio-RC02-FULL-OFFLINE-unsigned-win-x64
-          path: dist/uvd-installer/FinAI-UVD-Studio-RC02-FULL-OFFLINE-win-x64-unsigned.exe
+          name: finai-uvd-studio-RC03-FULL-OFFLINE-unsigned-win-x64
+          path: dist/uvd-installer/FinAI-UVD-Studio-RC03-FULL-OFFLINE-win-x64-unsigned.exe
           retention-days: 14
-      - name: Upload RC02 SHA256 manifest
+      - name: Upload RC03 SHA256 manifest
         uses: actions/upload-artifact@v4
         with:
-          name: finai-uvd-studio-RC02-SHA256SUMS
+          name: finai-uvd-studio-RC03-SHA256SUMS
           path: dist/uvd-installer/SHA256SUMS.txt
           retention-days: 14

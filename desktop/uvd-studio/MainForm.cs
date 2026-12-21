@@ -37,7 +37,7 @@ public sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "FinAI Universal Visual Designer V4.1 RC02 (razvojna nepodpisana izdaja)";
+        Text = "FinAI Universal Visual Designer V4.1 RC03 (razvojna nepodpisana izdaja)";
         Width = 1280;
         Height = 820;
         MinimumSize = new Size(920, 620);
@@ -148,6 +148,25 @@ public sealed class MainForm : Form
             {
                 UpdateStatus($"Uvoz zavrnjen: {res.Error}");
             }
+        });
+        bar.Items.Add("Aktiviraj v FinAI (A)", null, (_, _) =>
+        {
+            var active = _profileStore.GetActive(_identity.TenantId, _identity.UserId);
+            var targetDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "e-integrator", "UvdStudio");
+            Directory.CreateDirectory(targetDir);
+            var runtimeJson = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                mode = "A",
+                profileName = active.Name,
+                theme = _darkTheme ? "dark" : "light",
+                brandText = "e-integrator / FinAI",
+                safeMode = false,
+            });
+            var tmp = Path.Combine(targetDir, "runtime-windows.json.tmp");
+            var final = Path.Combine(targetDir, "runtime-windows.json");
+            File.WriteAllText(tmp, runtimeJson);
+            File.Move(tmp, final, overwrite: true);
+            UpdateStatus($"Profil '{active.Name}' aktiviran za FinAI Windows (Mode A).");
         });
         Controls.Add(bar);
     }
