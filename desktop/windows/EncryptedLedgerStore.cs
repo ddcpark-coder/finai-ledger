@@ -636,6 +636,8 @@ internal sealed partial class EncryptedLedgerStore : IDisposable
         string companyId,string idempotencyKey,string memo,IReadOnlyList<Line> lines,string created)
     {
         CheckLines(lines);
+        if(FlowKey(db,tx,companyId,idempotencyKey))
+            throw new InvalidOperationException("Osnutek je že vezan na delne dobave.");
         var journalId = Guid.NewGuid().ToString("D");
         var closed=PeriodClosedThrough(db,tx,companyId);
         if(closed is not null && string.CompareOrdinal(created[..7],closed)<=0)

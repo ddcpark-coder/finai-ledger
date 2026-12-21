@@ -612,6 +612,23 @@
       "formal_acceptance": "not_inferred",
       "agent": "OpenAI Codex",
       "claim": "released_in_issue"
+    },
+    {
+      "pr": 446,
+      "head": "8f508d9110738bd37c5971989abfc33f6fa4cc37",
+      "merge": "0ce5b0fc966e9db212bf6b15f0314a27995d2795",
+      "scope": "Guarded schema 27 V2 → V3 transition, deterministic bundle, protected identity and pins, isolated atomic rollback QA 3/3. No server writes.",
+      "issue": 427,
+      "branch": "feature/sp062-guarded-upgrade",
+      "id": "DEV-PR-446",
+      "task_ids": [
+        "FIN-P17-P20"
+      ],
+      "evidence_ref": "TEST_REGISTRY.json#PR-446",
+      "status": "merged",
+      "formal_acceptance": "not_inferred",
+      "agent": "OpenAI Codex",
+      "claim": "released_in_issue"
     }
   ]
 }

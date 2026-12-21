@@ -580,6 +580,19 @@
       ],
       "conclusion": "success",
       "prior_failure": "50757164190, missing stateful origin and commercial fixture. Repaired in be6199506cdb2b432093e187357bc6633a6edd52."
+    },
+    {
+      "pr": 446,
+      "head": "8f508d9110738bd37c5971989abfc33f6fa4cc37",
+      "merge": "0ce5b0fc966e9db212bf6b15f0314a27995d2795",
+      "scope": "Guarded schema 27 V2 → V3 transition, deterministic bundle, protected identity and pins, isolated atomic rollback QA 3/3. No server writes.",
+      "issue": 427,
+      "branch": "feature/sp062-guarded-upgrade",
+      "runs": [
+        50758473175,
+        50758473141
+      ],
+      "conclusion": "success"
     }
   ]
 }

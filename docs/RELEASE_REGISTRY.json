@@ -212,6 +212,18 @@
       "zip_sha256": "49c9b47dd8802b8bcded52f05ceb4f68f512d0a47081dd0f1dfe5d16b1df60e6",
       "status": "PR_head_synthetic_PWA_qa",
       "physical_device": "pending"
+    },
+    {
+      "platform": "API automation",
+      "pr": 446,
+      "version": "schema27 guarded V3",
+      "head": "8f508d9110738bd37c5971989abfc33f6fa4cc37",
+      "merge": "0ce5b0fc966e9db212bf6b15f0314a27995d2795",
+      "run": 50758473175,
+      "artifact": "https://github.com/ddcpark-coder/finai-ledger/actions/runs/50758473175/artifacts/17419168932",
+      "zip_sha256": "07585214218398a5e162132846610da5336f54dc89849f837021dc85ecf70532",
+      "inner_sha256": "35a925b62e54bfc928efa3f22ea9bfb062afe19b98ace9ed82f620ca0e033faf",
+      "status": "operator_review_only_not_installed"
     }
   ]
 }

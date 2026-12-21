@@ -70,6 +70,7 @@ internal sealed class SyntheticOrdersDialog : Form
     private readonly Button reviewJournal = ActionButton("Preveri demo temeljnico");
     private readonly Button trialBalance = ActionButton("Bruto bilanca");
     private readonly Button journalHistory = ActionButton("Dnevnik knjiženja");
+    private readonly Button dispatch = ActionButton("Prodaja iz zaloge · QA");
     private readonly Button paid = ActionButton("Plačana prodaja / pregled · QA");
     private readonly Button stockButton = ActionButton("Skladišča / LOT / serije · QA");
     private readonly Button purchaseButton = ActionButton("Nabava in obveznosti · QA");
@@ -165,6 +166,8 @@ internal sealed class SyntheticOrdersDialog : Form
         journalBar.Controls.Add(trialBalance);
         journalBar.Controls.Add(journalHistory);
         journalBar.Controls.Add(manualTransfer);
+        journalBar.Controls.Add(dispatch);
+        dispatch.Click+=(_,_)=>Guard(ReviewDispatch,"Izberite osnutek in preverite kupca, zalogo, listino, obdobje ter pravice. Že knjižene prodaje in avansi imajo ločen tok.");
         journalBar.Controls.Add(paid);
         journalBar.Controls.Add(paidReturn);
         journalBar.Controls.Add(creditSale);
@@ -185,7 +188,7 @@ internal sealed class SyntheticOrdersDialog : Form
             Control[] selected = module switch
             {
                 "ledger" => [journalCents.Parent!, prepareAccounts, reviewJournal, trialBalance, journalHistory, closePeriod],
-                "sales" => [paid, paidReturn, creditSale, creditNote],
+                "sales" => [dispatch, paid, paidReturn, creditSale, creditNote],
                 "stock" => [stockButton, valuedStockButton],
                 "purchase" => [purchaseButton],
                 "advance" => [advanceButton],
@@ -343,7 +346,7 @@ internal sealed class SyntheticOrdersDialog : Form
         save.Enabled = active && companies.SelectedItem is EncryptedLedgerStore.SyntheticCompany;
         prepareAccounts.Enabled = save.Enabled;
         reviewJournal.Enabled = save.Enabled;
-        paid.Enabled = save.Enabled;
+        dispatch.Enabled = paid.Enabled = save.Enabled;
         paidReturn.Enabled = save.Enabled;
         creditSale.Enabled = save.Enabled;
         creditNote.Enabled = save.Enabled; closePeriod.Enabled = save.Enabled; advanceButton.Enabled=save.Enabled; stockButton.Enabled=save.Enabled; valuedStockButton.Enabled=save.Enabled; purchaseButton.Enabled=save.Enabled;
@@ -552,6 +555,94 @@ internal sealed class SyntheticOrdersDialog : Form
     }
 
 
+    private void ReviewDispatch()
+    {
+        var (store,auth,company)=ActiveCompany();
+        if(orders.SelectedIndex<0||orders.SelectedIndex>=draftIds.Count)throw new InvalidOperationException("Izberi osnutek.");
+        string draft=draftIds[orders.SelectedIndex];
+        void Check()
+        {
+            var current=ActiveCompany();
+            if(current.CompanyId!=company||current.Session!=auth||current.Store!=store)throw new UnauthorizedAccessException();
+        }
+        while(true)
+        {
+            Check();
+            var book=store.ReadDispatch(auth,company,draft);
+            var order=book.Steps.FirstOrDefault();
+            var lots=store.ReadValuedStock(auth,company).Balances.Where(v=>v.Stock.Sku==book.Sku&&v.Available>0).ToArray();
+            using var box=new Form {Text="Prodaja iz zaloge · sintetični QA",Size=new Size(810,650),StartPosition=FormStartPosition.CenterParent};
+            var flow=new FlowLayoutPanel {Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Padding=new Padding(12),BackColor=Surface,ForeColor=TextInk};
+            box.Controls.Add(flow);
+            flow.Controls.Add(new Label {Width=710,Height=60,Text=$"{book.Sku} · {book.Price} c/kos · naročeno {book.Quantity} · dobavljeno {book.Shipped} · zaračunano {book.Invoiced} · odprto {book.Outstanding/100m:N2} EUR.\r\nIzberi naročilo za dobavo, dobavnico za račun ali račun za plačilo."});
+            var customer=new TextBox {Width=210,MaxLength=48,Text=order?.Customer??"SYN-CUST-01",ReadOnly=order!=null};
+            var rate=new ComboBox {Width=135,DropDownStyle=ComboBoxStyle.DropDownList,Enabled=order==null};
+            int[] rates=[0,950,2200];rate.Items.AddRange(["0 %","9,5 %","22 %"]);rate.SelectedIndex=Array.IndexOf(rates,order?.Rate??2200);
+            var header=new FlowLayoutPanel {AutoSize=true};
+            header.Controls.AddRange([Labeled("Kupec QA",customer),Labeled("DDV QA",rate)]);
+            var history=new ListBox {Width=725,Height=125,HorizontalScrollbar=true,AccessibleName="Listine kupca in odprte količine oziroma centi"};
+            foreach(var e in book.Steps)
+            {
+                var source=book.Steps.FirstOrDefault(x=>x.Id==e.Parent)?.Document??"osnutek";
+                string open=e.Kind=="invoice"?$"odprto {book.Remaining(e)/100m:N2} EUR":e.Kind=="pay"?"":$"preostanek {book.Remaining(e)} kos";
+                history.Items.Add($"{source} → {e.Document} · {e.Units} kos · {e.Amount/100m:N2} EUR · {open} · {e.Issue?.Lot} {e.Issue?.Serial}");
+            }
+            var lotsList=new ComboBox {Width=650,DropDownStyle=ComboBoxStyle.DropDownList,AccessibleName="Prosti LOT in serija"};
+            foreach(var v in lots)lotsList.Items.Add($"{v.Stock.Warehouse} · {v.Stock.Lot} · {v.Stock.Serial} · prosto {v.Available} kos");
+            if(lots.Length>0)lotsList.SelectedIndex=0;
+            var count=new NumericUpDown {Width=170,Minimum=1,Maximum=200,Value=1};
+            var cents=new NumericUpDown {Width=170,Minimum=1,Maximum=4000000000m,Value=1};
+            var entry=new FlowLayoutPanel {AutoSize=true};
+            entry.Controls.AddRange([Labeled("Količina",count),Labeled("Plačilo v centih",cents)]);
+            var summary=new Label {Width=715,Height=62};
+            var apply=ActionButton("Potrdi naročilo");apply.DialogResult=DialogResult.OK;
+            var cancel=ActionButton("Nazaj");cancel.DialogResult=DialogResult.Cancel;box.CancelButton=cancel;
+            var actions=new FlowLayoutPanel {AutoSize=true};actions.Controls.AddRange([apply,cancel]);
+            flow.Controls.AddRange([header,history,lotsList,entry,summary,actions]);
+            EncryptedLedgerStore.SaleStep? selected=null;
+            string kind="";
+            long amount=0;
+            void UpdateSale()
+            {
+                selected=history.SelectedIndex<0?null:book.Steps[history.SelectedIndex];
+                kind=selected?.Kind switch {null=>"order","order"=>"ship","ship"=>"invoice","invoice"=>"pay",_=>""};
+                long available=selected==null?book.Quantity:book.Remaining(selected);
+                var take=(int)count.Value;
+                var net=take*book.Price;var tax=checked((net*rates[rate.SelectedIndex]+5000)/10000);
+                amount=kind=="invoice"?net+tax:kind=="pay"?(long)cents.Value:0;
+                count.Enabled=kind is "ship" or "invoice";cents.Enabled=kind=="pay";lotsList.Enabled=kind=="ship";
+                apply.Text=kind switch {"order"=>"Potrdi naročilo","ship"=>"Izdaj dobavnico","invoice"=>"Knjiži račun","pay"=>"Knjiži plačilo",_=>"Plačilo knjiženo"};
+                apply.Enabled=kind switch {
+                    "order"=>order==null&&lots.Length>0,
+                    "ship"=>take<=available&&lotsList.SelectedIndex>=0&&lots[lotsList.SelectedIndex].Available>=take,
+                    "invoice"=>take<=available,"pay"=>amount<=available,_=>false};
+                summary.Text=kind switch {
+                    "order"=>lots.Length==0?"Najprej zagotovi prosto vrednostno zalogo istega artikla.":"Potrditev trajno izbere dobave iz zaloge. Takojšnja prodaja, avansi in stari račun za ta osnutek ne bodo več na voljo.",
+                    "ship"=>$"Odprto za dobavo {available} kos. Izdaja zmanjša vrednostno zalogo.",
+                    "invoice"=>$"Na dobavnici še {available} kos. Neto {net} c, DDV {tax} c, skupaj {amount} c.",
+                    "pay"=>$"Odprto na računu {available} c. Brez bančnih transakcij.",_=>"Izberi izvorno listino."};
+            }
+            history.SelectedIndexChanged+=(_,_)=>UpdateSale();lotsList.SelectedIndexChanged+=(_,_)=>UpdateSale();
+            count.ValueChanged+=(_,_)=>UpdateSale();cents.ValueChanged+=(_,_)=>UpdateSale();
+            if(order!=null)history.SelectedIndex=0;
+            UpdateSale();
+            if(ShowProtectedDialog(box)!=DialogResult.OK)return;
+            Check();
+            var key=Guid.NewGuid();
+            var prefix=kind switch {"order"=>"SYN-SO-","ship"=>"SYN-DOC-","invoice"=>"SYN-INV-","pay"=>"SYN-PAY-",_=>throw new InvalidOperationException()};
+            var number=prefix+key.ToString("N").ToUpperInvariant();
+            int qty=kind=="order"?book.Quantity:kind=="pay"?0:(int)count.Value;
+            EncryptedLedgerStore.StockMove? issue=null;
+            if(kind=="ship")
+            {
+                var s=lots[lotsList.SelectedIndex].Stock;
+                issue=new(key.ToString("D"),s.Sku,s.Lot,s.Serial,s.Warehouse,"-",qty,number);
+            }
+            store.RecordDispatch(auth,company,new(key.ToString("D"),draft,kind,number,selected?.Id??draft,
+                customer.Text.Trim(),rates[rate.SelectedIndex],qty,amount,issue),book.Steps.Length);
+        }
+    }
+
     private void ReviewCreditOrder()
     {
         var (store,auth,company)=ActiveCompany();
@@ -718,7 +809,7 @@ internal sealed class SyntheticOrdersDialog : Form
         flow.Controls.Add(grid);
         var doc=new TextBox {Width=235,MaxLength=48,Text=Token(production?"SYN-WO-":"SYN-INV-")};
         flow.Controls.Add(Labeled(production?"Številka naloga":"Številka računa",doc));
-        var product=new TextBox {Width=200,MaxLength=48,Text="SYN-IZDELEK-01"};
+        var product=new TextBox {Width=200,MaxLength=48,Text="SYN-PRINT-0001"};
         var units=new NumericUpDown {Minimum=1,Maximum=1000000,Value=1};
         var net=new NumericUpDown {Maximum=1000000000000000m,Width=200};
         var tax=new NumericUpDown {Maximum=1000000000000000m,Width=200};

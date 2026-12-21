@@ -624,7 +624,7 @@ internal static class OfflineInstallerUpgradeQa
         if(unpaid.Applied!=2190||!Reject(()=>store.CorrectSupplier(admin,plant,extra.Id,Id(),"SYN-CN-OVER",1,0,Id(),"SYN-DOC-OVER")))return false;
         var material=raw.Receipt with {Quantity=4,From=raw.Receipt.To,To="-",Reference=Id(),Document="SYN-DOC-USE"};
         var job=new EncryptedLedgerStore.WorkOrder(Id(),"SYN-WO-01",[material],
-            new(Id(),"SYN-FINAL","SYN-LOT-FINAL","-","-","SYN-WH-A",2,"SYN-DOC-FINAL"),5000,"-");
+            new(Id(),"SYN-PRINT-0001","SYN-LOT-FINAL","-","-","SYN-WH-A",2,"SYN-DOC-FINAL"),5000,"-");
         if(!Reject(()=>store.CompleteWork(admin,plant,job with {Cost=4998}))||
            !Deny(()=>store.CompleteWork(viewer,plant,job)))return false;
         job=job with {Cost=6000};
@@ -684,7 +684,42 @@ internal static class OfflineInstallerUpgradeQa
            store.ReadValuedStock(admin,plant).Balances.Single(v=>v.Stock.Sku==material.Sku).Available!=1)return false;
         var phaseC=PhaseJob("C2",1);
         store.PlanWork(admin,plant,phaseC,801,199);
+        // Consume two real produced lots. Per-document VAT rounds 1650.22 to 1650 cents.
+        var saleId=store.SaveSyntheticOrderDraft(admin,plant,Id(),job.Product.Sku,3,7501);
+        var saleOrder=new EncryptedLedgerStore.SaleStep(Id(),saleId,"order","SYN-SO-001",saleId,"SYN-CUST-001",2200,3,0);
+        if(!Deny(()=>store.RecordDispatch(viewer,plant,saleOrder))||
+           !Reject(()=>store.RecordDispatch(admin,company,saleOrder)))return false;
+        store.RecordDispatch(admin,plant,saleOrder);
+        if(!Reject(()=>store.PostPaidDraft(admin,plant,saleId,1750,2200))||
+           !Reject(()=>store.PostCreditDraft(admin,plant,saleId,1750,2200))||
+           !Reject(()=>store.ReceiveAdvance(admin,plant,saleId,1000,2200)))return false;
+        EncryptedLedgerStore.SaleStep Ship(EncryptedLedgerStore.WorkOrder source,int qty,string suffix)
+        {
+            var code=Id();var doc="SYN-DOC-SHIP-"+suffix;
+            var move=source.Product with {Reference=code,Document=doc,From=source.Product.To,To="-",Quantity=qty};
+            return saleOrder with {Id=code,Kind="ship",Document=doc,Parent=saleOrder.Id,Units=qty,Issue=move};
+        }
+        var shipB=Ship(phaseB,2,"B");
+        var delivery=store.RecordDispatch(admin,plant,shipB);
+        if(store.RecordDispatch(admin,plant,shipB)!=delivery||
+           !Reject(()=>store.RecordDispatch(admin,plant,Ship(job,2,"OVER"))))return false;
+        var shipA=store.RecordDispatch(admin,plant,Ship(phaseA,1,"A"));
+        EncryptedLedgerStore.SaleStep Bill(string parent,string suffix)=>saleOrder with {
+            Id=Id(),Kind="invoice",Document="SYN-INV-FLOW-"+suffix,Parent=parent,Units=1,Amount=9151};
+        var invoiceB=store.RecordDispatch(admin,plant,Bill(shipB.Id,"B1"));
+        if(store.RecordDispatch(admin,plant,invoiceB)!=invoiceB||
+           !Reject(()=>store.RecordDispatch(admin,plant,Bill(shipB.Id,"BAD") with {Amount=9152})))return false;
+        store.RecordDispatch(admin,plant,Bill(shipB.Id,"B2"));
+        store.RecordDispatch(admin,plant,Bill(shipA.Id,"A"));
+        var paidPart=saleOrder with {Id=Id(),Kind="pay",Document="SYN-PAY-PART",Parent=invoiceB.Id,Units=0,Amount=1000};
+        store.RecordDispatch(admin,plant,paidPart);
+        if(!Reject(()=>store.RecordDispatch(admin,plant,paidPart with {Amount=1001}))||
+           !Reject(()=>store.RecordDispatch(admin,plant,Bill(shipB.Id,"DUP")))||
+           !Reject(()=>store.RecordDispatch(admin,plant,paidPart with {Id=Id(),Document="SYN-PAY-OVER",Amount=8152})))return false;
+        store.RecordDispatch(admin,plant,paidPart with {Id=Id(),Document="SYN-PAY-FINAL",Amount=8151});
         store.ClosePeriod(admin,plant,month);
+        if(!Reject(()=>store.RecordDispatch(admin,plant,paidPart with {Id=Id(),Document="SYN-PAY-CLOSED",
+            Parent=store.ReadDispatch(admin,plant,saleId).Steps.Last(x=>x.Kind=="invoice").Id})))return false;
         if(!Reject(()=>store.StageWork(admin,plant,phaseC.Id,Id(),1,0)))return false;
         if(!Reject(()=>store.CorrectSupplier(admin,plant,raw.Id,Id(),"SYN-CN-CLOSED",1,0,Id(),"SYN-DOC-CLOSED")))return false;
         bool VerifyPlant(EncryptedLedgerStore ledger,EncryptedLedgerStore.Session reader)
@@ -700,9 +735,11 @@ internal static class OfflineInstallerUpgradeQa
                 ledger.ReadWorkPlans(reader,plant).Count==5&&ledger.ReadWorkPlans(reader,plant).Any(x=>x.Job.Id==job.Id)&&
                 ledger.ReadCancelledWork(reader,plant).Single()==cancelledJob.Id&&Net("9198")==-2002&&Net("9199")==-499&&Net("9200")==0&&Net("9201")==1&&
                 ledger.ReadWorkOrders(reader,plant).Single().Journal==posted.Journal&&
-                balances.Count==4&&balances.Single(x=>x.Stock.Lot=="SYN-LOT-FINAL").ValueCents==6000&&
-                balances.Sum(x=>x.ValueCents)==12500&&trial.Balanced&&Net("9191")==12500&&Net("9192")==0&&
-                Net("9193")==0&&Net("9194")==2200&&Net("9195")==0&&Net("9196")==-12200&&Net("9197")==0&&
+                ledger.ReadDispatch(reader,plant,saleId) is {Shipped:3,Invoiced:3,Outstanding:18302}&&
+                Net("9104")==18302&&Net("9105")==-22503&&Net("9106")==-4950&&Net("9108")==9151&&
+                balances.Count==2&&balances.Single(x=>x.Stock.Lot=="SYN-LOT-FINAL").ValueCents==6000&&
+                balances.Sum(x=>x.ValueCents)==7250&&trial.Balanced&&Net("9191")==7250&&Net("9192")==0&&
+                Net("9193")==5250&&Net("9194")==2200&&Net("9195")==0&&Net("9196")==-12200&&Net("9197")==0&&
                 ledger.ReadPurchaseDocument(reader,plant,batchId).Length>0&&ledger.ReadPurchaseDocument(reader,plant,creditId).Length>0;
         }
         if(!VerifyPlant(store,admin))return false;
