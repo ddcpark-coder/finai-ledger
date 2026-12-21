@@ -1,7 +1,7 @@
 ; FinAI UVD V4.1 VD-SP04 — FULL OFFLINE unsigned development installer.
 ; Bundles MicrosoftEdgeWebView2RuntimeInstallerX64.exe for clean offline Windows devices.
-#define AppName "FinAI UVD Studio V4.1 (FULL OFFLINE - razvojna izdaja)"
-#define AppVersion "4.1.0-dev"
+#define AppName "FinAI UVD Studio V4.1 RC01 (FULL OFFLINE - unsigned dev)"
+#define AppVersion "4.1.0-rc01"
 #define AppExe "FinAI.UvdStudio.exe"
 
 [Setup]
@@ -15,8 +15,8 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 DisableProgramGroupPage=yes
-OutputDir=..\..\..\dist\uvd-installer
-OutputBaseFilename=FinAI-UVD-Studio-FULL-OFFLINE-win-x64-unsigned
+OutputDir=..\..\dist\uvd-installer
+OutputBaseFilename=FinAI-UVD-Studio-RC01-FULL-OFFLINE-win-x64-unsigned
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -25,8 +25,8 @@ CloseApplications=yes
 RestartApplications=no
 
 [Files]
-Source: "..\..\..\dist\uvd-studio\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "..\..\..\buildtools\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
+Source: "..\..\dist\uvd-studio\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\..\buildtools\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
 
 [Icons]
 Name: "{autoprograms}\FinAI UVD Studio"; Filename: "{app}\{#AppExe}"
