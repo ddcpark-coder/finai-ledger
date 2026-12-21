@@ -79,7 +79,7 @@ export default function IssuedInvoicesWorkspace({context,companyId,supplierName,
  useEffect(()=>{
    if(typeof window==="undefined")return;
    const tenantId=companyId===1?"demo-company-1":`demo-company-${companyId}`;
-   setUvdPresentation(loadActiveScreenPresentation({storage:window.localStorage,tenantId,screenId:"finai.screen.issued_invoices"}));
+   setUvdPresentation(loadActiveScreenPresentation({storage:window.localStorage,projectId:"finai-ledger",target:"WEB",tenantId,userId:"demo-user",screenId:"finai.screen.issued_invoices"}));
  },[companyId]);
  useEffect(()=>{
    if(list.length&&!list.some(row=>row.id===selectedId)){

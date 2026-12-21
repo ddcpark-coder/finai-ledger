@@ -19,11 +19,22 @@
 - Atomska aktivacija, revizijska sled (`auditLog`) in povrnitev (`uvd.rollback`).
 
 ### Način C — Razvojna implementacija (Development)
-- Dovoli izključno registriran repozitorij (`ddcpark-coder/finai-ledger`) in dovoljene poti (`app/uvd/`, `app/issued/`, `desktop/windows/`, `desktop/uvd-studio/`, `docs/uvd/`).
-- Zavrača `..` prečkanje poti in neveljavne `baseCommit` SHA vrednosti.
-- Pripravi deterministični paket `uvd-dev-bundle-v1` s hash kontrolno vrednostjo (`digest`) in predlagano vejo `uvd-impl/<hash>`.
+- Dovoli izključno registriran repozitorij (`ddcpark-coder/finai-ledger`) in **izrecno registrirane konfiguracijske datoteke** (`allowedConfigFiles`; nobenih izvornih datotek ali direktorijev z nadomestnimi znaki).
+- Zavrača `..`, `\`, `\0`, absolutne poti in neveljavne `baseCommit` SHA vrednosti.
+- Podpira `verifyBaseCommit` za preverjanje dejanskega obstoja in pripadnosti commita repozitoriju; brez njega pošteno poroča `baseCommitVerification: "unverified_offline"` (z `requireVerifiedBaseCommit: true` pa varno zavrne).
+- Pripravi paket `uvd-dev-bundle-v1` z **dejanskim kriptografskim SHA-256** nad UTF-8 bajti (`crypto.subtle.digest("SHA-256", ...)`) in predlagano vejo `uvd-impl/<sha256>`.
 - **Pošteno poročanje blokade:** Če ni nastavljen namenski omejen GitHub write token, vrne `githubWriteStatus: "blocked_no_scoped_token"`. Nikoli ne simulira uspešnega zapisa na GitHub.
 - `autoProductionDeploy` je vedno `false`.
+
+### Varnostni popravki RC03.1 (SEC01–SEC08)
+- **SEC01:** Pravi SHA-256 nad UTF-8 bajti (brez nekriptografskega nadomestka).
+- **SEC02 & SEC03:** Popolna izolacija konfiguracij in zgodovine po `projectId`, `target`, `tenantId`, `userId` (oz. `__system__` za Mode B) in `screenId` z injektivnim `encodeURIComponent` kodiranjem (`:` ločilo) brez možnosti kolizij.
+- **SEC04:** Preverjanje lastništva profila (`tenantId` in `ownerUserId` pri `user` sloju) na vseh operacijah.
+- **SEC05:** Uveljavitev vseh sistemskih zaklepov pri aktivaciji, pretvorbi **in** nalaganju (`loadActiveScreenPresentation`).
+- **SEC06:** Povrnitev (rollback) zahteva `uvd.rollback` (+ `uvd.publish` za Mode B), `expectedRevision` optimistično kontrolo revizij in validacijo obnovljenega posnetka.
+- **SEC07 & SEC08:** Preverjanje `baseCommit` in omejitev Mode C na izrecno registrirane konfiguracijske datoteke.
+- **Transakcijska konsistentnost:** `runStorageTransaction` ob kakršnikoli napaki povrne vse spremenjene ključe (konfiguracija, revizija, `:last-valid`, zgodovina).
+- **Strogo zavračanje nezdružljivih platform:** `checkCompatibility` vrne `compatible: false` z napako `INCOMPATIBLE_TARGET_PLATFORM`.
 
 ## 3. Pretvorba profilov (A ↔ B ↔ C)
 

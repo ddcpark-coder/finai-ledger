@@ -76,34 +76,51 @@ export default function ImplementationCenter() {
 
   const history = useMemo(() => {
     void tick;
-    return imRef.current.listHistory({ hostContext });
-  }, [hostContext, tick]);
+    if (mode === "C") return [];
+    return imRef.current.listHistory({
+      hostContext,
+      projectId: "finai-ledger",
+      target,
+      screenId,
+      mode,
+    });
+  }, [hostContext, target, screenId, mode, tick]);
 
-  const runImplementation = () => {
+  const currentRevision = useMemo(() => {
+    if (history.length === 0) return 0;
+    return history[history.length - 1].revision ?? 0;
+  }, [history]);
+
+  const runImplementation = async () => {
     if (!selectedProfile) return;
     let res;
     if (mode === "A") {
-      res = imRef.current.applyPersonalImplementation({ hostContext, screenId, profile: selectedProfile, target });
+      res = imRef.current.applyPersonalImplementation({ hostContext, projectId: "finai-ledger", screenId, profile: selectedProfile, target });
       setStatus(res.ok ? (isEn ? "Personal profile (A) activated locally." : "Osebni profil (A) aktiviran lokalno.") : `Napaka: ${res.reason}`);
     } else if (mode === "B") {
-      res = imRef.current.applySystemImplementation({ hostContext, screenId, profile: selectedProfile, target });
+      res = imRef.current.applySystemImplementation({ hostContext, projectId: "finai-ledger", screenId, profile: selectedProfile, target });
       setStatus(res.ok ? (isEn ? "System profile (B) activated atomically." : "Sistemski profil (B) atomsko aktiviran.") : `Napaka: ${res.reason}`);
     } else {
-      res = imRef.current.prepareDevelopmentImplementation({
-        hostContext,
-        projectId: "finai-ledger",
-        baseCommit,
-        targetPath,
-        profile: selectedProfile,
-        writeTokenPresent: false,
-      });
-      setStatus(
-        res.ok
-          ? isEn
-            ? `Mode C bundle ready (SHA ${res.digest}). GitHub write: ${res.githubWriteStatus}.`
-            : `Paket C pripravljen (hash ${res.digest}). GitHub zapis: ${res.githubWriteStatus}.`
-          : `Napaka: ${res.reason}`
-      );
+      try {
+        res = await imRef.current.prepareDevelopmentImplementation({
+          hostContext,
+          projectId: "finai-ledger",
+          baseCommit,
+          targetPath,
+          profile: selectedProfile,
+          writeTokenPresent: false,
+        });
+        setStatus(
+          res.ok
+            ? isEn
+              ? `Mode C bundle ready (SHA-256 ${res.digest.slice(0, 12)}…). GitHub write: ${res.githubWriteStatus}.`
+              : `Paket C pripravljen (SHA-256 ${res.digest.slice(0, 12)}…). GitHub zapis: ${res.githubWriteStatus}.`
+            : `Napaka: ${res.reason}`
+        );
+      } catch (err) {
+        res = { ok: false, mode: "C", reason: err.message };
+        setStatus(`Napaka: ${err.message}`);
+      }
     }
     setLastResult(res);
     setTick((t) => t + 1);
@@ -125,11 +142,21 @@ export default function ImplementationCenter() {
         setStatus(isEn ? `Converted to mode ${targetMode} (no extra permissions granted).` : `Pretvorjeno v način ${targetMode} (brez dodatnih dovoljenj).`);
         setTick((t) => t + 1);
       }
+    } else {
+      setStatus(`Napaka: ${conv.reason}`);
     }
   };
 
   const handleRollback = (implId) => {
-    const res = imRef.current.rollbackImplementation({ hostContext, implementationId: implId });
+    const res = imRef.current.rollbackImplementation({
+      hostContext,
+      projectId: "finai-ledger",
+      target,
+      screenId,
+      mode: mode === "C" ? "A" : mode,
+      implementationId: implId,
+      expectedRevision: currentRevision,
+    });
     setStatus(res.ok ? (isEn ? "Rollback completed." : "Povrnitev uspešno izvedena.") : `Napaka: ${res.reason}`);
     setTick((t) => t + 1);
   };
@@ -214,6 +241,7 @@ export default function ImplementationCenter() {
               <strong>{compat.compatible ? (isEn ? "Compatible" : "Združljivo") : (isEn ? "Incompatible" : "Nezdružljivo")}</strong>
               {compat.screen && ` · ${compat.screen.sourceFile}`}
               {compat.affectedComponents.length > 0 && ` · Komponente: ${compat.affectedComponents.join(", ")}`}
+              {compat.errors.length > 0 && ` · ${compat.errors.join(" ")}`}
               {compat.warnings.length > 0 && ` · ${compat.warnings.join(" ")}`}
             </div>
           )}
@@ -231,8 +259,8 @@ export default function ImplementationCenter() {
 
           {lastResult?.mode === "C" && lastResult.ok && (
             <div className="uvd-alert-item warn" data-uvd-im-mode-c-info>
-              <div><strong>Branch:</strong> <code>{lastResult.suggestedBranch}</code> · <strong>Digest:</strong> <code>{lastResult.digest}</code></div>
-              <div><strong>GitHub write status:</strong> <code>{lastResult.githubWriteStatus}</code></div>
+              <div><strong>Branch:</strong> <code>{lastResult.suggestedBranch}</code> · <strong>{lastResult.digestAlgorithm}:</strong> <code>{lastResult.digest}</code></div>
+              <div><strong>baseCommit verification:</strong> <code>{lastResult.baseCommitVerification}</code> · <strong>GitHub write status:</strong> <code>{lastResult.githubWriteStatus}</code></div>
             </div>
           )}
         </div>
