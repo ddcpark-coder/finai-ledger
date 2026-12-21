@@ -1,0 +1,62 @@
+name: FinAI UVD V4.1 VD-SP04 Windows Studio Build
+on:
+  pull_request:
+    paths:
+      - "desktop/windows/uvd-studio/**"
+      - "desktop/windows/uvd/**"
+      - ".github/workflows/uvd-sp04-windows-build.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-uvd-windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Build static web UI export (/uvd and /uvd/designer)
+        run: |
+          npm install --no-audit --no-fund --package-lock=false
+          npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+      - name: Publish standalone FinAI.UvdStudio (win-x64, unsigned dev)
+        run: |
+          dotnet publish desktop/windows/uvd-studio/FinAI.UvdStudio.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -o dist/uvd-studio
+          Copy-Item -Path out -Destination dist/uvd-studio/wwwroot -Recurse -Force
+      - name: Ensure Inno Setup and build STANDARD + FULL OFFLINE installers
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc desktop/windows/uvd-studio/UvdStudio-Standard.iss
+          New-Item -ItemType Directory -Force -Path buildtools | Out-Null
+          Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/?linkid=2124701" -OutFile "buildtools\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
+          & $iscc desktop/windows/uvd-studio/UvdStudio-FullOffline.iss
+          Get-FileHash dist/uvd-installer/*.exe -Algorithm SHA256 | Format-Table -AutoSize
+      - name: Upload STANDARD unsigned installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: finai-uvd-studio-STANDARD-unsigned-win-x64
+          path: dist/uvd-installer/FinAI-UVD-Studio-STANDARD-win-x64-unsigned.exe
+          retention-days: 14
+      - name: Upload FULL OFFLINE unsigned installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: finai-uvd-studio-FULL-OFFLINE-unsigned-win-x64
+          path: dist/uvd-installer/FinAI-UVD-Studio-FULL-OFFLINE-win-x64-unsigned.exe
+          retention-days: 14
