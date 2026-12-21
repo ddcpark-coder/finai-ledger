@@ -629,6 +629,39 @@
       "formal_acceptance": "not_inferred",
       "agent": "OpenAI Codex",
       "claim": "released_in_issue"
+    },
+    {
+      "pr": 447,
+      "head": "43b744f427c3404d7bc02cc934e3e600ef789ce8",
+      "merge": "186df81ac3181304f868bea3747cdeffd0c1aa83",
+      "issue": 411,
+      "branch": "feature/sp0413-stock-sales",
+      "scope": "Windows 0.1.15 partial dispatch, invoices and settlement; synthetic PR-head QA only.",
+      "id": "DEV-PR-447",
+      "task_ids": [
+        "FIN-P13-P14"
+      ],
+      "evidence_ref": "TEST_REGISTRY.json#PR-447",
+      "status": "merged",
+      "formal_acceptance": "not_inferred",
+      "agent": "OpenAI Codex / ChatGPT integration"
+    },
+    {
+      "pr": 448,
+      "head": "0805d8f28d462e91833856a24ed7c155d4941042",
+      "merge": "58b9c8b3d8d4178f638d0530145b8a2323540c30",
+      "issue": 427,
+      "branch": "feature/sp061-field-controls",
+      "scope": "Licensed field controls, offline Academy and synthetic image QA; physical camera pending.",
+      "id": "DEV-PR-448",
+      "task_ids": [
+        "FIN-P15-P16",
+        "FIN-P17-P20"
+      ],
+      "evidence_ref": "TEST_REGISTRY.json#PR-448",
+      "status": "merged",
+      "formal_acceptance": "not_inferred",
+      "agent": "OpenAI Codex / ChatGPT integration"
     }
   ]
 }

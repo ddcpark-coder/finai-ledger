@@ -224,6 +224,31 @@
       "zip_sha256": "07585214218398a5e162132846610da5336f54dc89849f837021dc85ecf70532",
       "inner_sha256": "35a925b62e54bfc928efa3f22ea9bfb062afe19b98ace9ed82f620ca0e033faf",
       "status": "operator_review_only_not_installed"
+    },
+    {
+      "platform": "Windows",
+      "version": "0.1.15",
+      "pr": 447,
+      "head": "43b744f427c3404d7bc02cc934e3e600ef789ce8",
+      "merge": "186df81ac3181304f868bea3747cdeffd0c1aa83",
+      "run": 50759173530,
+      "artifact": "https://github.com/ddcpark-coder/finai-ledger/actions/runs/50759173530/artifacts/17420685920",
+      "zip_sha256": "715c3e54c6a0baf9209984427ff4fd18eef3991efb49c17bddbd62f9d3bfcc21",
+      "status": "PR_head_synthetic_QA_not_deployed",
+      "physical_device": "pending",
+      "signed": false
+    },
+    {
+      "platform": "WEB",
+      "version": "SP06.1–2",
+      "pr": 448,
+      "head": "0805d8f28d462e91833856a24ed7c155d4941042",
+      "merge": "58b9c8b3d8d4178f638d0530145b8a2323540c30",
+      "run": 50759846290,
+      "artifact": "https://github.com/ddcpark-coder/finai-ledger/actions/runs/50759846290/artifacts/17419943211",
+      "zip_sha256": "81b89197a84f241aef5dda49e9d7720226c2d7a222ddfd07a7acf80e1bc0872a",
+      "status": "PR_head_synthetic_QA_not_deployed",
+      "physical_device": "pending"
     }
   ]
 }
