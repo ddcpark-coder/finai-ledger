@@ -1,25 +1,34 @@
-// UVD V4.2 RC04 — Versioned configuration migrations (4.0.0 -> 4.1.0 -> 4.2.0).
+// UVD V4.2 RC04 (SEC18) — Strict SemVer configuration migrations (4.0.0 -> 4.1.0 -> 4.2.0).
+// Rejects invalid SemVer strings, downgrades, and unsupported major/minor jumps.
 // Preserves LayoutNode, design tokens, and backward compatibility with RC01/RC02/RC03 profiles.
+
+import { compareSemVer, parseSemVer } from "./adapterSdk.mjs";
 
 export const LATEST_CONFIG_VERSION = "4.2.0";
 
-function normalizeVersion(v) {
-  const s = String(v || "4.0.0").trim();
-  if (s.startsWith("4.2")) return "4.2.0";
-  if (s.startsWith("4.1")) return "4.1.0";
-  if (s.startsWith("4.0")) return "4.0.0";
-  return s;
-}
-
 export function migrateConfig(config, targetVersion = LATEST_CONFIG_VERSION) {
-  if (!config || typeof config !== "object") {
+  if (!config || typeof config !== "object" || Array.isArray(config)) {
     return { ok: false, reason: "INVALID_CONFIG" };
   }
+  const sourceStr = String(config.schemaVersion ?? "4.0.0").trim();
+  const parsedSource = parseSemVer(sourceStr);
+  const parsedTarget = parseSemVer(targetVersion);
+  if (!parsedSource || !parsedTarget) {
+    return { ok: false, reason: "INVALID_SEMVER" };
+  }
+  if (compareSemVer(parsedSource, parsedTarget) > 0) {
+    return { ok: false, reason: "DOWNGRADE_NOT_ALLOWED", from: sourceStr, to: targetVersion };
+  }
+
   const copy = JSON.parse(JSON.stringify(config));
   const steps = [];
-  let ver = normalizeVersion(copy.schemaVersion);
+  let ver = `${parsedSource.major}.${parsedSource.minor}.${parsedSource.patch}`;
 
-  if (ver === "4.0.0" && targetVersion !== "4.0.0") {
+  if (parsedSource.major !== 4 || parsedTarget.major !== 4) {
+    return { ok: false, reason: "UNSUPPORTED_MAJOR_VERSION", from: ver, to: targetVersion };
+  }
+
+  if (parsedSource.minor === 0 && parsedTarget.minor >= 1) {
     copy.density = copy.density ?? "comfortable";
     copy.tokens = copy.tokens && typeof copy.tokens === "object" ? copy.tokens : {};
     copy.schemaVersion = "4.1.0";
@@ -27,13 +36,18 @@ export function migrateConfig(config, targetVersion = LATEST_CONFIG_VERSION) {
     steps.push("4.0.0 -> 4.1.0: dodana density in tokens");
   }
 
-  if (ver === "4.1.0" && targetVersion === "4.2.0") {
+  if ((ver.startsWith("4.1.") || (parsedSource.minor === 1 && parsedTarget.minor === 2)) && parsedTarget.minor === 2) {
     copy.projectId = copy.projectId ?? "finai-ledger";
     copy.platform = copy.platform ?? "WEB";
     copy.compatibility = copy.compatibility ?? { minRuntime: "4.1.0", multiProjectSafe: true };
-    copy.schemaVersion = "4.2.0";
-    ver = "4.2.0";
-    steps.push("4.1.0 -> 4.2.0: dodani metapodatki projectId, platform in compatibility");
+    copy.schemaVersion = targetVersion;
+    ver = targetVersion;
+    steps.push(`4.1.x -> ${targetVersion}: dodani metapodatki projectId, platform in compatibility`);
+  }
+
+  if (parsedSource.minor === parsedTarget.minor && ver !== targetVersion) {
+    copy.schemaVersion = targetVersion;
+    ver = targetVersion;
   }
 
   if (ver !== targetVersion) {

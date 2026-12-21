@@ -1,13 +1,19 @@
-// UVD V4.2 RC04 — Universal Multi-Project Manager.
+// UVD V4.2 RC04 (SEC14–SEC18) — Universal Multi-Project Manager.
 // Supports registering synthetic projects, isolated project profiles, bundle export/import,
 // and independent per-project revision history + rollback.
-// NEVER accesses external repositories or real non-FinAI infrastructure.
+// NEVER overwrites reserved/existing IDs (especially finai-ledger).
 
-import { createUniversalProjectRegistry, RC04_SCHEMA_VERSION, SUPPORTED_PLATFORMS } from "./projectRegistry.mjs";
+import {
+  assertValidPlatforms,
+  assertValidProjectId,
+  createUniversalProjectRegistry,
+  RC04_SCHEMA_VERSION,
+  RESERVED_PROJECT_IDS,
+} from "./projectRegistry.mjs";
 import { migrateConfig } from "./configMigration.mjs";
 
 const PROJECTS_KEY = "finai:uvd:rc04:projects:v1";
-const histKey = (projectId) => `finai:uvd:rc04:history:${encodeURIComponent(String(projectId).trim())}`;
+const histKey = (projectId) => `finai:uvd:rc04:history:${encodeURIComponent(assertValidProjectId(projectId))}`;
 
 function createMemoryStorage() {
   const map = new Map();
@@ -24,7 +30,17 @@ export function createUniversalProjectManager({ storage = createMemoryStorage() 
     if (!raw) return [];
     try {
       const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed.filter((p) => p && p.synthetic === true) : [];
+      if (!Array.isArray(parsed)) return [];
+      const seen = new Set(RESERVED_PROJECT_IDS);
+      const safe = [];
+      for (const p of parsed) {
+        if (!p || p.synthetic !== true || typeof p.id !== "string") continue;
+        const cleanId = p.id.trim().toLowerCase();
+        if (seen.has(cleanId)) continue;
+        seen.add(cleanId);
+        safe.push(p);
+      }
+      return safe;
     } catch {
       return [];
     }
@@ -35,7 +51,13 @@ export function createUniversalProjectManager({ storage = createMemoryStorage() 
   }
 
   function loadHistory(projectId) {
-    const raw = storage.getItem(histKey(projectId));
+    let key;
+    try {
+      key = histKey(projectId);
+    } catch {
+      return [];
+    }
+    const raw = storage.getItem(key);
     if (!raw) return [];
     try {
       const parsed = JSON.parse(raw);
@@ -59,28 +81,36 @@ export function createUniversalProjectManager({ storage = createMemoryStorage() 
     getProject: (id) => getRegistry().get(id),
 
     registerSyntheticProject({ id, name, platforms = ["WEB"], adapterId = "adapter.synthetic.web.v1", configSchemaVersion = "4.2.0" }) {
-      const cleanId = String(id || "").trim().toLowerCase();
-      if (!/^[a-z0-9][a-z0-9-]{2,48}$/.test(cleanId)) {
-        return { ok: false, reason: "INVALID_PROJECT_ID" };
+      let cleanId;
+      try {
+        cleanId = assertValidProjectId(id);
+      } catch (err) {
+        return { ok: false, reason: "INVALID_PROJECT_ID", error: err.message };
+      }
+      if (RESERVED_PROJECT_IDS.includes(cleanId)) {
+        return { ok: false, reason: "RESERVED_PROJECT_ID" };
       }
       if (getRegistry().get(cleanId)) {
         return { ok: false, reason: "PROJECT_ALREADY_EXISTS" };
       }
-      const validPlatforms = [...new Set(platforms.filter((p) => SUPPORTED_PLATFORMS.includes(p)))];
-      if (validPlatforms.length === 0) {
-        return { ok: false, reason: "NO_VALID_PLATFORMS" };
+      let validPlatforms;
+      try {
+        validPlatforms = assertValidPlatforms(platforms);
+      } catch (err) {
+        return { ok: false, reason: "INVALID_PLATFORM", error: err.message };
       }
-      const project = {
+
+      const project = Object.freeze({
         id: cleanId,
         name: String(name || cleanId).trim().slice(0, 64),
         kind: "synthetic-sandbox",
         synthetic: true,
-        platforms: validPlatforms,
+        platforms: Object.freeze([...validPlatforms]),
         configSchemaVersion,
         adapterId,
         allowAutoDeploy: false,
         createdAt: new Date().toISOString(),
-      };
+      });
       const custom = loadCustom();
       custom.push(project);
       saveCustom(custom);
@@ -159,14 +189,13 @@ export function createUniversalProjectManager({ storage = createMemoryStorage() 
       if (parsed.project.synthetic !== true) {
         return { ok: false, reason: "SANDBOX_ONLY_IMPORT" };
       }
-      const reg = this.registerSyntheticProject({
+      return this.registerSyntheticProject({
         id: parsed.project.id,
         name: parsed.project.name,
         platforms: parsed.project.platforms,
         adapterId: parsed.project.adapterId,
         configSchemaVersion: parsed.project.configSchemaVersion,
       });
-      return reg;
     },
   });
 }
