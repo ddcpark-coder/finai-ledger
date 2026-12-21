@@ -37,10 +37,10 @@ final class SyntheticReceiptSync
         }
     }
 
-    // Only the three fixed QA references may be linked. Never infer identity
+    // Only the unit-compatible fixed QA references may be linked. Never infer identity
     // from quantities alone. A storage ACK cannot invoke this action.
     private const SAMPLES = [
-        1 => ['SYN-Q-20260048', [2,5]],
+        // Company 1 also uses square metres. This chain only accepts pieces.
         2 => ['SYN-Q-20262001', [1]],
         3 => ['SYN-Q-20263001', [2]],
     ];
@@ -56,6 +56,7 @@ final class SyntheticReceiptSync
                 foreach (['orders.read','orders.write','documents.write'] as $permission)
                     CompanyWorkflowAccess::requirePermission($company,$actor,$permission);
             } catch (\DomainException) { abort(403); }
+            abort_unless(isset(self::SAMPLES[$company]),409);
             [$reference,$quantities] = self::SAMPLES[$company];
             $ids = DB::table('delivery_notes as d')
                 ->join('sales_orders as s','s.id','=','d.sales_order_id')

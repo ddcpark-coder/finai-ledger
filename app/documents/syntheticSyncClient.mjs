@@ -68,7 +68,7 @@ export function createSyntheticSyncClient({
   latest(companyId){return request("GET",urlFor(base,companyId)+"/latest")},
   async linkDelivery(companyId,record,review,confirm){
    const doc=deliverySample(companyId);
-   if(record?.state!=="acknowledged"||record.companyId!==companyId||record.documentId!==doc.id||
+   if(doc.lines.some(line=>line.unit!=="kos")||record?.state!=="acknowledged"||record.companyId!==companyId||record.documentId!==doc.id||
       record.envelope?.companyId!==companyId||record.envelope?.documentId!==doc.id||
       !Number.isSafeInteger(record.serverVersion)||record.serverVersion!==record.expectedVersion+1||
       !/^[0-9a-f-]{36}$/i.test(record.clientEventId)||review?.reviewed!==true||

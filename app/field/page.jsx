@@ -554,7 +554,8 @@ export default function FieldDemo(){
     <button type="button" className="secondary" disabled={!syncEnabled||busy||!online||password.length<12||Boolean(queued)}
       onClick={retrieveEncrypted}>Ročno obnovi iz testnega API-ja</button>
    </div>
-   {syncEnabled&&queued?.state===SYNC_STATE.acknowledged&&<div>
+   {syncEnabled&&companyId===1&&queued?.state===SYNC_STATE.acknowledged&&<p>Povezava ni na voljo za mešane enote kos in m². Šifrirana hramba ostaja na voljo.</p>}
+   {syncEnabled&&companyId!==1&&queued?.state===SYNC_STATE.acknowledged&&<div>
     <p>Za povezavo z izdano QA dobavnico potrdi količine in vnesi geslo shranjenega dogodka. Potrebuješ omogočen terenski modul.</p>
     <button type="button" disabled={!reviewed||busy||!online||password.length<12} onClick={linkReviewed}>Preglej povezavo z izdano dobavnico</button>
    </div>}

@@ -107,16 +107,34 @@ final class SyntheticReceiptSyncTest extends TestCase
 
     public function test_reviewed_mobile_event_requires_licensed_chain_and_links_once(): void
     {
+        foreach ([
+            '2026_11_01_000002_create_accounting_core_tables.php',
+            '2026_11_02_000003_create_partners_tables.php',
+            '2026_11_02_000004_create_incoming_invoice_tables.php',
+            '2026_11_02_000006_create_issued_invoice_tables.php',
+            '2026_11_03_000010_create_document_delivery_tables.php',
+            '2026_11_03_000011_create_catalog_tables.php',
+            '2026_11_03_000012_create_crm_tables.php',
+            '2026_11_03_000013_create_quote_tables.php',
+            '2026_11_03_000014_create_sales_order_tables.php',
+            '2026_11_03_000015_create_procurement_tables.php',
+            '2026_12_01_000027_create_company_document_approval_policies.php',
+        ] as $migration) {
+            $this->artisan('migrate',['--path'=>'database/migrations/'.$migration,'--force'=>true])->run();
+        }
+        config(['sanctum.stateful'=>['localhost']]);
+        $this->withHeader('Origin','http://localhost');
         config()->set('finai.synthetic_receipt_sync_enabled',true);
         config()->set('finai.synthetic_commercial_chain_enabled',true);
         config()->set('finai.synthetic_field_licenses',['B04','B11','B05','D03']);
-        $a=$this->company('Synthetic field A');
+        $this->company('Synthetic mixed units');
+        $a=$this->company('Synthetic field B');
         $user=$this->member($a,'FieldOperator');
         $c=(int)$a->id;$u=(int)$user->id;
-        $uri=$this->uri($a);$link=$uri.'/delivery';
+        $uri=$this->uri($a,'SYNTH-DOB-2026-B001');$link=$uri.'/delivery';
         $settings="/api/companies/$c/demo/field-modules";
-        $this->actingAs($user)->withSession(['active_company_id'=>$c]);
-        $this->postJson($uri,$this->payload())->assertOk();
+        $this->actingAs($user,'web')->withSession(['active_company_id'=>$c]);
+        $this->postJson($uri,$this->payload(2,'SYNTH-DOB-2026-B001'))->assertOk();
         $this->getJson($link)->assertForbidden();
         $this->getJson($settings)->assertForbidden();
         $role=DB::table('company_user')->where('company_id',$c)->where('user_id',$u)->value('role_id');
@@ -139,9 +157,8 @@ final class SyntheticReceiptSyncTest extends TestCase
         $partner=DB::table('partners')->insertGetId(['company_id'=>$c,'name'=>'Synthetic issued invoice partner']);
         $chain=app(\App\Application\Documents\SyntheticCommercialDocumentChain::class);
         $date='2026-12-01';
-        $draft=$chain->createDraft($c,$u,'quote',$partner,'20260048',$date,$date,[
-            ['quantity'=>2,'unitCents'=>1100,'taxPermille'=>220],
-            ['quantity'=>5,'unitCents'=>900,'taxPermille'=>220],
+        $draft=$chain->createDraft($c,$u,'quote',$partner,'20262001',$date,$date,[
+            ['quantity'=>1,'unitCents'=>1100,'taxPermille'=>220],
         ]);
         foreach (['quote','sales_order','delivery_note'] as $kind) {
             if ($kind!=='quote') $draft=$chain->deriveDraft($c,$u,$kind,$draft['documentId'],$date);
@@ -162,7 +179,7 @@ final class SyntheticReceiptSyncTest extends TestCase
         $this->withSession(['active_company_id'=>$c])->postJson($link,$body)->assertOk()
             ->assertJsonPath('data.already_linked',false)->assertJsonPath('data.posted',false);
         $this->postJson($link,$body)->assertOk()->assertJsonPath('data.already_linked',true);
-        $this->postJson($uri,$this->payload(1,'SYNTH-DOB-2026-0048',1,'1069a8cb-93c6-4a6f-8a8c-5fb138f7a802'))->assertOk();
+        $this->postJson($uri,$this->payload(2,'SYNTH-DOB-2026-B001',1,'1069a8cb-93c6-4a6f-8a8c-5fb138f7a802'))->assertOk();
         $this->postJson($link,$body)->assertStatus(409);
         $this->postJson($settings,['enabled'=>[],'version'=>1])->assertOk();
         $this->getJson($link)->assertForbidden();
