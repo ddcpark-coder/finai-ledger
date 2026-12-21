@@ -66,6 +66,35 @@ export function createSyntheticSyncClient({
  return {
   status(companyId){return request("GET",urlFor(base,companyId))},
   latest(companyId){return request("GET",urlFor(base,companyId)+"/latest")},
+  async linkDelivery(companyId,record,review,confirm){
+   const doc=deliverySample(companyId);
+   if(record?.state!=="acknowledged"||record.companyId!==companyId||record.documentId!==doc.id||
+      record.envelope?.companyId!==companyId||record.envelope?.documentId!==doc.id||
+      !Number.isSafeInteger(record.serverVersion)||record.serverVersion!==record.expectedVersion+1||
+      !/^[0-9a-f-]{36}$/i.test(record.clientEventId)||review?.reviewed!==true||
+      review.companyId!==companyId||review.documentId!==doc.id||
+      JSON.stringify(review.quantities)!==JSON.stringify(doc.lines.map(line=>line.quantity)))
+    throw new Error("Manjka potrjena količina ali potrdilo hrambe.");
+   const path=urlFor(base,companyId)+"/delivery";
+   const expected={company_id:companyId,document_id:doc.id,client_event_id:record.clientEventId,
+    version:record.serverVersion,quantities:[...review.quantities]};
+   const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(record.envelope)));
+   expected.payload_sha256=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
+   const matches=data=>data.posted===false&&data.qualified===false&&
+    Object.entries(expected).every(([k,v])=>JSON.stringify(data[k])===JSON.stringify(v));
+   const preview=await request("GET",path);
+   if(!matches(preview)||preview.review_only!==true||!Number.isSafeInteger(preview.delivery_id)||
+      preview.delivery_id<=0||!/^SYN-DN-[0-9]+$/.test(preview.delivery_number)||
+      !/^[0-9a-f]{64}$/.test(preview.source_fingerprint))
+    throw new Error("Dobavnica se ne ujema z lokalnim pregledom.");
+   Object.assign(expected,{delivery_id:preview.delivery_id,delivery_number:preview.delivery_number,
+    source_fingerprint:preview.source_fingerprint});
+   if(await confirm(structuredClone(expected))!==true)return null;
+   const ack=await request("POST",path,{...expected,confirmed:true});
+   if(!matches(ack)||ack.delivery_linked!==true||ack.review_only!==false||typeof ack.already_linked!=="boolean")
+    throw new Error("Povezava ni potrjena. Preveri isti dogodek.");
+   return ack;
+  },
   upload(companyId,{eventId,expectedVersion,envelope}){
    if(typeof eventId!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(eventId)||
      !Number.isSafeInteger(expectedVersion)||expectedVersion>2147483646||

@@ -12,6 +12,35 @@ use Illuminate\Support\Facades\DB;
 
 final class SyntheticReceiptSyncController extends Controller
 {
+    private function activeActor(Request $request,int $companyId): int
+    {
+        abort_unless(app()->environment(['local','testing']),404);
+        \Illuminate\Support\Facades\Gate::authorize('company.access',$companyId);
+        abort_unless($request->hasSession() && (int)$request->session()->get('active_company_id')===$companyId,403);
+        return (int)$request->user()->id;
+    }
+
+    public function modules(Request $request,int $companyId,\App\Application\Modules\SyntheticFieldModules $modules): JsonResponse
+    {
+        $actor=$this->activeActor($request,$companyId);
+        $selection=null;
+        if ($request->isMethod('post')) {
+            abort_unless(count($request->all())===2,422);
+            $selection=$request->validate(['version'=>['required','integer','min:0'],
+                'enabled'=>['present','array','max:4'],'enabled.*'=>['string','size:3','distinct:strict']]);
+        }
+        return response()->json(['data'=>$modules->manage($companyId,$actor,$selection)])
+            ->header('Cache-Control','private, no-store');
+    }
+
+    public function delivery(Request $request,int $companyId,string $documentId,SyntheticReceiptSync $sync): JsonResponse
+    {
+        $actor=$this->activeActor($request,$companyId);
+        abort_if(strlen($request->getContent())>2048,413);
+        return response()->json(['data'=>$sync->reviewedDelivery($actor,$companyId,$documentId,
+            $request->isMethod('post')?$request->all():null)])->header('Cache-Control','private, no-store');
+    }
+
     public function show(Request $request, int $companyId, string $documentId,
         SyntheticReceiptSync $sync): JsonResponse
     {

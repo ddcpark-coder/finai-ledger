@@ -1,5 +1,8 @@
 # FinAI persistent development handoff
-Updated: 2026-12-18
+Updated: 2026-12-21
+
+## SP05.3 / del SP06.1 · Codex · #427 · feature/sp053-delivery-review
+Kandidat za lokalno povezovanje pregledanih dokazil. Glej [navodila za preizkus](SP05_3_FIELD_REVIEW.md). Po potrditvi hrambe preveri podjetje, pravice, izbor modulov, naročilo in dobavnico. Ločena potrditev ustvari eno revizijsko povezavo. Lokalna ciljna testa za izrez števk in potrditev povezave sta uspela 2/2. Fizična naprava in finančno knjiženje nista potrjena. Brez sprememb gostovanja. Formalno 9/20.
 
 ## Read before development
 Read this file, docs/MASTER_PLAN_V4.md, docs/FINAI_MODULE_CATALOG_V4.json, docs/SP03_ACCEPTANCE_EVIDENCE_20261215.md and GitHub issue #382. Inspect current branch HEAD, open PRs and CI before acting; this snapshot is not a substitute for live repository state.

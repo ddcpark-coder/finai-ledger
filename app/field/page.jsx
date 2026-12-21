@@ -147,6 +147,7 @@ export default function FieldDemo(){
  const [deviceReport,setDeviceReport]=useState(null);
  const [deviceBusy,setDeviceBusy]=useState(false);
  const [deviceNotice,setDeviceNotice]=useState("");
+ const [reviewed,setReviewed]=useState(null);
  const [queued,setQueued]=useState(null);
  const syncEnabled=syntheticSyncAvailable();
  const syncMetaKey=id=>"finai:synthetic-sync-test:company-"+id;
@@ -190,7 +191,7 @@ export default function FieldDemo(){
  },[companyId]);
  const changeCompany=value=>{
   if(busyRef.current)return;
-  setCompanyId(value);setSigner("Sintetični prejemnik");setSignature("");
+  setReviewed(null);setCompanyId(value);setSigner("Sintetični prejemnik");setSignature("");
   setConsent(false);setProof(null);setPrintable(null);setPassword("");setHasLocalCopy(false);setStatus("");
   setPdfBundle(null);setQueued(null);
   setSyncState("local-only");setSyncVersion(null);setSyncMessage("");
@@ -198,7 +199,7 @@ export default function FieldDemo(){
  const lockLocal=()=>{
   if(busyRef.current)return;
   setProof(null);setPrintable(null);setSignature("");setSigner("Sintetični prejemnik");
-  setConsent(false);setPassword("");setPdfBundle(null);setLockEpoch(x=>x+1);
+  setConsent(false);setPassword("");setPdfBundle(null);setReviewed(null);setLockEpoch(x=>x+1);
   setStatus("Lokalni pogled je zaklenjen. Shranjeno dokazilo odpri z geslom.");
  };
  const perform=async(fn)=>{
@@ -233,7 +234,7 @@ export default function FieldDemo(){
     throw new Error("Pred brisanjem kopije ročno odstrani dogodek iz vrste.");
    if(!window.confirm("Izbrišem samo lokalno šifrirano demo kopijo?"))return;
   await deleteEncryptedDemoProof(companyId,password);
-  setPassword("");setProof(null);setPrintable(null);setSignature("");setConsent(false);setPdfBundle(null);setLockEpoch(x=>x+1);
+  setPassword("");setProof(null);setPrintable(null);setSignature("");setConsent(false);setPdfBundle(null);setReviewed(null);setLockEpoch(x=>x+1);
   setHasLocalCopy(false);setStatus("Lokalna šifrirana kopija izbrisana.");
  });
  const queueProof=()=>perform(async()=>{
@@ -361,6 +362,23 @@ export default function FieldDemo(){
      setSyncMessage("Ročno potrjen sintetični dogodek. UUID in šifrirana ovojnica ostaneta v vrsti.");
    }
  });
+ const linkReviewed=()=>perform(async()=>{
+   if(!syncEnabled||!online||!reviewed)throw new Error("Najprej potrdi količine in preveri povezavo.");
+   const record=await readDemoOutbox(companyId);
+   if(!record||record.clientEventId!==queued?.clientEventId)throw new Error("Vrsta se je spremenila.");
+   const signed=await decryptDemoProof(record.envelope,companyId,password);
+   setPassword("");
+   const result=await createSyntheticSyncClient().linkDelivery(companyId,record,reviewed,async binding=>{
+     if(!window.confirm("Podjetje "+companyId+" · "+binding.document_id+" → "+binding.delivery_number+
+       "\nKoličine: "+binding.quantities.join(", ")+" · različica "+binding.version+
+       "\nDokazilo: "+signed.evidenceSha256+"\nPovežem pregledano dokazilo brez knjiženja?"))return false;
+     const current=await readDemoOutbox(companyId);
+     if(JSON.stringify(current)!==JSON.stringify(record))throw new Error("Vrsta se je med pregledom spremenila.");
+     return true;
+   });
+   setSyncMessage(result?(result.already_linked?"Že povezano z ":"Dokazilo povezano z ")+result.delivery_number+
+    ". Brez knjiženja ali pravne potrditve.":"Povezava preklicana.");
+ });
  const retrieveEncrypted=()=>perform(async()=>{
    if(!syncEnabled||password.length<12)throw new Error("Vnesi lokalno testno geslo.");
    if(await readDemoOutbox(companyId))
@@ -459,7 +477,7 @@ export default function FieldDemo(){
    <p><b>{document.id}</b> · {document.recipient}</p>
    <ul className="items">{document.lines.map((line,i)=>
     <li key={i}>{line.description}: {line.quantity} {line.unit}</li>)}</ul>
-   <DemoQuantityReview key={"ocr-"+companyId+"-"+lockEpoch} companyId={companyId}/>
+   <DemoQuantityReview key={"ocr-"+companyId+"-"+lockEpoch} onReview={setReviewed} busy={busy} companyId={companyId}/>
   </section>
   <section className="card">
    <h2>2. Prejemnik in podpis</h2>
@@ -536,6 +554,10 @@ export default function FieldDemo(){
     <button type="button" className="secondary" disabled={!syncEnabled||busy||!online||password.length<12||Boolean(queued)}
       onClick={retrieveEncrypted}>Ročno obnovi iz testnega API-ja</button>
    </div>
+   {syncEnabled&&queued?.state===SYNC_STATE.acknowledged&&<div>
+    <p>Za povezavo z izdano QA dobavnico potrdi količine in vnesi geslo shranjenega dogodka. Potrebuješ omogočen terenski modul.</p>
+    <button type="button" disabled={!reviewed||busy||!online||password.length<12} onClick={linkReviewed}>Preglej povezavo z izdano dobavnico</button>
+   </div>}
    {!syncEnabled&&<p className="small">Sinhronizacija je varnostno izključena.
      Na javnem predogledu se dokumenti nikamor ne pošiljajo.</p>}
    {syncMessage&&<p className="message" role="status">{syncMessage}</p>}

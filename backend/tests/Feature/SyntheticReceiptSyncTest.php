@@ -105,6 +105,71 @@ final class SyntheticReceiptSyncTest extends TestCase
         ];
     }
 
+    public function test_reviewed_mobile_event_requires_licensed_chain_and_links_once(): void
+    {
+        config()->set('finai.synthetic_receipt_sync_enabled',true);
+        config()->set('finai.synthetic_commercial_chain_enabled',true);
+        config()->set('finai.synthetic_field_licenses',['B04','B11','B05','D03']);
+        $a=$this->company('Synthetic field A');
+        $user=$this->member($a,'FieldOperator');
+        $c=(int)$a->id;$u=(int)$user->id;
+        $uri=$this->uri($a);$link=$uri.'/delivery';
+        $settings="/api/companies/$c/demo/field-modules";
+        $this->actingAs($user)->withSession(['active_company_id'=>$c]);
+        $this->postJson($uri,$this->payload())->assertOk();
+        $this->getJson($link)->assertForbidden();
+        $this->getJson($settings)->assertForbidden();
+        $role=DB::table('company_user')->where('company_id',$c)->where('user_id',$u)->value('role_id');
+        $grant=function(string $key) use ($role): void {
+            $id=DB::table('permissions')->where('key',$key)->value('id')
+                ?: DB::table('permissions')->insertGetId(['key'=>$key,'name'=>'Synthetic '.$key]);
+            DB::table('permission_role')->insert(['role_id'=>$role,'permission_id'=>$id]);
+        };
+        $grant('settings.manage');
+        $this->getJson($settings)->assertForbidden();
+        $user->forceFill(['two_factor_confirmed_at'=>now()])->save();
+        $this->postJson($settings,['enabled'=>['D03'],'version'=>0])->assertStatus(409);
+        $this->postJson($settings,['enabled'=>['S11'],'version'=>0])->assertForbidden();
+        $enabled=['B04','B11','B05','D03'];
+        $this->postJson($settings,['enabled'=>$enabled,'version'=>0])->assertOk()->assertJsonPath('data.version',1);
+        $this->postJson($settings,['enabled'=>[],'version'=>0])->assertStatus(409);
+        $this->getJson($link)->assertForbidden();
+        foreach (['orders.write','orders.read','orders.approve','quotes.read','quotes.write','quotes.approve'] as $key) $grant($key);
+        $this->getJson($link)->assertStatus(409);
+        $partner=DB::table('partners')->insertGetId(['company_id'=>$c,'name'=>'Synthetic issued invoice partner']);
+        $chain=app(\App\Application\Documents\SyntheticCommercialDocumentChain::class);
+        $date='2026-12-01';
+        $draft=$chain->createDraft($c,$u,'quote',$partner,'20260048',$date,$date,[
+            ['quantity'=>2,'unitCents'=>1100,'taxPermille'=>220],
+            ['quantity'=>5,'unitCents'=>900,'taxPermille'=>220],
+        ]);
+        foreach (['quote','sales_order','delivery_note'] as $kind) {
+            if ($kind!=='quote') $draft=$chain->deriveDraft($c,$u,$kind,$draft['documentId'],$date);
+            if ($draft['requiresApproval']) $chain->approve($c,$u,$kind,$draft['documentId'],$draft['snapshot']);
+            $chain->release($c,$u,$kind,$draft['documentId'],$draft['snapshot']);
+            if ($kind==='quote') $chain->simulateCustomerAcceptance($c,$u,$draft['documentId']);
+        }
+        $review=$this->getJson($link)->assertOk()->assertJsonPath('data.review_only',true)
+            ->assertJsonPath('data.delivery_id',$draft['documentId'])->json('data');
+        $body=array_intersect_key($review,array_flip(['company_id','document_id','version','client_event_id',
+            'payload_sha256','delivery_id','delivery_number','source_fingerprint','quantities']));
+        $this->postJson($link,$body)->assertStatus(422);
+        $body['confirmed']=true;
+        foreach (['quantities'=>[5,2],'version'=>2,'payload_sha256'=>str_repeat('a',64),'delivery_id'=>999,
+            'source_fingerprint'=>str_repeat('0',64)] as $key=>$value)
+            $this->postJson($link,[$key=>$value]+$body)->assertStatus(409);
+        $this->withSession(['active_company_id'=>99])->postJson($link,$body)->assertForbidden();
+        $this->withSession(['active_company_id'=>$c])->postJson($link,$body)->assertOk()
+            ->assertJsonPath('data.already_linked',false)->assertJsonPath('data.posted',false);
+        $this->postJson($link,$body)->assertOk()->assertJsonPath('data.already_linked',true);
+        $this->postJson($uri,$this->payload(1,'SYNTH-DOB-2026-0048',1,'1069a8cb-93c6-4a6f-8a8c-5fb138f7a802'))->assertOk();
+        $this->postJson($link,$body)->assertStatus(409);
+        $this->postJson($settings,['enabled'=>[],'version'=>1])->assertOk();
+        $this->getJson($link)->assertForbidden();
+        $this->assertSame(1,DB::table('audit_logs')->where('event_type','synthetic_receipt.delivery_linked')->count());
+        $this->assertDatabaseCount('delivery_notes',1);
+    }
+
     public function test_fail_closed_when_disabled_and_when_not_authenticated(): void
     {
         $a = $this->company('A');
