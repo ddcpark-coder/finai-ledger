@@ -79,7 +79,7 @@ function TabsContainer({ node, renderNode, depth }) {
 function RuntimeNode({ node, slots, lockedSlotIds, depth }) {
   if (!node || typeof node !== "object" || depth > MAX_RUNTIME_DEPTH) return null;
 
-  const slotKey = node.slotId || node.targetComponentId || node.id;
+  const slotKey = node.slotId || node.targetComponentId || node.props?.slotId || node.id;
   const isLocked = lockedSlotIds?.has(slotKey) || lockedSlotIds?.has(node.id);
   if (node.visible === false && !isLocked) return null;
 

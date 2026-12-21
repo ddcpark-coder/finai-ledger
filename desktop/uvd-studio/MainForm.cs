@@ -37,7 +37,7 @@ public sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "FinAI Universal Visual Designer V4.1 RC03 (razvojna nepodpisana izdaja)";
+        Text = "FinAI Universal Visual Designer V4.1 RC03.1 (razvojna nepodpisana izdaja)";
         Width = 1280;
         Height = 820;
         MinimumSize = new Size(920, 620);
@@ -151,38 +151,43 @@ public sealed class MainForm : Form
         });
         bar.Items.Add("Aktiviraj v FinAI (A)", null, (_, _) =>
         {
-            static string HexSeg(string s) => Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes(s.Trim())).ToLowerInvariant();
             var active = _profileStore.GetActive(_identity.TenantId, _identity.UserId);
-            const string screenId = "finai.windows.main_window";
-            var targetDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "e-integrator", "UvdStudio", "runtime",
-                $"c-{HexSeg(_identity.TenantId)}",
-                $"u-{HexSeg(_identity.UserId)}");
-            Directory.CreateDirectory(targetDir);
-            var runtimeJson = System.Text.Json.JsonSerializer.Serialize(new
+            var res = ProfileToWinFormsConverter.WriteAtomic(
+                _identity.TenantId,
+                _identity.UserId,
+                "finai.windows.main_window",
+                active.Name,
+                active.PayloadJson,
+                _darkTheme ? "dark" : "light",
+                mode: "A");
+            UpdateStatus(res.Ok
+                ? $"Profil '{active.Name}' aktiviran v FinAI (A · {res.ControlCount} kontrol · SHA256 {res.Sha256[..10]}…)."
+                : $"Aktivacija zavrnjena: {res.Error}");
+        });
+        bar.Items.Add("Objavi sistemski (B)", null, (_, _) =>
+        {
+            if (!_identity.Permissions.Contains("uvd.publish"))
             {
-                schemaVersion = "4.1.0-rc03.1",
-                mode = "A",
-                tenantId = _identity.TenantId,
-                userId = _identity.UserId,
-                screenId,
-                profileName = active.Name,
-                theme = _darkTheme ? "dark" : "light",
-                safeMode = false,
-                controls = new Dictionary<string, object>
-                {
-                    ["win.toolbar.brand"] = new { text = "e-integrator / FinAI", fontSize = 12f, fontStyle = "bold" },
-                    ["win.toolbar.secureOrders"] = new { visible = true, enabled = true },
-                },
-            });
-            var final = Path.Combine(targetDir, $"s-{HexSeg(screenId)}.json");
-            var backup = final + ".last-valid";
-            var tmp = final + ".tmp";
-            if (File.Exists(final)) File.Copy(final, backup, overwrite: true);
-            File.WriteAllText(tmp, runtimeJson, System.Text.Encoding.UTF8);
-            File.Move(tmp, final, overwrite: true);
-            UpdateStatus($"Profil '{active.Name}' aktiviran izolirano za FinAI Windows (Mode A).");
+                UpdateStatus("Zavrnjeno: manjka dovoljenje uvd.publish.");
+                return;
+            }
+            var active = _profileStore.GetActive(_identity.TenantId, _identity.UserId);
+            var res = ProfileToWinFormsConverter.WriteAtomic(
+                _identity.TenantId,
+                _identity.UserId,
+                "finai.windows.main_window",
+                active.Name,
+                active.PayloadJson,
+                _darkTheme ? "dark" : "light",
+                mode: "B");
+            UpdateStatus(res.Ok
+                ? $"Sistemski profil '{active.Name}' objavljen (B · {res.ControlCount} kontrol · SHA256 {res.Sha256[..10]}…)."
+                : $"Objava zavrnjena: {res.Error}");
+        });
+        bar.Items.Add("Povrni (A)", null, (_, _) =>
+        {
+            var ok = ProfileToWinFormsConverter.RollbackLastValid(_identity.TenantId, _identity.UserId, "finai.windows.main_window", mode: "A");
+            UpdateStatus(ok ? "Obnovljen zadnji veljavni osebni profil (A)." : "Ni predhodne varnostne kopije za povrnitev.");
         });
         Controls.Add(bar);
     }

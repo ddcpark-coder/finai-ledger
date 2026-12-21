@@ -102,7 +102,7 @@ export default function IssuedInvoicesWorkspace({context,companyId,supplierName,
  const hasMappedSlots=useMemo(()=>{
    const walk=n=>{
      if(!n||typeof n!=="object")return false;
-     const sid=n.slotId||n.targetComponentId||"";
+     const sid=n.slotId||n.targetComponentId||n.props?.slotId||n.id||"";
      if(sid.startsWith("issued."))return true;
      return Array.isArray(n.children)&&n.children.some(walk);
    };

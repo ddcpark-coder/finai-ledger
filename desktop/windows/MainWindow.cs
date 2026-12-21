@@ -141,6 +141,26 @@ internal sealed class MainWindow : Form
             ["win.layout.root"] = layout,
         };
         UvdRuntimeApplier.ApplySafe(this, brand, status, registeredControls);
+        try
+        {
+            var watchDir = UvdRuntimeApplier.GetWatchDirectory("demo-company-1", "local-desktop-user");
+            Directory.CreateDirectory(watchDir);
+            var watcher = new FileSystemWatcher(watchDir, "*.json")
+            {
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.CreationTime,
+                EnableRaisingEvents = true,
+            };
+            void Reload()
+            {
+                if (IsDisposed || !IsHandleCreated) return;
+                BeginInvoke(() => UvdRuntimeApplier.ApplySafe(this, brand, status, registeredControls));
+            }
+            watcher.Changed += (_, _) => Reload();
+            watcher.Created += (_, _) => Reload();
+            watcher.Renamed += (_, _) => Reload();
+            FormClosed += (_, _) => watcher.Dispose();
+        }
+        catch { /* Non-fatal: manual restart fallback still works. */ }
         Shown += async (_, _) => await InitializeAsync();
     }
 

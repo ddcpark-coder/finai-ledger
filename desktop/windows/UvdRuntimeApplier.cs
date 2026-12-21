@@ -159,47 +159,74 @@ internal static class UvdRuntimeApplier
         return string.Equals(digest, doc.ContentSha256.Trim(), StringComparison.OrdinalIgnoreCase);
     }
 
-    internal static UvdRuntimeDocument? LoadScopedDocument(string tenantId, string userId, string screenId)
+    internal static string GetSystemConfigPath(string tenantId, string screenId)
     {
+        var root = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "e-integrator", "UvdStudio", "system-distribution");
+        return Path.Combine(
+            root,
+            $"c-{EncodeSegment(tenantId)}",
+            $"s-{EncodeSegment(screenId)}.json");
+    }
+
+    internal static string GetWatchDirectory(string tenantId, string userId)
+    {
+        var root = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "e-integrator", "UvdStudio", "runtime",
+            $"c-{EncodeSegment(tenantId)}",
+            $"u-{EncodeSegment(userId)}");
+        return root;
+    }
+
+    private static UvdRuntimeDocument? ReadCandidate(string path, string tenantId, string userId, string screenId, bool isLegacy)
+    {
+        if (!File.Exists(path)) return null;
+        try
+        {
+            var info = new FileInfo(path);
+            if (info.Length <= 0 || info.Length > MaxConfigBytes) return null;
+            var json = File.ReadAllText(path, Encoding.UTF8);
+            var doc = JsonSerializer.Deserialize<UvdRuntimeDocument>(json, new JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true,
+            });
+            if (doc is null) return null;
+            if (!isLegacy)
+            {
+                if (!string.Equals(doc.TenantId, tenantId, StringComparison.Ordinal)) return null;
+                if (!string.Equals(doc.Mode, "B", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(doc.UserId, userId, StringComparison.Ordinal))
+                {
+                    return null;
+                }
+                if (!string.Equals(doc.ScreenId, screenId, StringComparison.Ordinal)) return null;
+            }
+            if (!VerifySha256IfPresent(doc, json)) return null;
+            return doc;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    internal static (UvdRuntimeDocument? SystemDoc, UvdRuntimeDocument? PersonalDoc) LoadScopedDocuments(string tenantId, string userId, string screenId)
+    {
+        var sysPrimary = GetSystemConfigPath(tenantId, screenId);
+        var sysDoc = ReadCandidate(sysPrimary, tenantId, userId, screenId, isLegacy: false)
+                     ?? ReadCandidate(sysPrimary + ".last-valid", tenantId, userId, screenId, isLegacy: false);
+
         var primary = GetScopedConfigPath(tenantId, userId, screenId);
-        var backup = primary + ".last-valid";
         var legacy = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "e-integrator", "UvdStudio", "runtime-windows.json");
+        var personalDoc = ReadCandidate(primary, tenantId, userId, screenId, isLegacy: false)
+                          ?? ReadCandidate(primary + ".last-valid", tenantId, userId, screenId, isLegacy: false)
+                          ?? ReadCandidate(legacy, tenantId, userId, screenId, isLegacy: true);
 
-        foreach (var candidate in new[] { primary, backup, legacy })
-        {
-            if (!File.Exists(candidate)) continue;
-            try
-            {
-                var info = new FileInfo(candidate);
-                if (info.Length <= 0 || info.Length > MaxConfigBytes) continue;
-                var json = File.ReadAllText(candidate, Encoding.UTF8);
-                var doc = JsonSerializer.Deserialize<UvdRuntimeDocument>(json, new JsonSerializerOptions
-                {
-                    PropertyNameCaseInsensitive = true,
-                });
-                if (doc is null) continue;
-                // Scoped identity validation for non-legacy files
-                if (candidate != legacy)
-                {
-                    if (!string.Equals(doc.TenantId, tenantId, StringComparison.Ordinal)) continue;
-                    if (!string.Equals(doc.Mode, "B", StringComparison.OrdinalIgnoreCase) &&
-                        !string.Equals(doc.UserId, userId, StringComparison.Ordinal))
-                    {
-                        continue;
-                    }
-                    if (!string.Equals(doc.ScreenId, screenId, StringComparison.Ordinal)) continue;
-                }
-                if (!VerifySha256IfPresent(doc, json)) continue;
-                return doc;
-            }
-            catch
-            {
-                // Continue to :last-valid recovery or built-in defaults.
-            }
-        }
-        return null;
+        return (sysDoc, personalDoc);
     }
 
     internal static void ApplySafe(
@@ -213,29 +240,50 @@ internal static class UvdRuntimeApplier
     {
         try
         {
-            var doc = LoadScopedDocument(tenantId, userId, screenId);
-            if (doc is null || doc.SafeMode == true) return;
+            var (sysDoc, personalDoc) = LoadScopedDocuments(tenantId, userId, screenId);
+            var activeDoc = personalDoc ?? sysDoc;
+            if (activeDoc is null || activeDoc.SafeMode == true) return;
 
             var dpiScale = Math.Clamp(window.DeviceDpi / 96f, 0.75f, 3.0f);
 
-            if (string.Equals(doc.Theme, "light", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(activeDoc.Theme, "light", StringComparison.OrdinalIgnoreCase))
             {
                 window.BackColor = Color.FromArgb(244, 247, 251);
                 window.ForeColor = Color.FromArgb(20, 32, 48);
             }
-
-            if (!string.IsNullOrWhiteSpace(doc.ProfileName))
+            else if (string.Equals(activeDoc.Theme, "dark", StringComparison.OrdinalIgnoreCase))
             {
-                statusLabel.Text = $"UVD {doc.Mode ?? "A"} · {doc.ProfileName}";
+                window.BackColor = Color.FromArgb(7, 17, 29);
+                window.ForeColor = Color.White;
             }
 
-            if (doc.Controls is null || registeredControls is null) return;
-
-            foreach (var (controlId, patch) in doc.Controls)
+            if (!string.IsNullOrWhiteSpace(activeDoc.ProfileName))
             {
-                if (!registeredControls.TryGetValue(controlId, out var control)) continue;
-                if (!IsAllowedControlType(control) || patch is null) continue;
-                ApplyControlPatch(control, controlId, patch, dpiScale);
+                statusLabel.Text = $"UVD {activeDoc.Mode ?? "A"} · {activeDoc.ProfileName}";
+            }
+
+            if (registeredControls is null) return;
+
+            // Layer 1: Apply Mode B system distribution first (authoritative base).
+            if (sysDoc?.Controls is not null)
+            {
+                foreach (var (controlId, patch) in sysDoc.Controls)
+                {
+                    if (!registeredControls.TryGetValue(controlId, out var control)) continue;
+                    if (!IsAllowedControlType(control) || patch is null) continue;
+                    ApplyControlPatch(control, controlId, patch, dpiScale);
+                }
+            }
+
+            // Layer 2: Apply Mode A personal overrides (cannot hide/disable locked security controls).
+            if (personalDoc?.Controls is not null)
+            {
+                foreach (var (controlId, patch) in personalDoc.Controls)
+                {
+                    if (!registeredControls.TryGetValue(controlId, out var control)) continue;
+                    if (!IsAllowedControlType(control) || patch is null) continue;
+                    ApplyControlPatch(control, controlId, patch, dpiScale);
+                }
             }
         }
         catch

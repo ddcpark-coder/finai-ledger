@@ -27,8 +27,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Run targeted RC03 Implementation Engine unit tests
-        run: node --test tests/uvd/uvd-rc03.test.mjs
+      - name: Run targeted RC03.1 Implementation Engine and two-profile integration tests
+        run: node --test tests/uvd/uvd-rc03.test.mjs tests/uvd/uvd-rc03-1-integration.test.mjs
       - name: Install app dependencies and Playwright Chromium
         run: |
           npm install --no-audit --no-fund --package-lock=false

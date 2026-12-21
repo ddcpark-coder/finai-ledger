@@ -411,7 +411,7 @@ export function createImplementationEngine({
       const stableSet = new Set(screen?.stableComponentIds ?? []);
       for (const node of allNodes) {
         if (node.id) affectedComponents.push(node.id);
-        const mappedId = node.slotId || node.targetComponentId;
+        const mappedId = node.slotId || node.targetComponentId || node.props?.slotId || (stableSet.has(node.id) ? node.id : null);
         if (mappedId && screen) {
           if (stableSet.has(mappedId)) mappedComponents.push(mappedId);
           else {
