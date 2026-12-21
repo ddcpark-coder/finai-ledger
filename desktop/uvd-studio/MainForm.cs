@@ -19,12 +19,15 @@ public sealed class MainForm : Form
     private readonly ToolStripStatusLabel _statusLabel = new("Pripravljeno (offline, sintetični podatki)");
     private readonly ToolStripStatusLabel _dpiLabel = new("DPI: 96 (100 %)");
     private readonly EncryptedConfigStore _store = new();
+    private readonly ProfileStore _profileStore = new();
+    private readonly ToolStripComboBox _profileCombo = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
     private readonly UvdHostIdentity _identity;
     private readonly UvdWebView2Bridge _bridge;
 
     private bool _darkTheme = true;
     private string _locale = "sl";
     private int _currentRevision;
+    private string _activeProfileId = "prof-default";
 
     private readonly Panel _nativeCanvas = new() { Dock = DockStyle.Fill, BackColor = Color.FromArgb(13, 27, 43) };
     private readonly Label _sampleFormLabel = new() { Text = "Obrazec (demo)", AutoSize = false, ForeColor = Color.White };
@@ -34,7 +37,7 @@ public sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "FinAI Universal Visual Designer V4.1 (VD-SP04 · razvojna nepodpisana izdaja)";
+        Text = "FinAI Universal Visual Designer V4.1 RC02 (razvojna nepodpisana izdaja)";
         Width = 1280;
         Height = 820;
         MinimumSize = new Size(920, 620);
@@ -57,6 +60,7 @@ public sealed class MainForm : Form
             identity: _identity);
 
         BuildMenuAndToolbar();
+        BuildProfileManagerToolbar();
         BuildTabs();
 
         _statusStrip.Items.Add(_statusLabel);
@@ -66,10 +70,106 @@ public sealed class MainForm : Form
         Controls.Add(_tabs);
         Controls.Add(_statusStrip);
 
+        RefreshProfileCombo();
         UpdateDpiIndicator();
         DpiChanged += (_, _) => UpdateDpiIndicator();
         Load += async (_, _) => await InitializeOfflineWebViewAsync();
         ApplyTheme();
+    }
+
+    private void BuildProfileManagerToolbar()
+    {
+        var bar = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden };
+        bar.Items.Add(new ToolStripLabel("Profil:"));
+        _profileCombo.SelectedIndexChanged += (_, _) =>
+        {
+            if (_profileCombo.SelectedItem is ProfileComboItem item)
+                _activeProfileId = item.Id;
+        };
+        bar.Items.Add(_profileCombo);
+        bar.Items.Add("Nov", null, (_, _) =>
+        {
+            var created = _profileStore.CreateProfile(_identity.TenantId, _identity.UserId, $"Profil {DateTime.Now:HH:mm:ss}", "{\"schemaVersion\":\"4.1.0\",\"theme\":\"dark\",\"locale\":\"sl\"}");
+            _activeProfileId = created.Id;
+            RefreshProfileCombo();
+            UpdateStatus($"Ustvarjen profil: {created.Name}");
+        });
+        bar.Items.Add("Podvoji", null, (_, _) =>
+        {
+            var dup = _profileStore.DuplicateProfile(_identity.TenantId, _identity.UserId, _activeProfileId);
+            if (dup is not null)
+            {
+                _activeProfileId = dup.Id;
+                RefreshProfileCombo();
+                UpdateStatus($"Podvojen profil: {dup.Name}");
+            }
+        });
+        bar.Items.Add("Privzeti", null, (_, _) =>
+        {
+            if (_profileStore.SetDefault(_identity.TenantId, _identity.UserId, _activeProfileId))
+            {
+                RefreshProfileCombo();
+                UpdateStatus("Privzeti profil nastavljen.");
+            }
+        });
+        bar.Items.Add("Izbriši", null, (_, _) =>
+        {
+            if (_profileStore.DeleteProfile(_identity.TenantId, _identity.UserId, _activeProfileId))
+            {
+                _activeProfileId = _profileStore.GetActive(_identity.TenantId, _identity.UserId).Id;
+                RefreshProfileCombo();
+                UpdateStatus("Profil izbrisan.");
+            }
+            else
+            {
+                UpdateStatus("Zadnjega profila ni mogoče izbrisati.");
+            }
+        });
+        bar.Items.Add(new ToolStripSeparator());
+        bar.Items.Add("Izvozi .uvdprofile", null, (_, _) =>
+        {
+            using var dlg = new SaveFileDialog { Filter = "UVD Profile (*.uvdprofile)|*.uvdprofile", FileName = "finai-layout.uvdprofile" };
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            _profileStore.ExportProfileFile(_identity.TenantId, _activeProfileId, dlg.FileName);
+            UpdateStatus("Profil izvožen v .uvdprofile.");
+        });
+        bar.Items.Add("Uvozi .uvdprofile", null, (_, _) =>
+        {
+            using var dlg = new OpenFileDialog { Filter = "UVD Profile (*.uvdprofile;*.json)|*.uvdprofile;*.json" };
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            var res = _profileStore.ImportProfileFile(_identity.TenantId, _identity.UserId, dlg.FileName);
+            if (res.Ok && res.Entry is not null)
+            {
+                _activeProfileId = res.Entry.Id;
+                RefreshProfileCombo();
+                UpdateStatus($"Uvožen profil: {res.Entry.Name}");
+            }
+            else
+            {
+                UpdateStatus($"Uvoz zavrnjen: {res.Error}");
+            }
+        });
+        Controls.Add(bar);
+    }
+
+    private sealed record ProfileComboItem(string Id, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
+    private void RefreshProfileCombo()
+    {
+        _profileCombo.Items.Clear();
+        var list = _profileStore.ListProfiles(_identity.TenantId, _identity.UserId);
+        foreach (var p in list)
+        {
+            var label = $"{(p.IsDefault ? "★ " : "")}{p.Name} (rev.{p.Revision})";
+            var item = new ProfileComboItem(p.Id, label);
+            _profileCombo.Items.Add(item);
+            if (p.Id == _activeProfileId) _profileCombo.SelectedItem = item;
+        }
+        if (_profileCombo.SelectedIndex < 0 && _profileCombo.Items.Count > 0)
+            _profileCombo.SelectedIndex = 0;
     }
 
     private void BuildMenuAndToolbar()

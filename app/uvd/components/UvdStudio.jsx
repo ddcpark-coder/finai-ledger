@@ -39,6 +39,9 @@ import { STYLE_CLASSES } from "../core/tokens.mjs";
 import { t } from "../core/i18n.mjs";
 import WidgetRenderer from "./WidgetRenderer";
 import WidgetErrorBoundary from "./WidgetErrorBoundary";
+import ProfileManagerBar from "./ProfileManagerBar";
+import { createProfileManager } from "../pm/profileManager.mjs";
+import { createVerifiedHostContext } from "../sp02/profiles.mjs";
 
 function buildNodeInlineStyle(styleObj, gridStyle) {
   const inline = { ...(gridStyle ?? {}) };
@@ -66,8 +69,29 @@ export default function UvdStudio() {
   const adapter = useMemo(() => createMockDataAdapter(), []);
   const defaultWorkspace = useMemo(() => createDefaultWorkspace(), []);
   const storageKey = useMemo(() => storageKeyForScope(defaultWorkspace.scope), [defaultWorkspace.scope]);
+  const hostContext = useMemo(
+    () =>
+      createVerifiedHostContext({
+        tenantId: defaultWorkspace.scope.companyId || "demo-company-1",
+        userId: "demo-user",
+        role: "designer",
+        permissions: ["uvd.read", "uvd.customize", "uvd.publish", "uvd.rollback", "uvd.audit.read"],
+      }),
+    [defaultWorkspace.scope.companyId]
+  );
+  const pmManagerRef = useRef(null);
+  if (!pmManagerRef.current) {
+    pmManagerRef.current = createProfileManager({
+      storage: typeof window !== "undefined" ? window.localStorage : undefined,
+      registries,
+    });
+  }
 
   const [history, setHistory] = useState(() => createHistory(defaultWorkspace));
+  const [activeProfile, setActiveProfile] = useState(null);
+  const [isDirty, setIsDirty] = useState(false);
+  const [autoSave, setAutoSave] = useState(false);
+  const [pmTick, setPmTick] = useState(0);
   const [selectedId, setSelectedId] = useState("widget-invoices");
   const [selectedEmptyCell, setSelectedEmptyCell] = useState(null); // { containerId, x, y }
   const [viewport, setViewport] = useState("desktop");
@@ -91,15 +115,24 @@ export default function UvdStudio() {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
+    // Recreate manager bound to browser localStorage on client mount.
+    pmManagerRef.current = createProfileManager({ storage: window.localStorage, registries });
     const loaded = loadWorkspace(window.localStorage, storageKey, registries, defaultWorkspace);
-    setHistory(createHistory(loaded.config));
-    if (loaded.recovered) {
-      setStatusMessage(t(loaded.config.locale || "sl", "status.recovered"));
+    const active = pmManagerRef.current.getActiveProfile({ hostContext });
+    setActiveProfile(active);
+    if (loaded.status === "loaded" || loaded.recovered) {
+      setHistory(createHistory(loaded.config));
+      if (loaded.recovered) setStatusMessage(t(loaded.config.locale || "sl", "status.recovered"));
+    } else if (active?.payload?.layout) {
+      setHistory(createHistory(active.payload.layout));
     }
-  }, [storageKey, registries, defaultWorkspace]);
+    setIsDirty(false);
+    setPmTick((tick) => tick + 1);
+  }, [storageKey, registries, defaultWorkspace, hostContext]);
 
   const commit = (nextConfig, message = "") => {
     setHistory((prev) => pushHistory(prev, nextConfig));
+    setIsDirty(true);
     if (message) setStatusMessage(message);
   };
 
@@ -114,8 +147,46 @@ export default function UvdStudio() {
   const handleSave = () => {
     if (typeof window === "undefined") return;
     const res = saveWorkspace(window.localStorage, storageKey, config, registries);
+    if (res.saved && activeProfile && pmManagerRef.current) {
+      const pmRes = pmManagerRef.current.saveProfile({
+        hostContext,
+        profileId: activeProfile.id,
+        layout: config,
+        expectedRevision: activeProfile.revision,
+        note: "Ročno shranjeno iz orodne vrstice",
+      });
+      if (pmRes.ok) {
+        setActiveProfile(pmRes.profile);
+        setIsDirty(false);
+        setPmTick((tick) => tick + 1);
+      }
+    }
     setStatusMessage(res.saved ? t(locale, "status.saved") : t(locale, "status.validationError"));
   };
+
+  const handleSwitchProfile = (profileId) => {
+    if (!pmManagerRef.current) return;
+    const nextProf = pmManagerRef.current.setActiveProfile({ hostContext, profileId });
+    setActiveProfile(nextProf);
+    if (nextProf?.payload?.layout) {
+      setHistory(createHistory(nextProf.payload.layout));
+      if (typeof window !== "undefined") {
+        saveWorkspace(window.localStorage, storageKey, nextProf.payload.layout, registries);
+      }
+    }
+    setIsDirty(false);
+    setPmTick((tick) => tick + 1);
+    setStatusMessage(locale === "en" ? `Switched to profile '${nextProf.name}'.` : `Preklopljeno na profil '${nextProf.name}'.`);
+  };
+
+  useEffect(() => {
+    if (!autoSave || !isDirty || !activeProfile || typeof window === "undefined") return;
+    const timer = setTimeout(() => {
+      handleSave();
+    }, 4000);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoSave, isDirty, config, activeProfile]);
 
   const handleReset = () => {
     if (typeof window === "undefined") return;
@@ -324,6 +395,20 @@ export default function UvdStudio() {
         </div>
 
         <div className="uvd-controls">
+          <ProfileManagerBar
+            manager={pmManagerRef.current}
+            hostContext={hostContext}
+            activeProfile={activeProfile}
+            isDirty={isDirty}
+            locale={locale}
+            autoSave={autoSave}
+            refreshSignal={pmTick}
+            onToggleAutoSave={setAutoSave}
+            onSwitchProfile={handleSwitchProfile}
+            onSaveCurrent={handleSave}
+            onProfilesChanged={() => setPmTick((tick) => tick + 1)}
+            onNotify={setStatusMessage}
+          />
           <div className="uvd-control-group">
             <span>{t(locale, "toolbar.grid")}:</span>
             <label htmlFor="uvd-cols">{t(locale, "toolbar.cols")}</label>
