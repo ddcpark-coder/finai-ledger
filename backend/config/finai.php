@@ -11,6 +11,8 @@ return [
     // Test-only internal encrypted samples; no controller or public route.
     'synthetic_document_vault_enabled' => (bool) env('FINAI_SYNTHETIC_VAULT_ENABLED', false),
     // Disabled by default AND forbidden outside local/testing, even if misconfigured.
+    // Local QA pilot, no tenant entitlement by default.
+    'synthetic_field_licenses' => env('FINAI_SYNTHETIC_FIELD_PILOT', false) ? ['B04','B11','B05','D03'] : [],
     'synthetic_receipt_sync_enabled' => (bool) env('FINAI_SYNTHETIC_RECEIPT_SYNC_ENABLED', false),
     // NEXT32: Windows ACK signing is also disabled by default; NEVER production.
     'synthetic_windows_ack_enabled' => (bool) env('FINAI_SYNTHETIC_WINDOWS_ACK_ENABLED', false),

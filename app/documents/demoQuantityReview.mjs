@@ -36,3 +36,18 @@ export function approveQuantities(proposal,companyId,confirmed){
   throw new Error("Predlog ni potrjen ali se razlikuje od dobavnice.");
  return {...expected,reviewed:true};
 }
+
+// Input must be a tight crop of the synthetic 3-digit test slip. Keep no file,
+// photo metadata or colour pixels after recognition. Reject low contrast.
+export function quantityPixels(rgba){
+ if(!(rgba instanceof Uint8ClampedArray)||rgba.length!==48*24*4)
+  throw new Error("Napačna velikost slike.");
+ const gray=Array.from({length:48*24},(_,i)=>{
+  const k=i*4;
+  if(rgba[k+3]!==255)throw new Error("Prosojna slika ni dovoljena.");
+  return (rgba[k]*299+rgba[k+1]*587+rgba[k+2]*114)/1000;
+ });
+ const lo=Math.min(...gray),hi=Math.max(...gray);
+ if(hi-lo<100)throw new Error("Premalo kontrasta za prepoznavo.");
+ return Array.from({length:24},(_,y)=>gray.slice(y*48,y*48+48).map(x=>x<(lo+hi)/2?"1":"0").join(""));
+}

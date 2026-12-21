@@ -107,3 +107,50 @@ test("a retry needs the original event, revision and ciphertext even across asyn
   await assert.rejects(send(),/Potrditev/);
  }
 });
+
+test("reviewed event links only after matching tenant, revision, document, OCR, explicit approval and distinct ACK",async()=>{
+ const sample={...env,companyId:2,documentId:"SYNTH-DOB-2026-B001"};
+ const record={companyId:2,documentId:sample.documentId,envelope:sample,state:"acknowledged",expectedVersion:0,
+  serverVersion:1,clientEventId:"1069a8cb-93c6-4a6f-8a8c-5fb138f7a801"};
+ const review={companyId:2,documentId:sample.documentId,quantities:[1],reviewed:true};
+ const binding={company_id:2,document_id:sample.documentId,client_event_id:record.clientEventId,version:1,
+  payload_sha256:createHash("sha256").update(JSON.stringify(sample)).digest("hex"),delivery_id:8,delivery_number:"SYN-DN-2",
+  source_fingerprint:"b".repeat(64),quantities:[1],posted:false,qualified:false,demo_only:true,real_sync_enabled:false};
+ let posts=0,alterView={},alterAck={};
+ const client=createSyntheticSyncClient({origin,base,cookie:()=>"XSRF-TOKEN=ok",fetcher:async(url,init)=>{
+  if(url.endsWith("csrf-cookie"))return {ok:true};
+  assert.ok(url.endsWith("/"+sample.documentId+"/delivery"));
+  const write=init.method==="POST";
+  if(write){
+   posts++;
+   const body=JSON.parse(init.body);
+   assert.equal(body.confirmed,true);
+   assert.equal(body.source_fingerprint,binding.source_fingerprint);
+   assert.equal(body.envelope,undefined);
+   assert.equal(body.signer,undefined);
+   assert.equal(init.headers["X-XSRF-TOKEN"],"ok");
+  }
+  return {ok:true,json:async()=>({data:{...binding,review_only:!write,
+   ...(write?{delivery_linked:true,already_linked:false,...alterAck}:alterView)}})};
+ }});
+ for(const change of [{state:"matched"},{companyId:1},{serverVersion:2}])
+  await assert.rejects(client.linkDelivery(2,{...record,...change},review,()=>true));
+ await assert.rejects(client.linkDelivery(2,record,{...review,quantities:[1,5]},()=>true));
+ assert.equal(await client.linkDelivery(2,record,review,()=>false),null);
+ for(alterView of [{version:3},{quantities:[2]},{payload_sha256:"0".repeat(64)}])
+  await assert.rejects(client.linkDelivery(2,record,review,()=>true));
+ assert.equal(posts,0);
+ alterView={};
+ assert.equal((await client.linkDelivery(2,record,review,()=>true)).delivery_id,8);
+ for(alterAck of [{delivery_linked:false},{posted:true},{source_fingerprint:"0".repeat(64)},{delivery_id:7}])
+  await assert.rejects(client.linkDelivery(2,record,review,()=>true));
+});
+test("synthetic cropped quantity pixels reject transparent, blank and invalid input",async()=>{
+ const {quantityPixels,readQuantity}=await import("../app/documents/demoQuantityReview.mjs");
+ const {scans}=await import("../app/documents/demoQuantityScans.mjs");
+ const bytes=new Uint8ClampedArray([...scans[1][1].join("")].flatMap(b=>b==="1"?[2,3,4,255]:[234,235,236,255]));
+ assert.equal(readQuantity(quantityPixels(bytes)),5);
+ bytes[3]=0;assert.throws(()=>quantityPixels(bytes));
+ assert.throws(()=>quantityPixels(bytes.fill(255)));
+ assert.throws(()=>quantityPixels(bytes.slice(4)));
+});

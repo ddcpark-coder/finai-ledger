@@ -37,6 +37,72 @@ final class SyntheticReceiptSync
         }
     }
 
+    // Only the unit-compatible fixed QA references may be linked. Never infer identity
+    // from quantities alone. A storage ACK cannot invoke this action.
+    private const SAMPLES = [
+        // Company 1 also uses square metres. This chain only accepts pieces.
+        2 => ['SYN-Q-20262001', [1]],
+        3 => ['SYN-Q-20263001', [2]],
+    ];
+
+    public function reviewedDelivery(int $actor, int $company, string $document, ?array $input): array
+    {
+        return DB::transaction(function () use ($actor,$company,$document,$input) {
+            $this->authorize($actor,$company,$document,write:true);
+            abort_unless(config('finai.synthetic_commercial_chain_enabled',false),404);
+            abort_unless(DB::table('companies')->where('id',$company)->where('active',true)->lockForUpdate()->first(),403);
+            app(\App\Application\Modules\SyntheticFieldModules::class)->requireDelivery($company);
+            try {
+                foreach (['orders.read','orders.write','documents.write'] as $permission)
+                    CompanyWorkflowAccess::requirePermission($company,$actor,$permission);
+            } catch (\DomainException) { abort(403); }
+            abort_unless(isset(self::SAMPLES[$company]),409);
+            [$reference,$quantities] = self::SAMPLES[$company];
+            $ids = DB::table('delivery_notes as d')
+                ->join('sales_orders as s','s.id','=','d.sales_order_id')
+                ->join('quotes as q','q.id','=','s.quote_id')
+                ->where('d.company_id',$company)->where('s.company_id',$company)->where('q.company_id',$company)
+                ->where('q.number',$reference)->where('d.status','synthetic_released')->limit(2)->pluck('d.id');
+            abort_unless(count($ids)===1,409);
+            $delivery=(int)$ids[0];
+            try {
+                $note=app(SyntheticCommercialDocumentChain::class)->screenEvidence($company,$actor,$delivery)['document'];
+            } catch (\DomainException) { abort(409); }
+            abort_unless($note['quantities']===$quantities,409);
+            $row=DB::table('synthetic_receipt_sync_events')->where('company_id',$company)
+                ->where('user_id',$actor)->where('document_id',$document)->orderByDesc('version')->lockForUpdate()->first();
+            abort_unless($row,409);
+            $raw=Crypt::decryptString($row->encrypted_envelope);
+            $sealed=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
+            abort_unless(hash_equals($row->payload_sha256,hash('sha256',$raw))
+                && $sealed['format']==='finai-mobile-synthetic-vault-v1'
+                && $sealed['companyId']===$company && $sealed['documentId']===$document,409);
+            $binding=['company_id'=>$company,'document_id'=>$document,'client_event_id'=>$row->client_event_id,
+                'version'=>(int)$row->version,'payload_sha256'=>$row->payload_sha256,'delivery_id'=>$delivery,
+                'delivery_number'=>$note['number'],'source_fingerprint'=>$note['sourceFingerprint'],'quantities'=>$quantities];
+            $flags=['demo_only'=>true,'real_sync_enabled'=>false,'posted'=>false,'qualified'=>false];
+            if ($input===null) return $binding+$flags+['review_only'=>true];
+            abort_unless(($input['confirmed']??null)===true && count($input)===count($binding)+1,422);
+            foreach ($binding as $field=>$value) abort_unless(($input[$field]??null)===$value,409);
+            $event='synthetic_receipt.delivery_linked';
+            $links=DB::table('audit_logs')->where('company_id',$company)->where('event_type',$event)
+                ->where('entity_type','delivery_note')->where(function ($q) use ($delivery,$document) {
+                    $q->where('entity_id',(string)$delivery)->orWhere('metadata->document_id',$document);
+                })->limit(2)->get();
+            if ($links->isNotEmpty()) {
+                $prior=$links->first();
+                abort_unless(count($links)===1 && (int)$prior->actor_user_id===$actor && (int)$prior->entity_id===$delivery,409);
+                $previous=json_decode($prior->metadata,true,16,JSON_THROW_ON_ERROR);
+                foreach ($binding as $field=>$value) abort_unless(($previous[$field]??null)===$value,409);
+            } else {
+                DB::table('audit_logs')->insert(['company_id'=>$company,'actor_user_id'=>$actor,'event_type'=>$event,
+                    'entity_type'=>'delivery_note','entity_id'=>(string)$delivery,
+                    'metadata'=>json_encode($binding,JSON_THROW_ON_ERROR),'created_at'=>now()]);
+            }
+            return $binding+$flags+['review_only'=>false,'delivery_linked'=>true,'already_linked'=>$links->isNotEmpty()];
+        });
+    }
+
     public function status(int $userId, int $companyId, string $documentId): array
     {
         $this->authorize($userId, $companyId, $documentId);
