@@ -26,6 +26,19 @@ function csrfToken(cookie){
  const field=String(cookie??"").split("; ").find(item=>item.startsWith("XSRF-TOKEN="));
  return field?decodeURIComponent(field.slice("XSRF-TOKEN=".length)):null;
 }
+export function fieldSelection(state,chosen){
+ const missing=new Set();
+ for(const id of chosen){
+  if(!state.licensed.includes(id))missing.add(id);
+  for(const dependency of state.requires[id]??[])if(!chosen.includes(dependency))missing.add(dependency);
+ }
+ return [...missing].sort();
+}
+const fieldIds=["B04","B05","B11","D03"];
+function validList(items){
+ return Array.isArray(items)&&items.every(id=>fieldIds.includes(id))&&new Set(items).size===items.length;
+}
+function validVersion(n){return Number.isSafeInteger(n)&&n>=0;}
 export function createSyntheticSyncClient({
  base=SYNC_DEMO_API_BASE,origin=typeof location==="undefined"?"":location.origin,
  fetcher=globalThis.fetch,cookie=()=>typeof document==="undefined"?"":document.cookie
@@ -66,6 +79,19 @@ export function createSyntheticSyncClient({
  return {
   status(companyId){return request("GET",urlFor(base,companyId))},
   latest(companyId){return request("GET",urlFor(base,companyId)+"/latest")},
+  async fieldModules(companyId,selection=null){
+   deliverySample(companyId);
+   if(selection&&(!validVersion(selection.version)||!validList(selection.enabled)))
+    throw new Error("Neveljaven izbor modulov.");
+   const body=selection?{version:selection.version,enabled:[...selection.enabled].sort()}:undefined;
+   const response=await request(body?"POST":"GET",base.replace(/\/$/,"")+"/companies/"+companyId+"/demo/field-modules",body);
+   if(response.company_id!==companyId||!validVersion(response.version)||!validList(response.enabled)||
+      !validList(response.licensed)||!fieldIds.every(id=>validList(response.requires?.[id]))||
+      (body&&(response.enabled.join()!==body.enabled.join()||
+        ![body.version,body.version+1].includes(response.version))))
+    throw new Error("Strežnik ni potrdil pričakovanega izbora za to podjetje.");
+   return response;
+  },
   async linkDelivery(companyId,record,review,confirm){
    const doc=deliverySample(companyId);
    if(doc.lines.some(line=>line.unit!=="kos")||record?.state!=="acknowledged"||record.companyId!==companyId||record.documentId!==doc.id||

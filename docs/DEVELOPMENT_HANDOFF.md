@@ -1,6 +1,10 @@
 # FinAI persistent development handoff
 Updated: 2026-12-21
 
+## SP06.1–2 · Codex · #427 · feature/sp061-field-controls
+
+Terenski skrbniški izbor štirih modulov v lokalnem okolju ter tri ravni pomoči brez povezave. [Navodila](SP05_3_FIELD_REVIEW.md). Ciljni test odjemalca PASS. Brskalniški preizkus uporablja sintetični PNG, fizična kamera ostaja odprta. Brez vklopa na strežniku.
+
 ## SP05.3 / del SP06.1 · Codex · #427 · feature/sp053-delivery-review
 Kandidat za lokalno povezovanje pregledanih dokazil. Glej [navodila za preizkus](SP05_3_FIELD_REVIEW.md). Po potrditvi hrambe preveri podjetje, pravice, izbor modulov, naročilo in dobavnico. Ločena potrditev ustvari eno revizijsko povezavo. Lokalna ciljna testa za izrez števk in potrditev povezave sta uspela 2/2. Fizična naprava in finančno knjiženje nista potrjena. Brez sprememb gostovanja. Formalno 9/20.
 

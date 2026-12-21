@@ -30,6 +30,30 @@ test("field app shell works without network after first visit and isolates synth
  await expect(page.getByRole("button",{name:"Shrani šifrirano"})).toBeDisabled();
  const review=page.locator("details").filter({hasText:"Preveri količine s prepoznavo"});
  await review.locator("summary").click();
+ const guide=page.locator("details").filter({hasText:"FinAI Academy · pomoč pri dobavi"});
+ await guide.locator("summary").click();
+ await guide.getByRole("button",{name:"Napredno",exact:true}).click();
+ await expect(guide.getByText(/Vsak dogodek ima UUID/)).toBeVisible();
+ const capture=review.locator('input[type="file"]').first();
+ async function raster(blank){
+  const png=await review.locator('svg').first().evaluate((svg,blank)=>{
+   const canvas=document.createElement("canvas");
+   canvas.width=480;canvas.height=240;
+   const ctx=canvas.getContext("2d");
+   ctx.fillStyle="white";ctx.fillRect(0,0,480,240);
+   if(!blank){
+    ctx.scale(10,10);ctx.fillStyle="black";
+    ctx.fill(new Path2D(svg.querySelector("path").getAttribute("d")));
+   }
+   return canvas.toDataURL("image/png").split(",")[1];
+  },blank);
+  return {name:"synthetic.png",mimeType:"image/png",buffer:Buffer.from(png,"base64")};
+ }
+ await capture.setInputFiles(await raster(true));
+ await expect(review.getByText(/Zajem zavrnjen/)).toBeVisible();
+ await expect(review.getByRole("button",{name:"Preberi količine"})).toHaveCount(0);
+ await capture.setInputFiles(await raster(false));
+ await expect(review.getByText(/Slika preverjena/)).toBeVisible();
  await review.getByRole("button",{name:"Preberi količine"}).click();
  await expect(review.getByText("Predlog · 2 kos")).toBeVisible();
  await review.getByText("Zavrni predlog").click();

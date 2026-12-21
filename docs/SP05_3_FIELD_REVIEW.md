@@ -17,3 +17,9 @@ V obstoječem prodajnem toku pripravi sintetično ponudbo za testnega partnerja.
 Po potrjeni hrambi vnesi lokalno frazo in izberi Preglej povezavo z izdano dobavnico. Preveri številko, količine in revizijo. Potrdi samo ujemanje. Potrebna so dovoljenja documents.write, orders.read in orders.write. Enaka ponovitev vrne prvotno povezavo. Zamenjan dokument, druga revizija ali drug uporabnik ne morejo prepisati obstoječe povezave. Ob konfliktu preveri zgodovino. Popravljanje že povezane dobavnice ostaja odprto.
 
 Povezava v revizijski evidenci ne potrjuje podpisa, identitete ali prejema blaga. Strežnik ne prejme lokalne fraze. Samodejnega knjiženja, izdaje računa ali spremembe zaloge ni. Fizični Android, drugi brskalnik, širši OCR in poslovno knjiženje ostajajo ločene naloge.
+
+## Pomoč in nastavitve za terensko delo
+
+Na strani /field/ odpri FinAI Academy. Izberi Osnovno za naslednji korak, Običajno za prenos na drugo napravo ali Napredno za preverjanje potrdil. Pomoč je na voljo tudi po prvem uspešnem predpomnjenju brez povezave. Ob zavrnjenem izrezu vnesi ustrezno sliko ali obnovi testni vzorec. Količine ponovno preglej in potrdi.
+
+Samo v zgoraj opisanem lokalnem okolju odpri Terenski moduli in preberi nastavitve. Za povezovanje dobavnice vključi partnerje in dokumente, nato prodajo in terensko delo. Preveri številko podjetja ter potrdi shranjevanje. Za izklop uporabi obraten vrstni red. Ob sočasni spremembi ponovno naloži izbor in preveri razlike. Vsaka dejanska sprememba se zabeleži. Skrbnik z izborom ne more razširiti licence.
