@@ -1,10 +1,32 @@
-// VD-SP02 hierarchical configuration profiles (system -> tenant -> role -> user),
-// trusted external locks, tenant isolation, and host-enforced permission checks.
-// SECURITY: never trust locks or permissions embedded inside user-editable config.
+// VD-SP02 hardened hierarchical configuration profiles (system -> tenant -> role -> user),
+// trusted external locks, strict deny-by-default permissions, verified identity,
+// tenant isolation, and final merged config validation.
 
 import { cloneConfig, findNodeById } from "../core/defaults.mjs";
+import { createDefaultRegistries } from "../core/registries.mjs";
+import { validateLayoutConfig } from "../core/validator.mjs";
 
 export const PROFILE_LAYERS = Object.freeze(["system", "tenant", "role", "user"]);
+const LAYER_RANK = Object.freeze({ system: 0, tenant: 1, role: 2, user: 3 });
+
+export function assertVerifiedHostContext(hostContext, requiredPermission = null) {
+  if (!hostContext || typeof hostContext !== "object") {
+    throw new Error("UNVERIFIED_HOST_CONTEXT: Manjka hostContext.");
+  }
+  if (hostContext.verified !== true) {
+    throw new Error("UNVERIFIED_HOST_CONTEXT: Identiteta ni preverjena (verified !== true).");
+  }
+  for (const field of ["tenantId", "userId", "role"]) {
+    if (typeof hostContext[field] !== "string" || hostContext[field].trim().length === 0) {
+      throw new Error(`UNVERIFIED_HOST_CONTEXT: Manjka preverjeno polje '${field}'.`);
+    }
+  }
+  const perms = new Set(Array.isArray(hostContext.permissions) ? hostContext.permissions : []);
+  if (requiredPermission && !perms.has(requiredPermission)) {
+    throw new Error(`PERMISSION_DENIED: Manjka dovoljenje '${requiredPermission}'.`);
+  }
+  return perms;
+}
 
 export function createTrustedLockRegistry(initialLocks = []) {
   const locks = new Map();
@@ -18,10 +40,16 @@ export function createTrustedLockRegistry(initialLocks = []) {
     }));
   }
   return Object.freeze({
-    isLocked(nodeId, property = "*") {
+    isLockedForLayer(nodeId, property = "*", actingLayer = "user") {
       const entry = locks.get(nodeId);
       if (!entry) return false;
-      return entry.lockedProperties.includes("*") || entry.lockedProperties.includes(property);
+      const propLocked = entry.lockedProperties.includes("*") || entry.lockedProperties.includes(property);
+      if (!propLocked) return false;
+      // Higher-authority locks (lower rank number) cannot be overridden by lower layers.
+      return LAYER_RANK[actingLayer] > LAYER_RANK[entry.sourceLayer];
+    },
+    isLocked(nodeId, property = "*") {
+      return this.isLockedForLayer(nodeId, property, "user");
     },
     get(nodeId) {
       return locks.get(nodeId) ?? null;
@@ -41,7 +69,6 @@ function applyNodeOverride(targetConfig, override, trustedLocks, violations, lay
   const node = findNodeById(targetConfig.root, override.nodeId);
   if (!node) return;
 
-  const isLowerTrustLayer = layerName === "role" || layerName === "user";
   const fields = isPlainObject(override.set) ? override.set : {};
 
   for (const [key, value] of Object.entries(fields)) {
@@ -56,13 +83,13 @@ function applyNodeOverride(targetConfig, override, trustedLocks, violations, lay
       continue;
     }
 
-    if (isLowerTrustLayer && trustedLocks.isLocked(override.nodeId, key)) {
+    if (trustedLocks.isLockedForLayer(override.nodeId, key, layerName)) {
       violations.push({
         code: "TRUSTED_LOCK_VIOLATION",
         layer: layerName,
         nodeId: override.nodeId,
         field: key,
-        message: `Vozlišče '${override.nodeId}' (${key}) je zaklenjeno z zaupanja vrednim zaklepom.`,
+        message: `Vozlišče '${override.nodeId}' (${key}) je zaklenjeno z zaupanja vrednim zaklepom višjega sloja.`,
       });
       continue;
     }
@@ -82,13 +109,12 @@ export function resolveProfileHierarchy({
   userProfile = null,
   trustedLocks = createTrustedLockRegistry(),
   hostContext = null,
+  registries = null,
 }) {
-  if (!hostContext || typeof hostContext.tenantId !== "string" || !hostContext.tenantId) {
-    throw new Error("Manjka zaupanja vreden hostContext.tenantId.");
-  }
-
-  const allowedPermissions = new Set(Array.isArray(hostContext.permissions) ? hostContext.permissions : []);
-  const canCustomize = allowedPermissions.size === 0 || allowedPermissions.has("uvd.customize");
+  // Strictly require verified tenantId, userId, and role. Deny-by-default permissions.
+  const allowedPermissions = assertVerifiedHostContext(hostContext);
+  const canCustomize = allowedPermissions.has("uvd.customize");
+  const effectiveRegistries = registries ?? createDefaultRegistries();
 
   const resolved = cloneConfig(systemConfig);
   resolved.scope = {
@@ -100,7 +126,7 @@ export function resolveProfileHierarchy({
 
   if (tenantProfile) {
     if (tenantProfile.tenantId !== hostContext.tenantId) {
-      throw new Error(`Kršitev izolacije podjetij: profil pripada '${tenantProfile.tenantId}', aktivno podjetje je '${hostContext.tenantId}'.`);
+      throw new Error(`TENANT_ISOLATION_VIOLATION: profil pripada '${tenantProfile.tenantId}', aktivno podjetje je '${hostContext.tenantId}'.`);
     }
     if (tenantProfile.theme) resolved.theme = tenantProfile.theme;
     if (tenantProfile.locale) resolved.locale = tenantProfile.locale;
@@ -115,10 +141,10 @@ export function resolveProfileHierarchy({
 
   if (roleProfile) {
     if (roleProfile.tenantId && roleProfile.tenantId !== hostContext.tenantId) {
-      throw new Error("Kršitev izolacije podjetij v vlogovnem profilu.");
+      throw new Error("TENANT_ISOLATION_VIOLATION: kršitev izolacije podjetij v vlogovnem profilu.");
     }
-    if (roleProfile.role && hostContext.role && roleProfile.role !== hostContext.role) {
-      throw new Error(`Vlogovni profil '${roleProfile.role}' ne ustreza vlogi uporabnika '${hostContext.role}'.`);
+    if (roleProfile.role && roleProfile.role !== hostContext.role) {
+      throw new Error(`ROLE_MISMATCH: vlogovni profil '${roleProfile.role}' ne ustreza vlogi '${hostContext.role}'.`);
     }
     if (roleProfile.density) resolved.density = roleProfile.density;
     for (const ov of roleProfile.overrides ?? []) {
@@ -129,16 +155,16 @@ export function resolveProfileHierarchy({
 
   if (userProfile) {
     if (userProfile.tenantId && userProfile.tenantId !== hostContext.tenantId) {
-      throw new Error("Kršitev izolacije podjetij v uporabniškem profilu.");
+      throw new Error("TENANT_ISOLATION_VIOLATION: kršitev izolacije podjetij v uporabniškem profilu.");
     }
-    if (hostContext.userId && userProfile.userId && userProfile.userId !== hostContext.userId) {
-      throw new Error("Uporabniški profil ne pripada aktivnemu uporabniku.");
+    if (userProfile.userId && userProfile.userId !== hostContext.userId) {
+      throw new Error("USER_MISMATCH: uporabniški profil ne pripada aktivnemu uporabniku.");
     }
     if (!canCustomize) {
       violations.push({
         code: "PERMISSION_DENIED",
         layer: "user",
-        message: "Uporabnik nima pravice 'uvd.customize' za uporabniške prilagoditve.",
+        message: "Deny-by-default: uporabnik nima pravice 'uvd.customize'.",
       });
     } else {
       if (userProfile.theme) resolved.theme = userProfile.theme;
@@ -151,8 +177,13 @@ export function resolveProfileHierarchy({
     }
   }
 
+  // Validate final merged configuration (fail closed if invalid).
+  const validation = validateLayoutConfig(resolved, effectiveRegistries);
+
   return {
-    config: resolved,
+    config: validation.valid ? resolved : cloneConfig(systemConfig),
+    valid: validation.valid,
+    validation,
     appliedLayers,
     violations,
     trustedLocks: trustedLocks.list(),

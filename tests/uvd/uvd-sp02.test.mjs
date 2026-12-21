@@ -11,22 +11,54 @@ import { createAuditLog } from "../../app/uvd/sp02/auditLog.mjs";
 import { lintLayoutConfig } from "../../app/uvd/sp02/designLinter.mjs";
 import { createSyntheticAdapters } from "../../app/uvd/sp02/syntheticAdapters.mjs";
 
-test("hierarchical profile merge (system -> tenant -> role -> user), trusted locks, and tenant isolation", () => {
+function makeMemoryStorage() {
+  const map = new Map();
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k),
+  };
+}
+
+const VERIFIED_ADMIN = {
+  verified: true,
+  tenantId: "company-10",
+  userId: "user-42",
+  role: "accountant",
+  permissions: ["uvd.read", "uvd.customize", "uvd.publish", "uvd.rollback", "uvd.audit.read"],
+};
+
+test("hardened profiles: verified identity, deny-by-default permissions, layer-ranked locks, merged validation", () => {
   const systemConfig = createDefaultWorkspace();
   const trustedLocks = createTrustedLockRegistry([
     { nodeId: "widget-alerts", lockedProperties: ["label", "style"], reason: "Obvezno sistemsko opozorilo", sourceLayer: "system" },
   ]);
 
-  const hostContext = {
-    tenantId: "company-10",
-    userId: "user-42",
-    role: "accountant",
-    permissions: ["uvd.customize"],
-  };
+  // Unverified context must fail closed
+  assert.throws(() =>
+    resolveProfileHierarchy({
+      systemConfig,
+      hostContext: { tenantId: "company-10", userId: "user-42", role: "accountant", verified: false },
+    })
+  );
 
+  // Empty permissions = DENY by default
+  const emptyPerms = resolveProfileHierarchy({
+    systemConfig,
+    userProfile: { tenantId: "company-10", userId: "user-42", locale: "en" },
+    hostContext: { ...VERIFIED_ADMIN, permissions: [] },
+  });
+  assert.ok(emptyPerms.violations.some((v) => v.code === "PERMISSION_DENIED"));
+  assert.equal(emptyPerms.config.locale, "sl");
+
+  // System lock blocks BOTH tenant AND user overrides
   const res = resolveProfileHierarchy({
     systemConfig,
-    tenantProfile: { tenantId: "company-10", theme: "light" },
+    tenantProfile: {
+      tenantId: "company-10",
+      theme: "light",
+      overrides: [{ nodeId: "widget-alerts", set: { label: "Tenant Override Attempt" } }],
+    },
     roleProfile: {
       tenantId: "company-10",
       role: "accountant",
@@ -38,14 +70,15 @@ test("hierarchical profile merge (system -> tenant -> role -> user), trusted loc
       userId: "user-42",
       locale: "en",
       overrides: [
-        { nodeId: "widget-alerts", set: { label: "Poskus prepisa" } }, // blocked by trusted lock!
-        { nodeId: "widget-kpi-1", set: { label: "My Revenue" } }, // allowed
+        { nodeId: "widget-alerts", set: { label: "User Override Attempt" } },
+        { nodeId: "widget-kpi-1", set: { label: "My Revenue" } },
       ],
     },
     trustedLocks,
-    hostContext,
+    hostContext: VERIFIED_ADMIN,
   });
 
+  assert.equal(res.valid, true);
   assert.deepEqual(res.appliedLayers, ["system", "tenant", "role", "user"]);
   assert.equal(res.config.theme, "light");
   assert.equal(res.config.density, "compact");
@@ -53,25 +86,29 @@ test("hierarchical profile merge (system -> tenant -> role -> user), trusted loc
   assert.equal(findNodeById(res.config.root, "widget-invoices").props.limit, 25);
   assert.equal(findNodeById(res.config.root, "widget-kpi-1").label, "My Revenue");
   assert.equal(findNodeById(res.config.root, "widget-alerts").label, "Opozorila");
-  assert.ok(res.violations.some((v) => v.code === "TRUSTED_LOCK_VIOLATION"));
+  assert.equal(res.violations.filter((v) => v.code === "TRUSTED_LOCK_VIOLATION").length, 2);
 
-  // Tenant isolation must throw on mismatch
+  // Invalid merged config falls back to safe systemConfig
+  const badMerged = resolveProfileHierarchy({
+    systemConfig,
+    userProfile: {
+      tenantId: "company-10",
+      userId: "user-42",
+      overrides: [{ nodeId: "widget-kpi-1", set: { dataSourceId: "unknown.source" } }],
+    },
+    hostContext: VERIFIED_ADMIN,
+  });
+  assert.equal(badMerged.valid, false);
+  assert.equal(findNodeById(badMerged.config.root, "widget-kpi-1").dataSourceId, "finai.demo.kpi.summary");
+
+  // Tenant isolation must throw
   assert.throws(() =>
     resolveProfileHierarchy({
       systemConfig,
       tenantProfile: { tenantId: "other-company" },
-      hostContext,
+      hostContext: VERIFIED_ADMIN,
     })
   );
-
-  // Missing permission denies user overrides without crashing
-  const denied = resolveProfileHierarchy({
-    systemConfig,
-    userProfile: { tenantId: "company-10", userId: "user-42", locale: "en" },
-    hostContext: { ...hostContext, permissions: ["uvd.read"] },
-  });
-  assert.ok(denied.violations.some((v) => v.code === "PERMISSION_DENIED"));
-  assert.equal(denied.config.locale, "sl");
 });
 
 test("safe declarative conditional display rules without eval", () => {
@@ -108,53 +145,82 @@ test("safe import/export, UTF-8 limits, and invalid JSON rejection", () => {
   assert.equal(importLayoutJson(exported.json, registries, { maxPayloadBytes: 50 }).ok, false);
 });
 
-test("version history, optimistic concurrency control, diff, publish, and rollback", () => {
+test("hardened versioning: mandatory OCC, immutable snapshots, draft/published separation, persistent adapter, auth", () => {
   const registries = createDefaultRegistries();
-  const store = createVersionStore();
+  const storage = makeMemoryStorage();
+  const store = createVersionStore({ storage, namespace: "test:hist" });
   const v1Cfg = createDefaultWorkspace();
   const v2Cfg = updateGridDimensions(v1Cfg, 4, 3);
 
-  const r1 = store.saveRevision({ tenantId: "c1", config: v1Cfg, registries, expectedRevision: 0, author: "ana", note: "init" });
+  // Missing expectedRevision rejected (mandatory OCC)
+  const missingOcc = store.saveRevision({ tenantId: "company-10", config: v1Cfg, registries, hostContext: VERIFIED_ADMIN });
+  assert.equal(missingOcc.ok, false);
+  assert.equal(missingOcc.reason, "EXPECTED_REVISION_REQUIRED");
+
+  const r1 = store.saveRevision({ tenantId: "company-10", config: v1Cfg, registries, expectedRevision: 0, note: "init", hostContext: VERIFIED_ADMIN });
   assert.equal(r1.ok, true);
   assert.equal(r1.revision, 1);
 
-  // Stale expectedRevision rejected
-  const conflict = store.saveRevision({ tenantId: "c1", config: v2Cfg, registries, expectedRevision: 0, author: "bor" });
+  // Stored snapshot MUST be frozen (immutable)
+  const snap = store.getSnapshot("company-10", 1);
+  assert.equal(Object.isFrozen(snap), true);
+  assert.equal(Object.isFrozen(snap.config), true);
+  assert.throws(() => { snap.config.title = "TAMPERED"; });
+
+  // Unauthorized publish rejected
+  assert.throws(() =>
+    store.publish({ tenantId: "company-10", revision: 1, hostContext: { ...VERIFIED_ADMIN, permissions: ["uvd.read"] } })
+  );
+
+  // Publish revision 1
+  const pub1 = store.publish({ tenantId: "company-10", revision: 1, hostContext: VERIFIED_ADMIN });
+  assert.equal(pub1.ok, true);
+
+  // Save draft revision 2 -> MUST NOT change publishedRevision!
+  const r2 = store.saveRevision({ tenantId: "company-10", config: v2Cfg, registries, expectedRevision: 1, note: "draft 4x3", hostContext: VERIFIED_ADMIN });
+  assert.equal(r2.ok, true);
+  const state = store.getState("company-10");
+  assert.equal(state.lastValidDraftRevision, 2);
+  assert.equal(state.publishedRevision, 1);
+
+  // Persistence survives fresh store instance
+  const reloadedStore = createVersionStore({ storage, namespace: "test:hist" });
+  const reloadedState = reloadedStore.getState("company-10");
+  assert.equal(reloadedState.publishedRevision, 1);
+  assert.equal(reloadedState.lastValidDraftRevision, 2);
+
+  // Rollback modes
+  const rbPub = reloadedStore.rollback({ tenantId: "company-10", mode: "published", hostContext: VERIFIED_ADMIN });
+  assert.equal(rbPub.config.root.gridConfig.cols, 3);
+  const rbDraft = reloadedStore.rollback({ tenantId: "company-10", mode: "draft", hostContext: VERIFIED_ADMIN });
+  assert.equal(rbDraft.config.root.gridConfig.cols, 4);
+
+  // Stale OCC conflict rejected
+  const conflict = reloadedStore.saveRevision({ tenantId: "company-10", config: v2Cfg, registries, expectedRevision: 1, hostContext: VERIFIED_ADMIN });
   assert.equal(conflict.ok, false);
   assert.equal(conflict.reason, "REVISION_CONFLICT");
 
-  const r2 = store.saveRevision({ tenantId: "c1", config: v2Cfg, registries, expectedRevision: 1, author: "bor", note: "4x3" });
-  assert.equal(r2.ok, true);
-  assert.equal(r2.revision, 2);
-
   const diff = diffConfigs(v1Cfg, v2Cfg);
   assert.ok(diff.some((d) => d.path === "$.root.gridConfig.cols" && d.before === 3 && d.after === 4));
-
-  const pub = store.publish({ tenantId: "c1", revision: 2 });
-  assert.equal(pub.ok, true);
-  assert.equal(pub.publishedRevision, 2);
-
-  const rb = store.rollback({ tenantId: "c1", targetRevision: 1 });
-  assert.equal(rb.ok, true);
-  assert.equal(rb.config.root.gridConfig.cols, 3);
 });
 
-test("tenant-scoped audit log redacts sensitive keys and isolates tenants", () => {
+test("hardened audit log enforces authorization, tenant isolation, and secret redaction", () => {
   const audit = createAuditLog();
   audit.record({
-    tenantId: "t1",
+    tenantId: "company-10",
     actor: "ana",
     action: "uvd.publish",
     targetId: "root-grid",
     revision: 2,
     details: { reason: "ok", apiKey: "super-secret" },
   });
-  audit.record({ tenantId: "t2", actor: "eva", action: "uvd.save" });
+  audit.record({ tenantId: "company-99", actor: "eva", action: "uvd.save" });
 
-  const t1Logs = audit.query({ tenantId: "t1" });
+  const t1Logs = audit.query({ tenantId: "company-10", hostContext: VERIFIED_ADMIN });
   assert.equal(t1Logs.length, 1);
   assert.equal(t1Logs[0].details.apiKey, "[REDACTED]");
-  assert.equal(audit.count("t2"), 1);
+  assert.throws(() => audit.query({ tenantId: "company-99", hostContext: VERIFIED_ADMIN }));
+  assert.throws(() => audit.query({ tenantId: "company-10", hostContext: { ...VERIFIED_ADMIN, permissions: [] } }));
 });
 
 test("design linter detects missing labels, zero contrast, empty containers, and large limits", () => {

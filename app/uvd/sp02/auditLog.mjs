@@ -1,4 +1,7 @@
-// VD-SP02 tenant-scoped append-only audit log with redaction of secret-like keys.
+// VD-SP02 hardened tenant-scoped append-only audit log with secret redaction
+// and host authorization checks for querying.
+
+import { assertVerifiedHostContext } from "./profiles.mjs";
 
 const REDACT_KEYS = new Set(["password", "secret", "token", "apiKey", "privateKey", "authorization"]);
 
@@ -38,11 +41,17 @@ export function createAuditLog() {
       return entry;
     },
 
-    query({ tenantId, action = null }) {
+    query({ tenantId, action = null, hostContext = null }) {
       if (!tenantId) throw new Error("tenantId je obvezen za branje revizijske sledi.");
+      if (hostContext) {
+        assertVerifiedHostContext(hostContext, "uvd.audit.read");
+        if (hostContext.tenantId !== tenantId) {
+          throw new Error("TENANT_ISOLATION_VIOLATION: neujemanje podjetja pri branju revizijske sledi.");
+        }
+      }
       return records
         .filter((r) => r.tenantId === tenantId && (!action || r.action === action))
-        .map((r) => ({ ...r }));
+        .map((r) => Object.freeze({ ...r }));
     },
 
     count(tenantId) {
