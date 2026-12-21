@@ -1,22 +1,20 @@
 {
-  "version": "4.1.0-dev",
+  "version": "4.1.0-rc01",
   "package": "VD-SP04",
   "branch": "feature/uvd-sp04-windows-app",
   "baseBranch": "feature/uvd-sp03-advanced-designer",
-  "baseCommit": "b0838acc24ab218482833d29922559bb8c40e560",
   "dependsOnPRs": [450, 451, 452, 453],
-  "status": "implemented_unsigned_dev_build",
+  "status": "rc01_isolated_fix_pushed",
   "syntheticOnly": true,
   "hostWrites": false,
   "signedRelease": false,
   "physicalWindowsQaVerified": false,
+  "isolationFix": "Moved desktop/windows/uvd-studio -> desktop/uvd-studio and desktop/windows/uvd -> desktop/uvd-shared so EIntegrator.Desktop.csproj no longer globs UVD .cs files (resolves CS0017 cleanly without StartupObject workaround).",
+  "portableBackup": "Added desktop/uvd-studio/PortableConfigBackup.cs using AES-256-GCM + PBKDF2-SHA256 (310,000 iterations) for cross-machine encrypted restore independent of Windows DPAPI CurrentUser.",
   "artifacts": [
-    "finai-uvd-studio-STANDARD-unsigned-win-x64",
-    "finai-uvd-studio-FULL-OFFLINE-unsigned-win-x64"
+    "finai-uvd-studio-RC01-STANDARD-unsigned-win-x64",
+    "finai-uvd-studio-RC01-FULL-OFFLINE-unsigned-win-x64",
+    "finai-uvd-studio-RC01-SHA256SUMS"
   ],
-  "workflow": ".github/workflows/uvd-sp04-windows-build.yml",
-  "knownLimitations": [
-    "Razvojni paketi sta nepodpisana (unsigned dev builds) — ne uporabljajte za produkcijo.",
-    "Fizični Windows testi DPI 125 % / 150 % in čista offline naprava še niso bili izvedeni (v Linux VM ni fizičnega Windows namizja)."
-  ]
+  "workflow": ".github/workflows/uvd-sp04-windows-build.yml"
 }

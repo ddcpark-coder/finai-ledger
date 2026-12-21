@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>FinAI.UvdStudio</AssemblyName>
     <RootNamespace>FinAI.UvdStudio</RootNamespace>
-    <Version>4.1.0-dev</Version>
+    <Version>4.1.0-rc01</Version>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
   </PropertyGroup>
@@ -19,8 +19,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Include="..\uvd\UvdNativeLayoutAdapter.cs" Link="Uvd\UvdNativeLayoutAdapter.cs" />
-    <Compile Include="..\uvd\UvdWebView2Bridge.cs" Link="Uvd\UvdWebView2Bridge.cs" />
+    <Compile Include="..\uvd-shared\UvdNativeLayoutAdapter.cs" Link="Uvd\UvdNativeLayoutAdapter.cs" />
+    <Compile Include="..\uvd-shared\UvdWebView2Bridge.cs" Link="Uvd\UvdWebView2Bridge.cs" />
   </ItemGroup>
 
 </Project>

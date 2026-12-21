@@ -57,6 +57,9 @@ test("migrations, dry-run GitHub manifest, AI draft-only assistant, and multi-di
 
   const draft = generateAiLayoutDraft("Pripravi 4x3 svetlo postavitev z črtastim grafikonom v angleščini", registries);
   assert.equal(draft.draftOnly, true);
+  assert.equal(draft.mode, "deterministic_template");
+  assert.equal(draft.liveAiConnected, false);
+  assert.equal(draft.modelProvider, null);
   assert.equal(draft.autoApplied, false);
   assert.equal(draft.requiresHumanApproval, true);
   assert.equal(draft.config.root.gridConfig.cols, 4);

@@ -130,6 +130,9 @@ export function generateAiLayoutDraft(promptText, registries) {
   const validation = validateLayoutConfig(base, registries);
   return {
     draftOnly: true,
+    mode: "deterministic_template",
+    liveAiConnected: false,
+    modelProvider: null,
     synthetic: true,
     autoApplied: false,
     requiresHumanApproval: true,
