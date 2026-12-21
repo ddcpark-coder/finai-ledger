@@ -27,17 +27,20 @@ export default function WidgetRenderer({ node, adapter, registries, locale, onSo
 
   if (node.componentId === "uvd.table") {
     const limit = Number(props.limit ?? ds?.defaultLimit ?? 10);
-    const sortBy = props.sortBy ?? "date";
+    const availableCols = ds?.columns?.map((c) => c.key) ?? [];
+    const defaultCols = availableCols.length > 0 ? availableCols.slice(0, 5) : ["number", "partner", "date", "amount", "status"];
+    const sortBy = availableCols.includes(props.sortBy) ? props.sortBy : defaultCols[0];
     const sortDir = props.sortDir ?? "desc";
-    const columns = Array.isArray(props.columns) && props.columns.length > 0
-      ? props.columns
-      : ["number", "partner", "date", "amount", "status"];
+    const columns =
+      Array.isArray(props.columns) && props.columns.some((c) => availableCols.includes(c))
+        ? props.columns.filter((c) => availableCols.includes(c))
+        : defaultCols;
     const res = adapter.query(node.dataSourceId, { limit, sortBy, sortDir });
 
     return (
       <div className="uvd-table-wrap">
         <div className="uvd-subtitle" style={{ marginBottom: 6 }}>
-          {res.items.length} / {res.total} · {t(locale, "toolbar.layout")}: {sortBy} ({sortDir})
+          {res.items.length} / {res.total} · {ds ? t(locale, ds.labelKey) : node.dataSourceId} · {sortBy} ({sortDir})
         </div>
         <table className="uvd-table">
           <thead>
@@ -60,7 +63,9 @@ export default function WidgetRenderer({ node, adapter, registries, locale, onSo
               <tr key={row.id}>
                 {columns.map((colKey) => (
                   <td key={colKey}>
-                    {colKey === "amount" || colKey === "vat" ? formatEur(row[colKey]) : String(row[colKey] ?? "")}
+                    {colKey === "amount" || colKey === "vat" || colKey === "balance"
+                      ? formatEur(row[colKey])
+                      : String(row[colKey] ?? "")}
                   </td>
                 ))}
               </tr>
@@ -73,33 +78,69 @@ export default function WidgetRenderer({ node, adapter, registries, locale, onSo
 
   if (node.componentId === "uvd.chart") {
     const res = adapter.query(node.dataSourceId, { limit: props.limit ?? 6 });
+    const chartType = props.chartType === "line" ? "line" : "bar";
     const maxVal = Math.max(1, ...res.items.flatMap((d) => [d.inflow, d.outflow]));
     const width = 320;
     const height = 140;
     const padBottom = 22;
+    const plotH = height - padBottom - 12;
     const slotW = width / Math.max(1, res.items.length);
+
+    const inPoints = res.items
+      .map((d, idx) => `${idx * slotW + slotW / 2},${height - padBottom - (d.inflow / maxVal) * plotH}`)
+      .join(" ");
+    const outPoints = res.items
+      .map((d, idx) => `${idx * slotW + slotW / 2},${height - padBottom - (d.outflow / maxVal) * plotH}`)
+      .join(" ");
 
     return (
       <div>
-        <svg viewBox={`0 0 ${width} ${height}`} className="uvd-chart-svg" role="img" aria-label={node.label || "Chart"}>
-          {res.items.map((d, idx) => {
-            const x = idx * slotW + 8;
-            const barW = Math.max(6, (slotW - 20) / 2);
-            const inH = ((d.inflow / maxVal) * (height - padBottom - 10));
-            const outH = ((d.outflow / maxVal) * (height - padBottom - 10));
-            return (
-              <g key={d.month}>
-                <rect x={x} y={height - padBottom - inH} width={barW} height={inH} fill="var(--accent)" rx="2" />
-                <rect x={x + barW + 3} y={height - padBottom - outH} width={barW} height={outH} fill="var(--accent2)" rx="2" />
-                <text x={x + barW} y={height - 6} textAnchor="middle" fontSize="10" fill="var(--muted)">
-                  {d.month}
-                </text>
-              </g>
-            );
-          })}
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          className="uvd-chart-svg"
+          data-uvd-chart-type={chartType}
+          role="img"
+          aria-label={node.label || "Chart"}
+        >
+          {chartType === "line" ? (
+            <>
+              <polyline fill="none" stroke="var(--accent)" strokeWidth="2.5" points={inPoints} />
+              <polyline fill="none" stroke="var(--accent2)" strokeWidth="2.5" points={outPoints} />
+              {res.items.map((d, idx) => {
+                const cx = idx * slotW + slotW / 2;
+                const inY = height - padBottom - (d.inflow / maxVal) * plotH;
+                const outY = height - padBottom - (d.outflow / maxVal) * plotH;
+                return (
+                  <g key={d.month}>
+                    <circle cx={cx} cy={inY} r="3.5" fill="var(--accent)" />
+                    <circle cx={cx} cy={outY} r="3.5" fill="var(--accent2)" />
+                    <text x={cx} y={height - 6} textAnchor="middle" fontSize="10" fill="var(--muted)">
+                      {d.month}
+                    </text>
+                  </g>
+                );
+              })}
+            </>
+          ) : (
+            res.items.map((d, idx) => {
+              const x = idx * slotW + 8;
+              const barW = Math.max(6, (slotW - 20) / 2);
+              const inH = (d.inflow / maxVal) * plotH;
+              const outH = (d.outflow / maxVal) * plotH;
+              return (
+                <g key={d.month}>
+                  <rect x={x} y={height - padBottom - inH} width={barW} height={inH} fill="var(--accent)" rx="2" />
+                  <rect x={x + barW + 3} y={height - padBottom - outH} width={barW} height={outH} fill="var(--accent2)" rx="2" />
+                  <text x={x + barW} y={height - 6} textAnchor="middle" fontSize="10" fill="var(--muted)">
+                    {d.month}
+                  </text>
+                </g>
+              );
+            })
+          )}
         </svg>
         <div className="uvd-subtitle">
-          ● {locale === "en" ? "Inflow (demo)" : "Prilivi (demo)"} · ● {locale === "en" ? "Outflow (demo)" : "Odlivi (demo)"}
+          {chartType.toUpperCase()} · ● {locale === "en" ? "Inflow (demo)" : "Prilivi (demo)"} · ● {locale === "en" ? "Outflow (demo)" : "Odlivi (demo)"}
         </div>
       </div>
     );

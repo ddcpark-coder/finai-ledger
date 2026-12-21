@@ -19,6 +19,7 @@ const PARTNERS = [
   "Mura Primer d.d.",
 ];
 
+const CITIES = ["Ljubljana", "Maribor", "Celje", "Koper", "Kranj", "Novo mesto", "Nova Gorica", "Ptuj"];
 const STATUSES = ["plačano", "odprto", "zapadlo", "osnutek"];
 const CATEGORIES = ["storitve", "blago", "licenca", "svetovanje"];
 
@@ -46,7 +47,20 @@ function buildSyntheticInvoices(count = 35) {
   return rows;
 }
 
+function buildSyntheticPartners(count = 12) {
+  return Array.from({ length: count }, (_, idx) => ({
+    id: `prt-demo-${idx + 1}`,
+    code: `PAR-${String(idx + 1).padStart(3, "0")}`,
+    name: PARTNERS[idx % PARTNERS.length] + (idx >= PARTNERS.length ? ` #${idx + 1}` : ""),
+    city: CITIES[idx % CITIES.length],
+    taxId: `SI${String(10000000 + idx * 13579).slice(0, 8)}`,
+    status: idx % 3 === 0 ? "aktivno" : idx % 3 === 1 ? "pregled" : "demo",
+    balance: Math.round((850 + ((idx * 733) % 9500)) * 100) / 100,
+  }));
+}
+
 const SYNTHETIC_INVOICES = Object.freeze(buildSyntheticInvoices(35));
+const SYNTHETIC_PARTNERS = Object.freeze(buildSyntheticPartners(12));
 
 const SYNTHETIC_CASHFLOW = Object.freeze([
   { month: "Jul", inflow: 22400, outflow: 17100 },
@@ -78,8 +92,9 @@ export function createMockDataAdapter() {
         return { synthetic: true, items: SYNTHETIC_KPI.slice(0, limit), total: SYNTHETIC_KPI.length };
       }
 
-      if (dataSourceId === "finai.demo.invoices") {
-        let items = [...SYNTHETIC_INVOICES];
+      if (dataSourceId === "finai.demo.invoices" || dataSourceId === "finai.demo.partners") {
+        const source = dataSourceId === "finai.demo.invoices" ? SYNTHETIC_INVOICES : SYNTHETIC_PARTNERS;
+        let items = [...source];
         if (sortBy) {
           items.sort((a, b) => {
             const av = a[sortBy];
@@ -91,7 +106,7 @@ export function createMockDataAdapter() {
         return {
           synthetic: true,
           items: items.slice(0, Math.min(limit, items.length)),
-          total: SYNTHETIC_INVOICES.length,
+          total: source.length,
         };
       }
 

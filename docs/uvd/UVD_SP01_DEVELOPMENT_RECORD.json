@@ -1,55 +1,56 @@
 {
   "version": "4.1.0",
   "package": "VD-SP01",
-  "cycle": "VD-SP01.2",
+  "cycle": "VD-SP01.3",
   "branch": "feature/uvd-sp01-core-studio",
   "baseCommit": "f91d0a0b94378b4f1ffb139ae489215b63194740",
-  "previousHeadCommit": "37b1ea596c3ef719ee1d8f70da44e263f0fca09d",
+  "previousHeadCommit": "8a7aa83643c3a960fea53c5cb9f0cee09d103b1b",
   "prNumber": 451,
-  "status": "consolidated_qa_ready",
+  "status": "final_acceptance_ready",
   "approvalDate": "2026-12-21",
   "syntheticOnly": true,
   "hostWrites": false,
   "newExternalDependenciesAdded": false,
-  "note": "Ločen zapis za izogibanje konfliktom z odprtim PR #450 (docs/uvd-v41-foundation). Po združitvi PR #450 in #451 se prenese v UVD_DEVELOPMENT_REGISTER.json.",
-  "implementedFeatures": [
-    "VD-SP01-1: rekurzivni kanonični LayoutNode in strogo usklajena JSON Schema Draft 2020-12",
-    "VD-SP01-2: rekurzivni renderer podprtih grid in stack vsebnikov (ostali tipi vsebnika eksplicitno označeni kot rezervirani za VD-SP03)",
-    "VD-SP01-3: nastavljivo število vrstic in stolpcev z omejitvami in validacijo",
-    "VD-SP01-4: Drag & Drop, spreminjanje dimenzij, združevanje celic, podvajanje v prosto celico (findFreeGridSlot) in opozorila za prekrivanje (CELL_OVERLAP)",
-    "VD-SP01-5: hierarhično drevo komponent, osrednje platno z ErrorBoundary izolacijo napak, Property Inspector",
-    "VD-SP01-6: KPI, tabela računov, lokalni SVG grafikon, opozorila",
-    "VD-SP01-7: nastavljiv limit zapisov, vidni stolpci, razvrščanje",
-    "VD-SP01-8: oblikovalski tokeni, slogovni razredi, svetla in temna tema",
-    "VD-SP01-9: odzivni predogledi (Namizje / Tablica / Mobilno)",
-    "VD-SP01-10: osnovno upravljanje s tipkovnico",
-    "VD-SP01-11: Undo/Redo, lokalno shranjevanje, obnovitev zadnje veljavne konfiguracije",
-    "VD-SP01-12: razširljiva slovenska in angleška lokalizacija",
-    "VD-SP01.2: iterativna zaščita pred ekstremno globokimi strukturami in prevelikimi konfiguracijami (maxPayloadBytes, maxScanDepth, maxVisitedObjects, maxKeysPerObject, maxArrayLength)",
-    "VD-SP01.2: namenski GitHub Actions CI (.github/workflows/uvd-sp01-qa.yml) s kompilacijo next build in konsolidiranim Playwright scenarijem (tests/e2e/uvd-sp01.spec.cjs)"
-  ],
+  "functionalCoverage": {
+    "VD-SP01-1": "implemented",
+    "VD-SP01-2": "implemented",
+    "VD-SP01-3": "implemented",
+    "VD-SP01-4": "implemented",
+    "VD-SP01-5": "implemented",
+    "VD-SP01-6": "implemented",
+    "VD-SP01-7": "implemented",
+    "VD-SP01-8": "implemented",
+    "VD-SP01-9": "implemented",
+    "VD-SP01-10": "implemented",
+    "VD-SP01-11": "implemented",
+    "VD-SP01-12": "implemented"
+  },
+  "deferredToLaterPackages": {
+    "VD-SP02": ["trusted server-signed locks", "safe rules/filters", "audit log", "import/export", "visual diff", "design linter", "WinForms & WebView2 PoCs"],
+    "VD-SP03": ["flex/split/dock/tabs/bounded-absolute", "menus/forms/navigation", "web discovery", "command palette"],
+    "VD-SP04_SP05": ["native WinForms control adapter", "Windows offline installers", "multi-project adapters", "AI drafts"]
+  },
   "tests": [
     {
       "suite": "tests/uvd/uvd-core.test.mjs",
       "command": "node --test tests/uvd/uvd-core.test.mjs",
-      "passed": 12,
+      "passed": 15,
       "failed": 0
     },
     {
       "suite": "tests/e2e/uvd-sp01.spec.cjs",
       "command": "npx playwright test tests/e2e/uvd-sp01.spec.cjs --project=desktop-chromium",
-      "status": "scheduled_in_github_actions_workflow",
+      "artifacts": [
+        "test-results/uvd-desktop-dark.png",
+        "test-results/uvd-desktop-light.png",
+        "test-results/uvd-mobile-preview.png"
+      ],
       "workflow": ".github/workflows/uvd-sp01-qa.yml"
     }
   ],
   "knownLimitations": [
-    "Lokalni peskovnik nima neposrednega dostopa do registry.npmjs.org; npm install, tranzitivni SBOM/license izpis in lokalni next build so preusmerjeni v GitHub Actions workflow (.github/workflows/uvd-sp01-qa.yml).",
-    "Lokalno shranjevanje v brskalniku je samo demo/offline-first osnutek brez strežniške sinhronizacije med napravami.",
-    "Opcijski prihodnji adapterji (react-grid-layout@3.1.0, @tanstack/react-table@9.3.1, echarts@6.1.0, ajv>=8.20.0 brez new Function) še niso nameščeni; v VD-SP01 niso bile uvedene nobene nove zunanje odvisnosti."
-  ],
-  "nextSteps": [
-    "Preveriti izid GitHub Actions poteka 'FinAI UVD V4.1 VD-SP01 QA' na PR #451.",
-    "Pregled in združitev PR #450 ter PR #451 (brez avtomatske združitve).",
-    "Začetek VD-SP02 po odobritvi (profili, zaupanja vredni zaklepi, varna pravila/filtri, audit, import/export, visual diff, design linter, zgodnja WinForms in offline WebView2 PoC)."
+    "Lokalni peskovnik nima dostopa do registry.npmjs.org; npm install, SBOM/tranzitivni licenčni izpis in Playwright se izvajajo v GitHub Actions.",
+    "Lokalni zaklep gradnika (locked/lockReason) je samo predstavitvena zaščita v urejevalniku, ne pa avtoritativna varnostna kontrola (ta pride v VD-SP02).",
+    "Lokalno shranjevanje v brskalniku je demo/offline-first osnutek brez sinhronizacije med napravami."
   ]
 }

@@ -307,3 +307,102 @@ test("detects grid cell overlaps, duplicates into free slot, and handles nested 
   const afterRemove = removeNode(nestedMoved, "nested-a");
   assert.equal(findNodeById(afterRemove.root, "nested-a"), null);
 });
+
+import {
+  addContainerNode,
+  addWidgetToContainer,
+  moveNodeToContainer,
+  moveNodeToEmptyCell,
+  resizeNodeSafe,
+  setNodeLock,
+  switchWidgetDataSource,
+  switchWidgetType,
+} from "../../app/uvd/core/defaults.mjs";
+import { STYLE_ALLOWED_KEYS } from "../../app/uvd/core/validator.mjs";
+
+test("VD-SP01.3: schema parity includes nodeStyle, rejects incompatible dataSource, and validates style colors", () => {
+  const schema = JSON.parse(
+    fs.readFileSync(new URL("../../app/uvd/core/uvd-layout.schema.json", import.meta.url), "utf8")
+  );
+  assert.deepEqual([...STYLE_ALLOWED_KEYS].sort(), Object.keys(schema.$defs.nodeStyle.properties).sort());
+
+  const registries = createDefaultRegistries();
+  const badDs = createDefaultWorkspace();
+  // Assign timeseries source to table widget -> incompatible!
+  badDs.root.children.find((n) => n.id === "widget-invoices").dataSourceId = "finai.demo.cashflow.chart";
+  const resDs = validateLayoutConfig(badDs, registries);
+  assert.equal(resDs.valid, false);
+  assert.ok(resDs.errors.some((e) => e.code === "INCOMPATIBLE_DATA_SOURCE"));
+
+  const badColor = createDefaultWorkspace();
+  badColor.root.children[0].style = { backgroundColor: "url(javascript:alert(1))" };
+  const resColor = validateLayoutConfig(badColor, registries);
+  assert.equal(resColor.valid, false);
+  assert.ok(resColor.errors.some((e) => e.code === "INVALID_STYLE_COLOR"));
+});
+
+test("VD-SP01.3: prevents duplication on full grid, rejects invalid swaps/resizes, and allows empty cell moves", () => {
+  const base = createDefaultWorkspace(); // 3x2 grid completely occupied by 5 widgets (total 6 cells)
+  const fullDup = duplicateNode(base, "widget-kpi-1");
+  assert.equal(fullDup.ok, false);
+  assert.equal(fullDup.reason, "NO_FREE_SLOT");
+  assert.equal(fullDup.config, base);
+
+  // Invalid swap between 2x1 table (0,1) and 1x1 kpi (2,0) would overflow cols if placed at x=2
+  const badSwap = moveNodeInList(base, "widget-invoices", "widget-alerts");
+  assert.equal(badSwap, base);
+
+  // Invalid resize overlapping sibling preserves last valid state
+  const badResize = resizeNodeSafe(base, "widget-kpi-1", { w: 2 });
+  assert.equal(badResize.ok, false);
+  assert.equal(badResize.config, base);
+
+  // Expand to 4x3 and move widget-kpi-1 to empty cell (3,0)
+  const expanded = updateGridDimensions(base, 4, 3);
+  const moved = moveNodeToEmptyCell(expanded, "widget-kpi-1", 3, 0);
+  assert.equal(moved.ok, true);
+  assert.deepEqual(findNodeById(moved.config.root, "widget-kpi-1").geometry, { x: 3, y: 0, w: 1, h: 1 });
+});
+
+test("VD-SP01.3: palette add, type/dataSource switch, locks, and cross-container move respect depth 6", () => {
+  const registries = createDefaultRegistries();
+  let cfg = updateGridDimensions(createDefaultWorkspace(), 4, 3);
+
+  // Add widget into empty cell (3,0)
+  const added = addWidgetToContainer(cfg, "root-grid", "uvd.kpi", registries, { x: 3, y: 0 });
+  assert.equal(added.ok, true);
+  cfg = added.config;
+
+  // Switch table to compatible partners dataSource
+  const switched = switchWidgetDataSource(cfg, "widget-invoices", "finai.demo.partners", registries);
+  assert.equal(switched.ok, true);
+  cfg = switched.config;
+  assert.equal(findNodeById(cfg.root, "widget-invoices").dataSourceId, "finai.demo.partners");
+
+  // Reject incompatible dataSource switch
+  const badSwitch = switchWidgetDataSource(cfg, "widget-invoices", "finai.demo.alerts", registries);
+  assert.equal(badSwitch.ok, false);
+  assert.equal(badSwitch.reason, "INCOMPATIBLE_DATA_SOURCE");
+
+  // Switch added widget type to alerts
+  const typeSwitched = switchWidgetType(cfg, added.newId, "uvd.alerts", registries);
+  assert.equal(typeSwitched.ok, true);
+  cfg = typeSwitched.config;
+  assert.equal(findNodeById(cfg.root, added.newId).dataSourceId, "finai.demo.alerts");
+
+  // Lock blocks removal, resize, and move
+  cfg = setNodeLock(cfg, added.newId, true, "Zaščiten test");
+  assert.equal(findNodeById(cfg.root, added.newId).locked, true);
+  assert.equal(removeNode(cfg, added.newId), cfg);
+  assert.equal(resizeNodeSafe(cfg, added.newId, { h: 2 }).ok, false);
+
+  // Unlock and move into nested stack container
+  cfg = setNodeLock(cfg, added.newId, false);
+  const stackRes = addContainerNode(cfg, "root-grid", "stack");
+  assert.equal(stackRes.ok, true);
+  cfg = stackRes.config;
+  const movedContainer = moveNodeToContainer(cfg, added.newId, stackRes.newId);
+  assert.equal(movedContainer.ok, true);
+  assert.equal(findNodeById(movedContainer.config.root, stackRes.newId).children[0].id, added.newId);
+  assert.equal(validateLayoutConfig(movedContainer.config, registries).valid, true);
+});

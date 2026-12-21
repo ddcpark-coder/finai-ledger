@@ -7,6 +7,7 @@ on:
       - "tests/e2e/uvd-sp01.spec.cjs"
       - "docs/uvd/UVD_SP01_DEVELOPMENT_RECORD.json"
       - "docs/uvd/UVD_DEPENDENCY_REVIEW.md"
+      - "docs/uvd/VD_SP01_ACCEPTANCE_REPORT.md"
       - ".github/workflows/uvd-sp01-qa.yml"
   workflow_dispatch:
 permissions:
@@ -41,10 +42,21 @@ jobs:
             sleep 1
           done
           exit 1
-      - name: Run consolidated VD-SP01 Playwright scenario
+      - name: Run consolidated VD-SP01.3 Playwright scenario
         env:
           BASE_URL: http://127.0.0.1:3000
         run: npx playwright test tests/e2e/uvd-sp01.spec.cjs --project=desktop-chromium
+      - name: Upload VD-SP01.3 editor screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: finai-uvd-sp01-screenshots
+          path: |
+            test-results/uvd-desktop-dark.png
+            test-results/uvd-desktop-light.png
+            test-results/uvd-mobile-preview.png
+          retention-days: 14
+          if-no-files-found: warn
       - name: Upload failure trace if needed
         if: failure()
         uses: actions/upload-artifact@v4

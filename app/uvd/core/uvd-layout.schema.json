@@ -81,6 +81,19 @@
         "gap": { "type": "integer", "minimum": 0, "maximum": 64 }
       }
     },
+    "nodeStyle": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "backgroundColor": { "type": "string", "maxLength": 64 },
+        "textColor": { "type": "string", "maxLength": 64 },
+        "borderColor": { "type": "string", "maxLength": 64 },
+        "fontSize": { "type": "string", "enum": ["sm", "md", "lg", "xl"] },
+        "textAlign": { "type": "string", "enum": ["left", "center", "right"] },
+        "padding": { "type": "string", "enum": ["none", "sm", "md", "lg"] },
+        "accent": { "type": "string", "enum": ["none", "teal", "blue", "violet", "warn", "danger", "ok"] }
+      }
+    },
     "layoutNode": {
       "type": "object",
       "additionalProperties": false,
@@ -119,6 +132,9 @@
           "type": "string",
           "enum": ["vertical", "horizontal"]
         },
+        "locked": { "type": "boolean" },
+        "lockReason": { "type": "string", "maxLength": 200 },
+        "style": { "$ref": "#/$defs/nodeStyle" },
         "styleClasses": {
           "type": "array",
           "items": { "type": "string", "pattern": "^[a-zA-Z0-9_-]{1,64}$" },

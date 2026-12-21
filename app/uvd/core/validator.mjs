@@ -54,9 +54,22 @@ export const NODE_ALLOWED_KEYS = Object.freeze([
   "geometry",
   "gridConfig",
   "direction",
+  "locked",
+  "lockReason",
+  "style",
   "styleClasses",
   "props",
   "children",
+]);
+
+export const STYLE_ALLOWED_KEYS = Object.freeze([
+  "backgroundColor",
+  "textColor",
+  "borderColor",
+  "fontSize",
+  "textAlign",
+  "padding",
+  "accent",
 ]);
 
 export const GEOMETRY_ALLOWED_KEYS = Object.freeze([
@@ -75,8 +88,14 @@ export const GRID_CONFIG_ALLOWED_KEYS = Object.freeze(["cols", "rows", "gap"]);
 const ROOT_KEY_SET = new Set(ROOT_ALLOWED_KEYS);
 const SCOPE_KEY_SET = new Set(SCOPE_ALLOWED_KEYS);
 const NODE_KEY_SET = new Set(NODE_ALLOWED_KEYS);
+const STYLE_KEY_SET = new Set(STYLE_ALLOWED_KEYS);
 const GEOMETRY_KEY_SET = new Set(GEOMETRY_ALLOWED_KEYS);
 const GRID_CONFIG_KEY_SET = new Set(GRID_CONFIG_ALLOWED_KEYS);
+const SAFE_COLOR_RE = /^(#[0-9a-fA-F]{3,8}|var\(--[a-zA-Z0-9_-]{1,40}\)|transparent)$/;
+const FONT_SIZES = new Set(["sm", "md", "lg", "xl"]);
+const TEXT_ALIGNS = new Set(["left", "center", "right"]);
+const PADDINGS = new Set(["none", "sm", "md", "lg"]);
+const ACCENTS = new Set(["none", "teal", "blue", "violet", "warn", "danger", "ok"]);
 
 const FORBIDDEN_KEYS = new Set([
   "__proto__",
@@ -355,6 +374,40 @@ export function validateLayoutConfig(config, registries, policyOverrides = {}) {
       errors.push({ code: "INVALID_DIRECTION", path: `${path}.direction`, message: `Neveljavna smer: ${String(node.direction)}.` });
     }
 
+    if (node.locked !== undefined && typeof node.locked !== "boolean") {
+      errors.push({ code: "INVALID_LOCKED", path: `${path}.locked`, message: "locked mora biti boolean." });
+    }
+
+    if (node.lockReason !== undefined && (typeof node.lockReason !== "string" || node.lockReason.length > 200)) {
+      errors.push({ code: "INVALID_LOCK_REASON", path: `${path}.lockReason`, message: "lockReason mora biti niz (<=200 znakov)." });
+    }
+
+    if (node.style !== undefined) {
+      if (!isPlainObject(node.style)) {
+        errors.push({ code: "INVALID_STYLE", path: `${path}.style`, message: "style mora biti objekt." });
+      } else {
+        checkAllowedKeys(node.style, STYLE_KEY_SET, `${path}.style`, errors);
+        for (const ck of ["backgroundColor", "textColor", "borderColor"]) {
+          const val = node.style[ck];
+          if (val !== undefined && (typeof val !== "string" || val.length > 64 || (val !== "" && !SAFE_COLOR_RE.test(val)))) {
+            errors.push({ code: "INVALID_STYLE_COLOR", path: `${path}.style.${ck}`, message: `Neveljavna varna barva za '${ck}': ${String(val)}.` });
+          }
+        }
+        if (node.style.fontSize !== undefined && !FONT_SIZES.has(node.style.fontSize)) {
+          errors.push({ code: "INVALID_FONT_SIZE", path: `${path}.style.fontSize`, message: `Neveljavna velikost pisave: ${String(node.style.fontSize)}.` });
+        }
+        if (node.style.textAlign !== undefined && !TEXT_ALIGNS.has(node.style.textAlign)) {
+          errors.push({ code: "INVALID_TEXT_ALIGN", path: `${path}.style.textAlign`, message: `Neveljavna poravnava: ${String(node.style.textAlign)}.` });
+        }
+        if (node.style.padding !== undefined && !PADDINGS.has(node.style.padding)) {
+          errors.push({ code: "INVALID_PADDING", path: `${path}.style.padding`, message: `Neveljaven notranji odmik: ${String(node.style.padding)}.` });
+        }
+        if (node.style.accent !== undefined && !ACCENTS.has(node.style.accent)) {
+          errors.push({ code: "INVALID_ACCENT", path: `${path}.style.accent`, message: `Neveljaven poudarek: ${String(node.style.accent)}.` });
+        }
+      }
+    }
+
     if (typeof node.type !== "string") {
       errors.push({ code: "INVALID_NODE_TYPE", path: `${path}.type`, message: "Tip vozlišča mora biti niz." });
       return;
@@ -442,6 +495,19 @@ export function validateLayoutConfig(config, registries, policyOverrides = {}) {
           path: `${path}.dataSourceId`,
           message: `Neznan podatkovni vir: '${String(node.dataSourceId)}'.`,
         });
+      } else if (node.componentId && node.dataSourceId && registries.components.has(node.componentId)) {
+        const compDef = registries.components.get(node.componentId);
+        if (
+          Array.isArray(compDef.supportedDataSources) &&
+          compDef.supportedDataSources.length > 0 &&
+          !compDef.supportedDataSources.includes(node.dataSourceId)
+        ) {
+          errors.push({
+            code: "INCOMPATIBLE_DATA_SOURCE",
+            path: `${path}.dataSourceId`,
+            message: `Podatkovni vir '${node.dataSourceId}' ni združljiv s komponento '${node.componentId}'.`,
+          });
+        }
       }
       if (node.actionIds !== undefined) {
         if (!Array.isArray(node.actionIds)) {

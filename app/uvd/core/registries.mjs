@@ -133,6 +133,22 @@ export function createActionRegistry() {
   });
 }
 
+export function isDataSourceCompatible(registries, componentId, dataSourceId) {
+  const comp = registries?.components?.get(componentId);
+  if (!comp) return false;
+  if (!registries?.dataSources?.has(dataSourceId)) return false;
+  if (!Array.isArray(comp.supportedDataSources) || comp.supportedDataSources.length === 0) return true;
+  return comp.supportedDataSources.includes(dataSourceId);
+}
+
+export function getCompatibleDataSources(registries, componentId) {
+  const comp = registries?.components?.get(componentId);
+  if (!comp) return [];
+  const all = registries?.dataSources?.list() ?? [];
+  if (!Array.isArray(comp.supportedDataSources) || comp.supportedDataSources.length === 0) return all;
+  return all.filter((ds) => comp.supportedDataSources.includes(ds.id));
+}
+
 export function createDefaultRegistries() {
   const components = createComponentRegistry();
   const dataSources = createDataSourceRegistry();
@@ -162,6 +178,22 @@ export function createDefaultRegistries() {
       { key: "status", labelKey: "col.status", type: "badge" },
       { key: "category", labelKey: "col.category", type: "string" },
       { key: "currency", labelKey: "col.currency", type: "string" },
+    ],
+  });
+
+  dataSources.register({
+    id: "finai.demo.partners",
+    labelKey: "ds.partners",
+    kind: "collection",
+    defaultLimit: 8,
+    maxLimit: 50,
+    columns: [
+      { key: "code", labelKey: "col.code", type: "string" },
+      { key: "name", labelKey: "col.partner", type: "string" },
+      { key: "city", labelKey: "col.city", type: "string" },
+      { key: "taxId", labelKey: "col.taxId", type: "string" },
+      { key: "status", labelKey: "col.status", type: "badge" },
+      { key: "balance", labelKey: "col.amount", type: "currency" },
     ],
   });
 
@@ -197,7 +229,7 @@ export function createDefaultRegistries() {
     id: "uvd.table",
     category: "table",
     titleKey: "comp.table",
-    supportedDataSources: ["finai.demo.invoices"],
+    supportedDataSources: ["finai.demo.invoices", "finai.demo.partners"],
     defaultProps: {
       title: "Pregled računov (demo)",
       limit: 10,
