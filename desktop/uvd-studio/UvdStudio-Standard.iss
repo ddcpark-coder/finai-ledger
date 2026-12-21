@@ -1,6 +1,6 @@
 ; FinAI UVD V4.1 VD-SP04 — STANDARD unsigned development installer.
 ; Uses existing Microsoft Edge WebView2 Runtime if already present on the Windows machine.
-#define AppName "FinAI UVD Studio V4.1 RC03.1 (STANDARD - unsigned dev)"
+#define AppName "FinAI UVD Studio V4.1 RC04 (STANDARD - unsigned dev)"
 #define AppVersion "4.1.0-rc03.1"
 #define AppExe "FinAI.UvdStudio.exe"
 
@@ -16,7 +16,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 DisableProgramGroupPage=yes
 OutputDir=..\..\dist\uvd-installer
-OutputBaseFilename=FinAI-UVD-Studio-RC03.1-STANDARD-win-x64-unsigned
+OutputBaseFilename=FinAI-UVD-Studio-RC04-STANDARD-win-x64-unsigned
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

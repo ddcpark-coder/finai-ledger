@@ -295,6 +295,7 @@ export default function ImplementationCenter() {
           <div className="uvd-controls" style={{ flexWrap: "wrap" }}>
             <a className="uvd-btn" href="/uvd/">{isEn ? "Studio & Profiles" : "Studio in profili"}</a>
             <a className="uvd-btn" href="/uvd/designer/">{isEn ? "Advanced Designer / Diff" : "Napredni Designer / Diff"}</a>
+            <a className="uvd-btn" href="/uvd/projects/">{isEn ? "Universal Projects (RC04)" : "Univerzalni projekti (RC04)"}</a>
             <a className="uvd-btn" href="/?module=issued_invoices">{isEn ? "Real Issued Invoices" : "Dejanski Izdani računi"}</a>
           </div>
           <div className="uvd-subtitle">

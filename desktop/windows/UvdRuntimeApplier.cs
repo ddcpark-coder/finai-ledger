@@ -187,7 +187,15 @@ internal static class UvdRuntimeApplier
         {
             var info = new FileInfo(path);
             if (info.Length <= 0 || info.Length > MaxConfigBytes) return null;
-            var json = File.ReadAllText(path, Encoding.UTF8);
+            var bytes = File.ReadAllBytes(path);
+            var shaPath = path + ".sha256";
+            if (File.Exists(shaPath))
+            {
+                var expected = File.ReadAllText(shaPath, Encoding.ASCII).Trim();
+                var actual = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+                if (!string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase)) return null;
+            }
+            var json = Encoding.UTF8.GetString(bytes);
             var doc = JsonSerializer.Deserialize<UvdRuntimeDocument>(json, new JsonSerializerOptions
             {
                 PropertyNameCaseInsensitive = true,

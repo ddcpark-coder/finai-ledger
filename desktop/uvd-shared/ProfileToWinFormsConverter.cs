@@ -9,11 +9,18 @@ using System.Text.Json;
 
 namespace EIntegrator.Desktop.Uvd;
 
-public sealed record UvdRuntimeWriteResult(bool Ok, string Path, string BackupPath, int ControlCount, string Sha256, string? Error = null);
+public sealed record UvdRuntimeWriteResult(
+    bool Ok,
+    string Path,
+    string BackupPath,
+    int ControlCount,
+    string Sha256,
+    IReadOnlyList<string>? UnsupportedItems = null,
+    string? Error = null);
 
 public static class ProfileToWinFormsConverter
 {
-    public const string SchemaVersion = "4.1.0-rc03.1";
+    public const string SchemaVersion = "4.2.0-rc04";
 
     private static readonly HashSet<string> SecurityLockedIds = new(StringComparer.Ordinal)
     {
@@ -282,16 +289,22 @@ public static class ProfileToWinFormsConverter
                 ["controls"] = controls,
             };
             var canonicalJson = JsonSerializer.Serialize(bodyObj);
-            var sha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalJson))).ToLowerInvariant();
+            var jsonBytes = Encoding.UTF8.GetBytes(canonicalJson);
+            var sha256 = Convert.ToHexString(SHA256.HashData(jsonBytes)).ToLowerInvariant();
+            var shaPath = finalPath + ".sha256";
+            var backupShaPath = backupPath + ".sha256";
 
             if (File.Exists(finalPath)) File.Copy(finalPath, backupPath, overwrite: true);
-            File.WriteAllText(tmpPath, canonicalJson, Encoding.UTF8);
+            if (File.Exists(shaPath)) File.Copy(shaPath, backupShaPath, overwrite: true);
+            File.WriteAllBytes(tmpPath, jsonBytes);
             File.Move(tmpPath, finalPath, overwrite: true);
-            return new UvdRuntimeWriteResult(true, finalPath, backupPath, controls.Count, sha256);
+            File.WriteAllText(shaPath + ".tmp", sha256, Encoding.ASCII);
+            File.Move(shaPath + ".tmp", shaPath, overwrite: true);
+            return new UvdRuntimeWriteResult(true, finalPath, backupPath, controls.Count, sha256, UnsupportedItems: Array.Empty<string>());
         }
         catch (Exception ex)
         {
-            return new UvdRuntimeWriteResult(false, string.Empty, string.Empty, 0, string.Empty, ex.Message);
+            return new UvdRuntimeWriteResult(false, string.Empty, string.Empty, 0, string.Empty, Error: ex.Message);
         }
     }
 
@@ -300,7 +313,17 @@ public static class ProfileToWinFormsConverter
         var finalPath = GetScopedRuntimePath(tenantId, userId, screenId, mode);
         var backupPath = finalPath + ".last-valid";
         if (!File.Exists(backupPath)) return false;
-        File.Copy(backupPath, finalPath, overwrite: true);
+        var tmpPath = finalPath + ".rollback.tmp";
+        File.Copy(backupPath, tmpPath, overwrite: true);
+        File.Move(tmpPath, finalPath, overwrite: true);
+        var backupSha = backupPath + ".sha256";
+        var shaPath = finalPath + ".sha256";
+        if (File.Exists(backupSha))
+        {
+            var tmpSha = shaPath + ".rollback.tmp";
+            File.Copy(backupSha, tmpSha, overwrite: true);
+            File.Move(tmpSha, shaPath, overwrite: true);
+        }
         return true;
     }
 }

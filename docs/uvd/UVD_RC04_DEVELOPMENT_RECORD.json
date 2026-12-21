@@ -1,0 +1,30 @@
+{
+  "release": "4.2.0-rc04",
+  "status": "development-partial",
+  "branch": "feature/uvd-rc04-multi-project",
+  "baseBranch": "feature/uvd-rc03-implementation-engine",
+  "baseCommit": "465ce855e927bc4f061b090b7a968cbfefab93a8",
+  "scope": "RC03.2 Final Acceptance (dynamic Windows identity, sidecar SHA-256, atomic rollback) + RC04 Universal Multi-Project Designer",
+  "implemented": [
+    "desktop/uvd-shared/RuntimeIdentityProvider.cs (removes hardcoded demo-company-1 and local-desktop-user from MainWindow and MainForm)",
+    "desktop/uvd-shared/ProfileToWinFormsConverter.cs & desktop/windows/UvdRuntimeApplier.cs (sidecar .sha256 verification, atomic .rollback.tmp rollback, unsupported item reporting)",
+    "app/uvd/rc04/componentDiscovery.mjs (read-only React/TypeScript/JSX discovery and contract proposal generator)",
+    "app/uvd/rc04/configMigration.mjs (4.0.0 -> 4.1.0 -> 4.2.0 versioned migrations preserving RC01/RC02/RC03 compatibility)",
+    "app/uvd/rc04/projectManager.mjs (Universal Project Manager CRUD, isolated per-project history/rollback, bundle export/import, sandbox-only enforcement)",
+    "app/uvd/rc04/ProjectManagerPanel.jsx & app/uvd/projects/page.jsx (/uvd/projects/ UI retaining RC01/RC02 theme)",
+    "tests/uvd/uvd-rc04.test.mjs, tests/e2e/uvd-rc04.spec.cjs, .github/workflows/uvd-rc04-qa.yml",
+    "Windows installer configs & workflow bumped to RC04 (4.2.0-rc04, unsigned dev builds)"
+  ],
+  "blockers": [
+    "Windows installers are unsigned development builds",
+    "Physical Windows / WebView2 host DPI 125%/150% QA cannot run on Linux VM",
+    "Mode B server-side central tenant-scoped distribution API not yet connected",
+    "Mode C automated PR creation requires scoped GitHub write token + live baseCommit verifier"
+  ],
+  "safety": {
+    "syntheticDataOnly": true,
+    "autoProductionDeploy": false,
+    "otherProjectsModified": false,
+    "accountingLogicModified": false
+  }
+}

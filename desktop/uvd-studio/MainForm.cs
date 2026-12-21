@@ -37,14 +37,15 @@ public sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "FinAI Universal Visual Designer V4.1 RC03.1 (razvojna nepodpisana izdaja)";
+        Text = "FinAI Universal Visual Designer V4.2 RC04 (razvojna nepodpisana izdaja)";
         Width = 1280;
         Height = 820;
         MinimumSize = new Size(920, 620);
 
+        var resolvedId = RuntimeIdentityProvider.ResolveCurrent();
         _identity = new UvdHostIdentity(
-            TenantId: "demo-company-1",
-            UserId: "local-desktop-user",
+            TenantId: resolvedId.TenantId,
+            UserId: resolvedId.UserId,
             Role: "designer",
             Permissions: new HashSet<string>(StringComparer.Ordinal) { "uvd.read", "uvd.customize", "uvd.publish" },
             Verified: true);

@@ -140,10 +140,11 @@ internal sealed class MainWindow : Form
             ["win.layout.top"] = top,
             ["win.layout.root"] = layout,
         };
-        UvdRuntimeApplier.ApplySafe(this, brand, status, registeredControls);
+        var runtimeId = EIntegrator.Desktop.Uvd.RuntimeIdentityProvider.ResolveCurrent();
+        UvdRuntimeApplier.ApplySafe(this, brand, status, registeredControls, runtimeId.TenantId, runtimeId.UserId);
         try
         {
-            var watchDir = UvdRuntimeApplier.GetWatchDirectory("demo-company-1", "local-desktop-user");
+            var watchDir = UvdRuntimeApplier.GetWatchDirectory(runtimeId.TenantId, runtimeId.UserId);
             Directory.CreateDirectory(watchDir);
             var watcher = new FileSystemWatcher(watchDir, "*.json")
             {
@@ -153,7 +154,7 @@ internal sealed class MainWindow : Form
             void Reload()
             {
                 if (IsDisposed || !IsHandleCreated) return;
-                BeginInvoke(() => UvdRuntimeApplier.ApplySafe(this, brand, status, registeredControls));
+                BeginInvoke(() => UvdRuntimeApplier.ApplySafe(this, brand, status, registeredControls, runtimeId.TenantId, runtimeId.UserId));
             }
             watcher.Changed += (_, _) => Reload();
             watcher.Created += (_, _) => Reload();
