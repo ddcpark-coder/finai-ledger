@@ -70,6 +70,7 @@ export function loadActiveScreenPresentation({
   userId = null,
   screenId,
   trustedLocks = null,
+  verifySystemAuthority = null,
   safeMode = false,
 }) {
   if (safeMode || !storage || !screenId) return DEFAULT_RUNTIME_PRESENTATION;
@@ -81,8 +82,8 @@ export function loadActiveScreenPresentation({
   const lockedProps = collectLockedProps(effectiveLocks);
   const authoritativeLockValues = collectSystemLockValues(effectiveLocks);
 
-  // Read authoritative Mode B (system) record first so system locks preserve ACTUAL system values.
-  const systemRec = readRecord(storage, {
+  // SEC13: Read Mode B (system) record and verify mode, layer, tenant, screen, and approvedBy provenance.
+  const rawSystemRec = readRecord(storage, {
     projectId,
     target,
     tenantId: identity.tenantId,
@@ -90,6 +91,17 @@ export function loadActiveScreenPresentation({
     screenId,
     mode: "B",
   });
+  const systemRec =
+    rawSystemRec &&
+    rawSystemRec.mode === "B" &&
+    rawSystemRec.layer === "system" &&
+    rawSystemRec.tenantId === identity.tenantId &&
+    rawSystemRec.screenId === screenId &&
+    typeof rawSystemRec.approvedBy === "string" &&
+    rawSystemRec.approvedBy.trim().length > 0 &&
+    (typeof verifySystemAuthority !== "function" || verifySystemAuthority(rawSystemRec) === true)
+      ? rawSystemRec
+      : null;
   const sysPres = systemRec?.presentation ?? null;
 
   // Read Mode A (personal) record only when a verified/explicit userId is present.

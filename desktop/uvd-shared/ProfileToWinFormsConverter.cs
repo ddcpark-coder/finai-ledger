@@ -263,13 +263,21 @@ public static class ProfileToWinFormsConverter
         string profileName,
         string payloadJson,
         string fallbackTheme,
-        string mode = "A")
+        string mode = "A",
+        string? publisherRole = null,
+        IReadOnlySet<string>? publisherPermissions = null)
     {
         try
         {
+            var isSystem = string.Equals(mode, "B", StringComparison.OrdinalIgnoreCase);
+            if (isSystem && (publisherPermissions is null || !publisherPermissions.Contains("uvd.publish")))
+            {
+                return new UvdRuntimeWriteResult(false, string.Empty, string.Empty, 0, string.Empty, Error: "PERMISSION_DENIED: uvd.publish required for Mode B.");
+            }
+
             var theme = ExtractTheme(payloadJson, fallbackTheme);
             var controls = ExtractControlPatches(payloadJson, fallbackTheme);
-            var finalPath = GetScopedRuntimePath(tenantId, userId, screenId, mode);
+            var finalPath = GetScopedRuntimePath(tenantId, userId, screenId, isSystem ? "B" : "A");
             var dir = Path.GetDirectoryName(finalPath)!;
             Directory.CreateDirectory(dir);
             var backupPath = finalPath + ".last-valid";
@@ -278,13 +286,17 @@ public static class ProfileToWinFormsConverter
             var bodyObj = new Dictionary<string, object?>
             {
                 ["schemaVersion"] = SchemaVersion,
-                ["mode"] = mode,
+                ["mode"] = isSystem ? "B" : "A",
                 ["tenantId"] = tenantId,
-                ["userId"] = mode == "B" ? "__system__" : userId,
+                ["userId"] = isSystem ? "__system__" : userId,
                 ["screenId"] = screenId,
                 ["profileName"] = profileName,
                 ["theme"] = theme,
                 ["safeMode"] = false,
+                ["publishedBy"] = userId,
+                ["publisherRole"] = publisherRole ?? (isSystem ? "admin" : "user"),
+                ["publisherPermission"] = isSystem ? "uvd.publish" : "uvd.customize",
+                ["sourceKind"] = isSystem ? "trusted-system-distribution" : "personal-runtime",
                 ["activatedAtUtc"] = DateTime.UtcNow.ToString("O"),
                 ["controls"] = controls,
             };

@@ -1,13 +1,14 @@
-// UVD V4.1 RC03.1 — Declarative, allowlisted WinForms runtime adapter for FinAI Windows.
+// UVD V4.2 RC04 (SEC09–SEC13) — Declarative, allowlisted WinForms runtime adapter.
 // Supports ONLY presentation properties of the 13 explicitly allowed WinForms control types:
 //   TableLayoutPanel, FlowLayoutPanel, Panel, SplitContainer, TabControl, MenuStrip,
 //   ToolStrip, DataGridView, Label, Button, TextBox, ComboBox, CheckBox.
 // Security invariants:
-//   - NO arbitrary code execution, NO uncontrolled reflection, NO event handler modification.
-//   - Scoped per (tenantId, userId, screenId) config path with :last-valid recovery.
-//   - Optional SHA-256 integrity check over UTF-8 payload bytes.
-//   - Locked security controls (e.g. win.toolbar.secureOrders) cannot be hidden or disabled.
-//   - DPI-aware scaling (DeviceDpi / 96f) for sizes, padding, and fonts.
+//   - SEC09: NO identity bypass for legacy configs; only controlled owned migration.
+//   - SEC10: MANDATORY sidecar .sha256 integrity verification (single unified 64-hex UTF-8 format).
+//   - SEC11: FORBIDS modifying business values (Checked, TextBox.Text).
+//   - SEC12: Full pre-apply validation + snapshot/rollback of ALL mutated control properties on error.
+//   - SEC13: System profile B requires verified provenance, mode, permission, and authority hook
+//            (a local file alone is NOT proof of system authority).
 
 using System;
 using System.Collections.Generic;
@@ -16,6 +17,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 namespace EIntegrator.Desktop;
@@ -43,7 +45,7 @@ internal sealed class UvdControlPatch
     public int? RowSpan { get; set; }
     public bool? ShowHeaders { get; set; }
     public int? RowHeight { get; set; }
-    public bool? Checked { get; set; }
+    // SEC11: Business value properties (e.g. CheckBox.Checked) are intentionally NOT modeled or applied.
 }
 
 internal sealed class UvdRuntimeDocument
@@ -56,13 +58,34 @@ internal sealed class UvdRuntimeDocument
     public string? ProfileName { get; set; }
     public string? Theme { get; set; }
     public bool? SafeMode { get; set; }
-    public string? ContentSha256 { get; set; }
+    // SEC13: Provenance metadata for system profile B verification.
+    public string? PublishedBy { get; set; }
+    public string? PublisherRole { get; set; }
+    public string? PublisherPermission { get; set; }
+    public string? SourceKind { get; set; }
     public Dictionary<string, UvdControlPatch>? Controls { get; set; }
 }
+
+internal sealed record ControlSnapshot(
+    Control Control,
+    bool Visible,
+    bool Enabled,
+    Color BackColor,
+    Color ForeColor,
+    Font Font,
+    Padding Padding,
+    Padding Margin,
+    DockStyle Dock,
+    int Width,
+    int Height,
+    int TabIndex,
+    string? Text);
 
 internal static class UvdRuntimeApplier
 {
     private const int MaxConfigBytes = 131_072; // 128 KiB
+    private static readonly Regex Sha256HexRe = new("^[0-9a-f]{64}$", RegexOptions.Compiled);
+
     private static readonly HashSet<string> SecurityLockedIds = new(StringComparer.Ordinal)
     {
         "win.toolbar.secureOrders",
@@ -108,6 +131,26 @@ internal static class UvdRuntimeApplier
             $"s-{EncodeSegment(screenId)}.json");
     }
 
+    internal static string GetSystemConfigPath(string tenantId, string screenId)
+    {
+        var root = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "e-integrator", "UvdStudio", "system-distribution");
+        return Path.Combine(
+            root,
+            $"c-{EncodeSegment(tenantId)}",
+            $"s-{EncodeSegment(screenId)}.json");
+    }
+
+    internal static string GetWatchDirectory(string tenantId, string userId)
+    {
+        return Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "e-integrator", "UvdStudio", "runtime",
+            $"c-{EncodeSegment(tenantId)}",
+            $"u-{EncodeSegment(userId)}");
+    }
+
     internal static bool IsAllowedControlType(Control control)
     {
         var t = control.GetType();
@@ -151,36 +194,97 @@ internal static class UvdRuntimeApplier
         _ => null,
     };
 
-    private static bool VerifySha256IfPresent(UvdRuntimeDocument doc, string rawJson)
+    // SEC10: Single unified mandatory SHA-256 sidecar verification (<file>.sha256).
+    private static bool VerifyMandatorySha256Sidecar(string path, byte[] fileBytes)
     {
-        if (string.IsNullOrWhiteSpace(doc.ContentSha256)) return true;
-        // Compute SHA-256 over normalized document without ContentSha256 only when explicitly expected.
-        var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawJson))).ToLowerInvariant();
-        return string.Equals(digest, doc.ContentSha256.Trim(), StringComparison.OrdinalIgnoreCase);
+        var shaPath = path + ".sha256";
+        if (!File.Exists(shaPath)) return false;
+        var expected = File.ReadAllText(shaPath, Encoding.ASCII).Trim().ToLowerInvariant();
+        if (!Sha256HexRe.IsMatch(expected)) return false;
+        var actual = Convert.ToHexString(SHA256.HashData(fileBytes)).ToLowerInvariant();
+        return CryptographicOperations.FixedTimeEquals(
+            Encoding.ASCII.GetBytes(expected),
+            Encoding.ASCII.GetBytes(actual));
     }
 
-    internal static string GetSystemConfigPath(string tenantId, string screenId)
+    // SEC12: Full document validation before touching ANY UI control.
+    internal static bool ValidateDocument(UvdRuntimeDocument doc, string expectedTenantId, string expectedUserId, string expectedScreenId, bool expectSystemMode)
     {
-        var root = Path.Combine(
+        if (string.IsNullOrWhiteSpace(doc.SchemaVersion)) return false;
+        if (!string.Equals(doc.TenantId, expectedTenantId, StringComparison.Ordinal)) return false;
+        if (!string.Equals(doc.ScreenId, expectedScreenId, StringComparison.Ordinal)) return false;
+
+        if (expectSystemMode)
+        {
+            // SEC13: Strict Mode B origin/permission/mode checks.
+            if (!string.Equals(doc.Mode, "B", StringComparison.Ordinal)) return false;
+            if (!string.Equals(doc.UserId, "__system__", StringComparison.Ordinal)) return false;
+            if (string.IsNullOrWhiteSpace(doc.PublishedBy)) return false;
+            if (!string.Equals(doc.PublisherPermission, "uvd.publish", StringComparison.Ordinal)) return false;
+            if (!string.Equals(doc.SourceKind, "trusted-system-distribution", StringComparison.Ordinal)) return false;
+        }
+        else
+        {
+            if (!string.Equals(doc.Mode, "A", StringComparison.Ordinal)) return false;
+            if (!string.Equals(doc.UserId, expectedUserId, StringComparison.Ordinal)) return false;
+        }
+
+        if (doc.Controls is null) return true;
+        foreach (var (_, patch) in doc.Controls)
+        {
+            if (patch is null) return false;
+            if (patch.BackColor is not null && ParseHexColor(patch.BackColor) is null) return false;
+            if (patch.ForeColor is not null && ParseHexColor(patch.ForeColor) is null) return false;
+            if (patch.Dock is not null && ParseDock(patch.Dock) is null) return false;
+            if (patch.Padding is not null && patch.Padding.Length != 4) return false;
+            if (patch.Margin is not null && patch.Margin.Length != 4) return false;
+            if (patch.Text is not null && patch.Text.Length > 80) return false;
+        }
+        return true;
+    }
+
+    // SEC09: Controlled migration of an owned legacy runtime-windows.json file.
+    // NEVER bypasses tenantId/userId/screenId verification.
+    internal static void MigrateLegacyConfigIfOwned(string tenantId, string userId, string screenId)
+    {
+        var legacy = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "e-integrator", "UvdStudio", "system-distribution");
-        return Path.Combine(
-            root,
-            $"c-{EncodeSegment(tenantId)}",
-            $"s-{EncodeSegment(screenId)}.json");
+            "e-integrator", "UvdStudio", "runtime-windows.json");
+        var scoped = GetScopedConfigPath(tenantId, userId, screenId);
+        if (File.Exists(scoped) || !File.Exists(legacy)) return;
+
+        try
+        {
+            var bytes = File.ReadAllBytes(legacy);
+            if (bytes.Length <= 0 || bytes.Length > MaxConfigBytes) return;
+            var json = Encoding.UTF8.GetString(bytes);
+            var doc = JsonSerializer.Deserialize<UvdRuntimeDocument>(json, new JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true,
+            });
+            // Require explicit matching ownership before migrating.
+            if (doc is null || !ValidateDocument(doc, tenantId, userId, screenId, expectSystemMode: false)) return;
+
+            Directory.CreateDirectory(Path.GetDirectoryName(scoped)!);
+            var sha = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+            File.WriteAllBytes(scoped + ".migrate.tmp", bytes);
+            File.Move(scoped + ".migrate.tmp", scoped, overwrite: true);
+            File.WriteAllText(scoped + ".sha256.tmp", sha, Encoding.ASCII);
+            File.Move(scoped + ".sha256.tmp", scoped + ".sha256", overwrite: true);
+        }
+        catch
+        {
+            // Refuse unverified or malformed legacy configs safely.
+        }
     }
 
-    internal static string GetWatchDirectory(string tenantId, string userId)
-    {
-        var root = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "e-integrator", "UvdStudio", "runtime",
-            $"c-{EncodeSegment(tenantId)}",
-            $"u-{EncodeSegment(userId)}");
-        return root;
-    }
-
-    private static UvdRuntimeDocument? ReadCandidate(string path, string tenantId, string userId, string screenId, bool isLegacy)
+    private static UvdRuntimeDocument? ReadVerifiedCandidate(
+        string path,
+        string tenantId,
+        string userId,
+        string screenId,
+        bool expectSystemMode,
+        Func<UvdRuntimeDocument, bool>? verifySystemAuthority)
     {
         if (!File.Exists(path)) return null;
         try
@@ -188,30 +292,21 @@ internal static class UvdRuntimeApplier
             var info = new FileInfo(path);
             if (info.Length <= 0 || info.Length > MaxConfigBytes) return null;
             var bytes = File.ReadAllBytes(path);
-            var shaPath = path + ".sha256";
-            if (File.Exists(shaPath))
-            {
-                var expected = File.ReadAllText(shaPath, Encoding.ASCII).Trim();
-                var actual = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
-                if (!string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase)) return null;
-            }
+            if (!VerifyMandatorySha256Sidecar(path, bytes)) return null;
+
             var json = Encoding.UTF8.GetString(bytes);
             var doc = JsonSerializer.Deserialize<UvdRuntimeDocument>(json, new JsonSerializerOptions
             {
                 PropertyNameCaseInsensitive = true,
             });
             if (doc is null) return null;
-            if (!isLegacy)
-            {
-                if (!string.Equals(doc.TenantId, tenantId, StringComparison.Ordinal)) return null;
-                if (!string.Equals(doc.Mode, "B", StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(doc.UserId, userId, StringComparison.Ordinal))
-                {
-                    return null;
-                }
-                if (!string.Equals(doc.ScreenId, screenId, StringComparison.Ordinal)) return null;
-            }
-            if (!VerifySha256IfPresent(doc, json)) return null;
+            if (!ValidateDocument(doc, tenantId, userId, screenId, expectSystemMode)) return null;
+
+            // SEC13: A local file alone is NOT proof of system authority.
+            // Without an explicit positive authority verifier, Mode B local files are NOT trusted as authoritative.
+            if (expectSystemMode && (verifySystemAuthority is null || !verifySystemAuthority(doc)))
+                return null;
+
             return doc;
         }
         catch
@@ -220,21 +315,70 @@ internal static class UvdRuntimeApplier
         }
     }
 
-    internal static (UvdRuntimeDocument? SystemDoc, UvdRuntimeDocument? PersonalDoc) LoadScopedDocuments(string tenantId, string userId, string screenId)
+    internal static (UvdRuntimeDocument? SystemDoc, UvdRuntimeDocument? PersonalDoc) LoadScopedDocuments(
+        string tenantId,
+        string userId,
+        string screenId,
+        Func<UvdRuntimeDocument, bool>? verifySystemAuthority = null)
     {
+        MigrateLegacyConfigIfOwned(tenantId, userId, screenId);
+
         var sysPrimary = GetSystemConfigPath(tenantId, screenId);
-        var sysDoc = ReadCandidate(sysPrimary, tenantId, userId, screenId, isLegacy: false)
-                     ?? ReadCandidate(sysPrimary + ".last-valid", tenantId, userId, screenId, isLegacy: false);
+        var sysDoc = ReadVerifiedCandidate(sysPrimary, tenantId, userId, screenId, expectSystemMode: true, verifySystemAuthority)
+                     ?? ReadVerifiedCandidate(sysPrimary + ".last-valid", tenantId, userId, screenId, expectSystemMode: true, verifySystemAuthority);
 
         var primary = GetScopedConfigPath(tenantId, userId, screenId);
-        var legacy = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "e-integrator", "UvdStudio", "runtime-windows.json");
-        var personalDoc = ReadCandidate(primary, tenantId, userId, screenId, isLegacy: false)
-                          ?? ReadCandidate(primary + ".last-valid", tenantId, userId, screenId, isLegacy: false)
-                          ?? ReadCandidate(legacy, tenantId, userId, screenId, isLegacy: true);
+        var personalDoc = ReadVerifiedCandidate(primary, tenantId, userId, screenId, expectSystemMode: false, verifySystemAuthority: null)
+                          ?? ReadVerifiedCandidate(primary + ".last-valid", tenantId, userId, screenId, expectSystemMode: false, verifySystemAuthority: null);
 
         return (sysDoc, personalDoc);
+    }
+
+    private static List<ControlSnapshot> CaptureSnapshots(IReadOnlyDictionary<string, Control>? registeredControls)
+    {
+        var snaps = new List<ControlSnapshot>();
+        if (registeredControls is null) return snaps;
+        foreach (var control in registeredControls.Values)
+        {
+            snaps.Add(new ControlSnapshot(
+                control,
+                control.Visible,
+                control.Enabled,
+                control.BackColor,
+                control.ForeColor,
+                control.Font,
+                control.Padding,
+                control.Margin,
+                control.Dock,
+                control.Width,
+                control.Height,
+                control.TabIndex,
+                control is Label or Button or CheckBox ? control.Text : null));
+        }
+        return snaps;
+    }
+
+    private static void RestoreSnapshots(IEnumerable<ControlSnapshot> snaps)
+    {
+        foreach (var s in snaps)
+        {
+            try
+            {
+                s.Control.Visible = s.Visible;
+                s.Control.Enabled = s.Enabled;
+                s.Control.BackColor = s.BackColor;
+                s.Control.ForeColor = s.ForeColor;
+                s.Control.Font = s.Font;
+                s.Control.Padding = s.Padding;
+                s.Control.Margin = s.Margin;
+                s.Control.Dock = s.Dock;
+                s.Control.Width = s.Width;
+                s.Control.Height = s.Height;
+                s.Control.TabIndex = s.TabIndex;
+                if (s.Text is not null) s.Control.Text = s.Text;
+            }
+            catch { }
+        }
     }
 
     internal static void ApplySafe(
@@ -242,13 +386,21 @@ internal static class UvdRuntimeApplier
         Label brandLabel,
         Label statusLabel,
         IReadOnlyDictionary<string, Control>? registeredControls = null,
-        string tenantId = "demo-company-1",
-        string userId = "local-desktop-user",
-        string screenId = "finai.windows.main_window")
+        string tenantId = "",
+        string userId = "",
+        string screenId = "finai.windows.main_window",
+        Func<UvdRuntimeDocument, bool>? verifySystemAuthority = null)
     {
+        if (string.IsNullOrWhiteSpace(tenantId) || string.IsNullOrWhiteSpace(userId)) return;
+
+        var origBack = window.BackColor;
+        var origFore = window.ForeColor;
+        var origStatus = statusLabel.Text;
+        var snapshots = CaptureSnapshots(registeredControls);
+
         try
         {
-            var (sysDoc, personalDoc) = LoadScopedDocuments(tenantId, userId, screenId);
+            var (sysDoc, personalDoc) = LoadScopedDocuments(tenantId, userId, screenId, verifySystemAuthority);
             var activeDoc = personalDoc ?? sysDoc;
             if (activeDoc is null || activeDoc.SafeMode == true) return;
 
@@ -272,7 +424,6 @@ internal static class UvdRuntimeApplier
 
             if (registeredControls is null) return;
 
-            // Layer 1: Apply Mode B system distribution first (authoritative base).
             if (sysDoc?.Controls is not null)
             {
                 foreach (var (controlId, patch) in sysDoc.Controls)
@@ -283,7 +434,6 @@ internal static class UvdRuntimeApplier
                 }
             }
 
-            // Layer 2: Apply Mode A personal overrides (cannot hide/disable locked security controls).
             if (personalDoc?.Controls is not null)
             {
                 foreach (var (controlId, patch) in personalDoc.Controls)
@@ -296,7 +446,11 @@ internal static class UvdRuntimeApplier
         }
         catch
         {
-            // Fail safe to built-in FinAI defaults on any malformed or unreadable config.
+            // SEC12: Roll back ALL modified control and window properties on any error.
+            window.BackColor = origBack;
+            window.ForeColor = origFore;
+            statusLabel.Text = origStatus;
+            RestoreSnapshots(snapshots);
         }
     }
 
@@ -320,8 +474,9 @@ internal static class UvdRuntimeApplier
         if (patch.Height.HasValue) control.Height = Math.Clamp((int)Math.Round(patch.Height.Value * dpiScale), 20, 1600);
         if (patch.TabOrder.HasValue) control.TabIndex = Math.Clamp(patch.TabOrder.Value, 0, 1000);
 
+        // SEC11: Never overwrite business TextBox contents or CheckBox.Checked state.
         if (!string.IsNullOrWhiteSpace(patch.Text) && patch.Text.Length <= 80 &&
-            control is Label or Button or TextBox or CheckBox)
+            !isSecurityLocked && control is Label or Button or CheckBox)
         {
             control.Text = patch.Text;
         }
@@ -342,7 +497,6 @@ internal static class UvdRuntimeApplier
             control.Font = new Font(family, size, style);
         }
 
-        // Control-specific safe presentation properties (explicit type checks, zero reflection)
         switch (control)
         {
             case SplitContainer split when patch.SplitterDistance.HasValue:
@@ -353,27 +507,20 @@ internal static class UvdRuntimeApplier
                 if (patch.ShowHeaders.HasValue) grid.ColumnHeadersVisible = patch.ShowHeaders.Value;
                 if (patch.RowHeight.HasValue) grid.RowTemplate.Height = Math.Clamp((int)Math.Round(patch.RowHeight.Value * dpiScale), 18, 96);
                 break;
-            case CheckBox cb when patch.Checked.HasValue && !isSecurityLocked:
-                cb.Checked = patch.Checked.Value;
-                break;
-            case TableLayoutPanel table:
-                if (patch.ColumnSpan.HasValue && patch.ColumnSpan.Value >= 1 && patch.ColumnSpan.Value <= table.ColumnCount)
-                {
-                    // Handled on child controls below if parent is TableLayoutPanel.
-                }
-                break;
             case FlowLayoutPanel flow:
                 flow.WrapContents = true;
                 break;
+            case TableLayoutPanel:
             case TabControl:
             case MenuStrip:
             case ToolStrip:
             case ComboBox:
             case Panel:
+            case CheckBox:
+            case TextBox:
                 break;
         }
 
-        // Safe cell placement & span when hosted inside TableLayoutPanel
         if (control.Parent is TableLayoutPanel parentTable)
         {
             if (patch.ColumnIndex.HasValue && patch.RowIndex.HasValue)

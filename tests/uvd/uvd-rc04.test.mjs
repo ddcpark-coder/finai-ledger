@@ -74,3 +74,43 @@ test("RC04 config migrations upgrade legacy RC01/RC02 (4.0.0 -> 4.1.0 -> 4.2.0) 
   assert.equal(mig.config.projectId, "finai-ledger");
   assert.equal(mig.config.platform, "WEB");
 });
+
+test("SEC13: Local Mode B record without valid provenance/authority is NOT trusted", async () => {
+  const { runtimeConfigKey } = await import("../../app/uvd/im/implementationEngine.mjs");
+  const { loadActiveScreenPresentation, DEFAULT_RUNTIME_PRESENTATION } = await import("../../app/uvd/im/runtimeConfigAdapter.mjs");
+  const map = new Map();
+  const storage = { getItem: (k) => (map.has(k) ? map.get(k) : null), setItem: (k, v) => map.set(k, String(v)), removeItem: (k) => map.delete(k) };
+
+  const keyB = runtimeConfigKey({ projectId: "finai-ledger", target: "WEB", tenantId: "t1", userId: null, screenId: "finai.screen.issued_invoices", mode: "B" });
+  // Spoofed Mode B record missing approvedBy and layer="system"
+  storage.setItem(keyB, JSON.stringify({
+    mode: "B",
+    tenantId: "t1",
+    screenId: "finai.screen.issued_invoices",
+    presentation: { accent: "danger", density: "compact", showFlowBar: false },
+  }));
+  assert.deepEqual(
+    loadActiveScreenPresentation({ storage, tenantId: "t1", userId: "u1", screenId: "finai.screen.issued_invoices" }),
+    DEFAULT_RUNTIME_PRESENTATION
+  );
+
+  // Even with provenance fields, rejecting verifySystemAuthority blocks elevation
+  storage.setItem(keyB, JSON.stringify({
+    mode: "B",
+    layer: "system",
+    approvedBy: "fake-local",
+    tenantId: "t1",
+    screenId: "finai.screen.issued_invoices",
+    presentation: { accent: "danger", density: "compact", showFlowBar: true },
+  }));
+  assert.deepEqual(
+    loadActiveScreenPresentation({
+      storage,
+      tenantId: "t1",
+      userId: "u1",
+      screenId: "finai.screen.issued_invoices",
+      verifySystemAuthority: () => false,
+    }),
+    DEFAULT_RUNTIME_PRESENTATION
+  );
+});

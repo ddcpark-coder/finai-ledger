@@ -180,7 +180,9 @@ public sealed class MainForm : Form
                 active.Name,
                 active.PayloadJson,
                 _darkTheme ? "dark" : "light",
-                mode: "B");
+                mode: "B",
+                publisherRole: _identity.Role,
+                publisherPermissions: _identity.Permissions);
             UpdateStatus(res.Ok
                 ? $"Sistemski profil '{active.Name}' objavljen (B · {res.ControlCount} kontrol · SHA256 {res.Sha256[..10]}…)."
                 : $"Objava zavrnjena: {res.Error}");
