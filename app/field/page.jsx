@@ -1,4 +1,5 @@
 "use client";
+import {FieldGuide,FieldModules} from "./FieldGuide";
 import PaidWork from "./PaidWork";
 import DemoQuantityReview from "../documents/DemoQuantityReview";
 import OfflinePurchaseReview from "../procurement/OfflinePurchaseReview";
@@ -149,7 +150,8 @@ export default function FieldDemo(){
  const [deviceNotice,setDeviceNotice]=useState("");
  const [reviewed,setReviewed]=useState(null);
  const [queued,setQueued]=useState(null);
- const syncEnabled=syntheticSyncAvailable();
+ const [syncEnabled,setSyncEnabled]=useState(false);
+ useEffect(()=>{setSyncEnabled(syntheticSyncAvailable())},[]);
  const syncMetaKey=id=>"finai:synthetic-sync-test:company-"+id;
  const syncMeta=id=>{
   try{return JSON.parse(localStorage.getItem(syncMetaKey(id))||"null")??{}}
@@ -563,6 +565,8 @@ export default function FieldDemo(){
      Na javnem predogledu se dokumenti nikamor ne pošiljajo.</p>}
    {syncMessage&&<p className="message" role="status">{syncMessage}</p>}
   </section>
+  <FieldGuide key={"help-"+companyId+"-"+lockEpoch} companyId={companyId} queued={queued} proof={proof} reviewed={reviewed} online={online} enabled={syncEnabled}/>
+  {syncEnabled&&<FieldModules key={"modules-"+companyId+"-"+lockEpoch} companyId={companyId} online={online} busy={busy} perform={perform}/>}
   <section className="card" aria-label="Diagnostika mobilne naprave">
    <h2>5. Diagnostika mobilne naprave</h2>
    <p className="small">Preveri, ali brskalnik omogoča lokalno šifriranje,

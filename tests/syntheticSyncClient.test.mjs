@@ -154,3 +154,24 @@ test("synthetic cropped quantity pixels reject transparent, blank and invalid in
  assert.throws(()=>quantityPixels(bytes.fill(255)));
  assert.throws(()=>quantityPixels(bytes.slice(4)));
 });
+test("field module settings require a matching company, allowed IDs, dependency set and exact save response",async()=>{
+ const {fieldSelection}=await import("../app/documents/syntheticSyncClient.mjs");
+ const state={company_id:2,version:4,licensed:["B04","B11","B05","D03"],enabled:[],
+  requires:{B04:[],B11:[],B05:["B04","B11"],D03:["B05"]},demo_only:true,real_sync_enabled:false};
+ const calls=[];
+ const client=createSyntheticSyncClient({origin,base,cookie:()=>"XSRF-TOKEN=csrf",fetcher:async(url,init)=>{
+  calls.push(init);
+  if(url.endsWith("csrf-cookie"))return {ok:true};
+  assert.ok(url.endsWith("/companies/2/demo/field-modules"));
+  return {ok:true,json:async()=>({data:structuredClone(state)})};
+ }});
+ assert.deepEqual(fieldSelection(await client.fieldModules(2),["B05","D03"]),["B04","B11"]);
+ assert.deepEqual(fieldSelection(state,state.licensed),[]);
+ await assert.rejects(client.fieldModules(2,{version:4,enabled:["S11"]}));
+ assert.equal(calls.length,1);
+ state.enabled=["B04","B05","B11","D03"];state.version=5;
+ assert.equal((await client.fieldModules(2,{version:4,enabled:state.licensed})).version,5);
+ assert.equal(calls.at(-1).headers["X-XSRF-TOKEN"],"csrf");
+ await assert.rejects(client.fieldModules(2,{version:5,enabled:[]}));
+ state.company_id=1;await assert.rejects(client.fieldModules(2));
+});
