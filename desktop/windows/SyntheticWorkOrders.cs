@@ -136,6 +136,8 @@ internal sealed partial class EncryptedLedgerStore
             if(IsWorkCancelled(db,company,id))return;
             using var tx=db.BeginTransaction();var now=PurchaseNow();
             CheckPurchasePeriod(db,tx,company,now);
+            var state=Production(db,tx,company).Jobs[id];
+            if(state.Closed||state.Started>0)throw new InvalidOperationException("Close active work explicitly");
             AppendAudit(db,tx,company,session.UserId,"production.cancel.v1",id,now);
             tx.Commit();
         }
@@ -192,20 +194,32 @@ internal sealed partial class EncryptedLedgerStore
             using var tx=db.BeginTransaction();var now=PurchaseNow();CheckPurchasePeriod(db,tx,company,now);
             if(draft!=null)
             {
+                var book=Production(db,tx,company);
+                if(book.Jobs.Values.Any(j=>j.Plan.Job.Id==w.Id||j.Plan.Job.Document==w.Document||
+                    j.Reserved&&!j.Closed&&(Key(j.Plan.Job.Product)==Key(w.Product)||
+                    w.Product.Serial!="-"&&j.Plan.Job.Product.Serial==w.Product.Serial)))
+                    throw new InvalidOperationException("Duplicate work number or reserved output");
+                ReplayValued([..book.Stock,..moves]);
                 var payload=PurchaseArchive(draft);
                 ReadPurchaseArchive<WorkPlan>(payload);
                 AppendAudit(db,tx,company,session.UserId,"production.plan.v1",payload,now);
+                AppendAudit(db,tx,company,session.UserId,ReserveAction,w.Id,now);
+                CheckCommittedStock(Production(db,tx,company));
                 tx.Commit();return w;
             }
+            var current=Production(db,tx,company);
+            if(current.Jobs.TryGetValue(w.Id,out var stage)&&(stage.Closed||stage.Started!=0||plan==null))
+                throw new InvalidOperationException("Work already advanced");
             if(plan!=null)
             {
                 using var cmd=db.CreateCommand();cmd.Transaction=tx;
                 cmd.CommandText="INSERT OR IGNORE INTO accounts(company_id,code) VALUES($c,'9198'),($c,'9199')";
                 cmd.Parameters.AddWithValue("$c",company);cmd.ExecuteNonQuery();
             }
-            foreach(var move in moves)AppendValued(db,tx,session,company,move.Move,move.UnitCents,now);
+            foreach(var move in moves)AppendValued(db,tx,session,company,move.Move,move.UnitCents,now,w.Id);
             w=w with {Journal=PostJournalInTransaction(db,tx,session,company,w.Id,"SYNTHETIC WORK "+w.Document,WorkLines(w,plan),now)};
             AppendAudit(db,tx,company,session.UserId,"production.complete.v1",PurchaseArchive(w),now);
+            CheckCommittedStock(Production(db,tx,company));
             tx.Commit();return w;
         }
     }

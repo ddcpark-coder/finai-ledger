@@ -67,9 +67,9 @@ internal sealed partial class EncryptedLedgerStore
     private static IReadOnlyList<Line> SupplierPaymentLines(SupplierPayment p)=>
         [new("9195",p.Amount,0),new("9196",0,p.Amount)];
 
-    private static List<(string Action,string Payload)> PurchaseEvents(SqliteConnection db,string company)
+    private static List<(string Action,string Payload)> PurchaseEvents(SqliteConnection db,string company,SqliteTransaction? tx=null)
     {
-        using var cmd=db.CreateCommand();
+        using var cmd=db.CreateCommand();cmd.Transaction=tx;
         cmd.CommandText="SELECT action,subject_id FROM audit_events WHERE company_id=$c AND action IN ('purchase.order.v1','purchase.invoice.v1','purchase.payment.v1','purchase.batch.v1','purchase.correction.v1') ORDER BY event_id";
         cmd.Parameters.AddWithValue("$c",company);
         using var reader=cmd.ExecuteReader();
@@ -83,9 +83,9 @@ internal sealed partial class EncryptedLedgerStore
     }
     // Called by the existing valued-stock posting path: a reserved receipt
     // cannot be silently posted against a different price, lot or quantity.
-    private void CheckPurchaseReceiptReservation(SqliteConnection db,string company,StockMove move,long unit)
+    private void CheckPurchaseReceiptReservation(SqliteConnection db,string company,StockMove move,long unit,SqliteTransaction? tx=null)
     {
-        foreach(var e in PurchaseEvents(db,company).Where(x=>x.Action==OrderAction))
+        foreach(var e in PurchaseEvents(db,company,tx).Where(x=>x.Action==OrderAction))
         {
             var order=ReadPurchaseArchive<PurchaseOrder>(e.Payload);
             ValidPurchaseOrder(order);
