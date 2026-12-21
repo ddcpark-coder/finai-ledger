@@ -7,6 +7,7 @@ import { createDefaultRegistries } from "../core/registries.mjs";
 import { createVerifiedHostContext } from "../sp02/profiles.mjs";
 import { createProfileManager } from "../pm/profileManager.mjs";
 import { createImplementationEngine, IMPLEMENTATION_TARGETS } from "./implementationEngine.mjs";
+import { getFinaiTrustedLocks } from "./systemLocks.mjs";
 
 export default function ImplementationCenter() {
   const registries = useMemo(() => createDefaultRegistries(), []);
@@ -24,7 +25,7 @@ export default function ImplementationCenter() {
   const pmRef = useRef(null);
   const imRef = useRef(null);
   if (!pmRef.current) pmRef.current = createProfileManager({ registries });
-  if (!imRef.current) imRef.current = createImplementationEngine({ registries });
+  if (!imRef.current) imRef.current = createImplementationEngine({ registries, trustedLocks: getFinaiTrustedLocks() });
 
   const [theme, setTheme] = useState("dark");
   const [locale, setLocale] = useState("sl");
@@ -33,7 +34,7 @@ export default function ImplementationCenter() {
   const [mode, setMode] = useState("A");
   const [selectedProfileId, setSelectedProfileId] = useState("");
   const [targetPath, setTargetPath] = useState("app/uvd/releases/issued-invoices.uvdprofile");
-  const [baseCommit] = useState("2616834ba1f0b2e189d3c13803d5f657464c5a3a");
+  const [baseCommit] = useState("5f8834de8a5cb80ee4681da8a0cb6b63b8a1a015");
   const [status, setStatus] = useState("");
   const [lastResult, setLastResult] = useState(null);
   const [tick, setTick] = useState(0);
@@ -41,7 +42,11 @@ export default function ImplementationCenter() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     pmRef.current = createProfileManager({ storage: window.localStorage, registries });
-    imRef.current = createImplementationEngine({ storage: window.localStorage, registries });
+    imRef.current = createImplementationEngine({
+      storage: window.localStorage,
+      registries,
+      trustedLocks: getFinaiTrustedLocks(),
+    });
     const active = pmRef.current.getActiveProfile({ hostContext });
     setSelectedProfileId(active.id);
     setTick((t) => t + 1);
@@ -283,6 +288,20 @@ export default function ImplementationCenter() {
               ))}
             </ul>
           )}
+        </div>
+
+        <div className="uvd-node-card" style={{ gap: 8 }}>
+          <h2 className="uvd-panel-title">{isEn ? "3. Connected Designer Modules & Platform Support" : "3. Povezani moduli in podpora platform"}</h2>
+          <div className="uvd-controls" style={{ flexWrap: "wrap" }}>
+            <a className="uvd-btn" href="/uvd/">{isEn ? "Studio & Profiles" : "Studio in profili"}</a>
+            <a className="uvd-btn" href="/uvd/designer/">{isEn ? "Advanced Designer / Diff" : "Napredni Designer / Diff"}</a>
+            <a className="uvd-btn" href="/?module=issued_invoices">{isEn ? "Real Issued Invoices" : "Dejanski Izdani računi"}</a>
+          </div>
+          <div className="uvd-subtitle">
+            {isEn
+              ? "WEB: Grid/Stack/Flex/Split/Dock/Tabs/Absolute + Locks · Windows: 13 allowlisted WinForms controls + DPI + Scoped JSON + Last-valid · Mode C: SHA-256 bundle (auto-PR blocked without scoped token)."
+              : "WEB: Grid/Stack/Flex/Split/Dock/Tabs/Absolute + zaklepi · Windows: 13 dovoljenih WinForms kontrol + DPI + izoliran JSON + :last-valid · Način C: SHA-256 paket (samodejni PR blokiran brez omejenega žetona)."}
+          </div>
         </div>
       </main>
     </div>

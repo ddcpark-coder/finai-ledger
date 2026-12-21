@@ -4,9 +4,11 @@ on:
     paths:
       - "app/uvd/im/**"
       - "app/uvd/implementation/**"
+      - "app/uvd/rc04/**"
       - "app/issued/IssuedInvoicesWorkspace.jsx"
       - "desktop/windows/UvdRuntimeApplier.cs"
       - "desktop/windows/MainWindow.cs"
+      - "desktop/uvd-studio/MainForm.cs"
       - "tests/uvd/uvd-rc03.test.mjs"
       - "tests/e2e/uvd-rc03.spec.cjs"
       - "docs/uvd/UVD_RC03_*"

@@ -118,15 +118,29 @@ internal sealed class MainWindow : Form
         top.Controls.Add(refresh, 5, 0);
         top.Controls.Add(zoomOut, 6, 0);
         top.Controls.Add(zoomReset, 7, 0);
-        UvdRuntimeApplier.ApplySafe(this, brand, status);
         top.Controls.Add(zoomIn, 8, 0);
-
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 60f));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
         layout.Controls.Add(top, 0, 0);
         layout.Controls.Add(browser, 0, 1);
         Controls.Add(layout);
+
+        var registeredControls = new System.Collections.Generic.Dictionary<string, Control>(StringComparer.Ordinal)
+        {
+            ["win.toolbar.brand"] = brand,
+            ["win.toolbar.status"] = status,
+            ["win.toolbar.secureOrders"] = secureOrders,
+            ["win.toolbar.export"] = export,
+            ["win.toolbar.restore"] = restore,
+            ["win.toolbar.refresh"] = refresh,
+            ["win.toolbar.zoomOut"] = zoomOut,
+            ["win.toolbar.zoomReset"] = zoomReset,
+            ["win.toolbar.zoomIn"] = zoomIn,
+            ["win.layout.top"] = top,
+            ["win.layout.root"] = layout,
+        };
+        UvdRuntimeApplier.ApplySafe(this, brand, status, registeredControls);
         Shown += async (_, _) => await InitializeAsync();
     }
 

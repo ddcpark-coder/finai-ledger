@@ -1,9 +1,9 @@
-// UVD V4.1 RC03.1 — Universal Implementation Engine (IM01–IM16 + SEC01–SEC08).
+// UVD V4.1 RC03.1 — Universal Implementation Engine (IM01–IM16 + full SEC01–SEC08).
 // Modes:
 //   A = Personal Implementation (isolated per project+target+tenant+user+screen)
-//   B = System Implementation (SYSTEM -> TENANT -> ROLE -> USER, locks, audit, atomic activate/rollback)
+//   B = System Implementation (SYSTEM -> TENANT -> ROLE -> USER, authoritative locks, audit, WAL tx)
 //   C = Development Implementation (registered repo & exact config files, real SHA-256 over UTF-8,
-//       baseCommit verification hook; never fakes remote writes or commit checks)
+//       mandatory baseCommit verification when preparing real writes; never fakes remote writes)
 
 import { cloneConfig } from "../core/defaults.mjs";
 import { validateLayoutConfig } from "../core/validator.mjs";
@@ -13,6 +13,15 @@ import { createAuditLog } from "../sp02/auditLog.mjs";
 
 export const IMPLEMENTATION_MODES = Object.freeze(["A", "B", "C"]);
 export const IMPLEMENTATION_TARGETS = Object.freeze(["WEB", "Windows", "Mobile"]);
+export const SUPPORTED_CONTAINER_TYPES = Object.freeze([
+  "grid",
+  "stack",
+  "flex",
+  "split",
+  "dock",
+  "tabs",
+  "absolute",
+]);
 
 const UTF8_ENCODER = new TextEncoder();
 const LAYER_RANK = Object.freeze({ system: 0, tenant: 1, role: 2, user: 3 });
@@ -42,10 +51,11 @@ export const FINAI_SCREEN_REGISTRY = Object.freeze([
     labelEn: "Issued invoices (real FinAI screen)",
     sourceFile: "app/issued/IssuedInvoicesWorkspace.jsx",
     stableComponentIds: Object.freeze([
+      "issued.business_chain",
       "issued.toolbar",
+      "issued.flow",
       "issued.list",
       "issued.detail",
-      "issued.flow",
       "issued.actions.create",
       "issued.actions.issue",
       "issued.actions.send",
@@ -61,11 +71,16 @@ export const FINAI_SCREEN_REGISTRY = Object.freeze([
     sourceFile: "desktop/windows/MainWindow.cs",
     stableComponentIds: Object.freeze([
       "win.toolbar.brand",
+      "win.toolbar.status",
       "win.toolbar.secureOrders",
       "win.toolbar.export",
       "win.toolbar.restore",
       "win.toolbar.refresh",
-      "win.toolbar.zoom",
+      "win.toolbar.zoomOut",
+      "win.toolbar.zoomReset",
+      "win.toolbar.zoomIn",
+      "win.layout.top",
+      "win.layout.root",
     ]),
   }),
   Object.freeze({
@@ -76,7 +91,14 @@ export const FINAI_SCREEN_REGISTRY = Object.freeze([
     labelSl: "UVD Studio (/uvd/)",
     labelEn: "UVD Studio (/uvd/)",
     sourceFile: "app/uvd/components/UvdStudio.jsx",
-    stableComponentIds: Object.freeze(["root-grid", "widget-kpi-1", "widget-kpi-2", "widget-alerts", "widget-invoices", "widget-cashflow"]),
+    stableComponentIds: Object.freeze([
+      "root-grid",
+      "widget-kpi-1",
+      "widget-kpi-2",
+      "widget-alerts",
+      "widget-invoices",
+      "widget-cashflow",
+    ]),
   }),
 ]);
 
@@ -139,6 +161,10 @@ export function historyStorageKey({
   ].join(":");
 }
 
+export function walStorageKey(scope) {
+  return `${runtimeConfigKey(scope)}:wal`;
+}
+
 // SEC01: Real cryptographic SHA-256 over UTF-8 bytes (no non-crypto fallback).
 export async function sha256Hex(input) {
   const subtle = globalThis.crypto?.subtle;
@@ -177,11 +203,18 @@ export function assertProfileOwnership(profile, hostContext) {
   return { ok: true };
 }
 
-function collectNodeIds(node, out = []) {
+function collectNodes(node, out = []) {
   if (!node || typeof node !== "object") return out;
-  if (typeof node.id === "string") out.push(node.id);
+  out.push(node);
   if (Array.isArray(node.children)) {
-    for (const child of node.children) collectNodeIds(child, out);
+    for (const child of node.children) collectNodes(child, out);
+  }
+  return out;
+}
+
+function collectNodeIds(node, out = []) {
+  for (const n of collectNodes(node)) {
+    if (typeof n.id === "string") out.push(n.id);
   }
   return out;
 }
@@ -196,25 +229,33 @@ export function checkTrustedLocks(trustedLocks, profile, targetLayer = null) {
   for (const lock of trustedLocks.list()) {
     const lockRank = LAYER_RANK[lock.sourceLayer] ?? 0;
     const actingRank = LAYER_RANK[effectiveLayer] ?? 3;
-    if (actingRank <= lockRank && effectiveLayer !== "user") {
-      // Only allow same/higher authority layer when NOT bypassing a system wildcard lock from a user profile
-      if (profile?.layer !== "user") continue;
+    if (actingRank <= lockRank && effectiveLayer !== "user" && profile?.layer !== "user") {
+      continue;
     }
 
-    const appliesToWildcardNode = lock.nodeId === "*" || nodeIds.has(lock.nodeId);
-    if (!appliesToWildcardNode) continue;
+    const appliesToNode =
+      lock.nodeId === "*" ||
+      nodeIds.has(lock.nodeId) ||
+      (lock.lockedProperties || []).some((p) => Object.prototype.hasOwnProperty.call(presentation, p));
+    if (!appliesToNode) continue;
 
-    // Any user-layer profile attempting to touch a locked node violates the lock.
     if (profile?.layer === "user") {
       if (lock.lockedProperties.includes("*")) {
         return { ok: false, reason: "TRUSTED_LOCK_VIOLATION", lock };
       }
+      const lockedValues =
+        typeof trustedLocks.getLockedValues === "function" ? trustedLocks.getLockedValues(lock.nodeId) : null;
       for (const prop of lock.lockedProperties) {
         if (Object.prototype.hasOwnProperty.call(presentation, prop)) {
-          return { ok: false, reason: "TRUSTED_LOCK_VIOLATION", lock, property: prop };
+          // If authoritative locked value is specified and differs, reject.
+          if (!lockedValues || presentation[prop] !== lockedValues[prop]) {
+            return { ok: false, reason: "TRUSTED_LOCK_VIOLATION", lock, property: prop };
+          }
         }
         if (profile?.payload?.layout && Object.prototype.hasOwnProperty.call(profile.payload.layout, prop)) {
-          return { ok: false, reason: "TRUSTED_LOCK_VIOLATION", lock, property: prop };
+          if (!lockedValues || profile.payload.layout[prop] !== lockedValues[prop]) {
+            return { ok: false, reason: "TRUSTED_LOCK_VIOLATION", lock, property: prop };
+          }
         }
       }
     }
@@ -228,21 +269,83 @@ function readRevision(storage, key) {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
 }
 
-// SEC07 (transactional consistency): snapshot & roll back all mutated storage keys on any failure.
-function runStorageTransaction(storage, keys, fn) {
-  const backups = new Map();
-  for (const k of keys) {
-    backups.set(k, storage.getItem(k));
-  }
+// Crash-safe Write-Ahead Journal (WAL) recovery.
+// If the app terminated abruptly while committing multi-key updates, any pending WAL entry
+// restores all keys to their exact pre-transaction snapshots before the next read/write.
+export function recoverPendingTransactions({ storage, scope }) {
+  if (!storage || !scope) return { recovered: false };
+  const walKey = walStorageKey(scope);
+  const rawWal = storage.getItem(walKey);
+  if (!rawWal) return { recovered: false };
+
   try {
-    return fn();
+    const wal = JSON.parse(rawWal);
+    if (wal && wal.backups && typeof wal.backups === "object") {
+      for (const [k, prev] of Object.entries(wal.backups)) {
+        if (prev === null || prev === undefined) storage.removeItem(k);
+        else storage.setItem(k, String(prev));
+      }
+    }
+    storage.removeItem(walKey);
+    return { recovered: true, walId: wal?.id ?? null };
+  } catch {
+    storage.removeItem(walKey);
+    return { recovered: false, corruptedWalCleared: true };
+  }
+}
+
+// SEC07 (crash-safe transactional consistency): write WAL -> apply -> clear WAL.
+// On any thrown exception OR simulated abrupt crash, backups are restored atomically.
+function runStorageTransaction(storage, scope, keys, fn) {
+  // Always recover any interrupted previous transaction first.
+  recoverPendingTransactions({ storage, scope });
+
+  const walKey = walStorageKey(scope);
+  const backups = {};
+  for (const k of keys) {
+    backups[k] = storage.getItem(k);
+  }
+  const walPayload = {
+    id: `wal-${Date.now().toString(36)}`,
+    startedAt: new Date().toISOString(),
+    backups,
+  };
+  storage.setItem(walKey, JSON.stringify(walPayload));
+  try {
+    const result = fn();
+    storage.removeItem(walKey);
+    return result;
   } catch (err) {
-    for (const [k, prev] of backups.entries()) {
+    for (const [k, prev] of Object.entries(backups)) {
       if (prev === null || prev === undefined) storage.removeItem(k);
       else storage.setItem(k, prev);
     }
+    storage.removeItem(walKey);
     throw err;
   }
+}
+
+// Validate complete profile payload (not only LayoutNode) before conversion or activation.
+function validateFullProfilePayload(payload, registries) {
+  const errors = [];
+  if (!payload || typeof payload !== "object") {
+    return { valid: false, errors: [{ code: "MISSING_PAYLOAD", message: "Profil nima veljavnega objekta payload." }] };
+  }
+  const layoutVal = validateLayoutConfig(payload.layout, registries);
+  if (!layoutVal.valid) errors.push(...layoutVal.errors);
+
+  for (const listField of ["navigation", "toolbars", "forms", "screens", "interactions"]) {
+    if (payload[listField] !== undefined && !Array.isArray(payload[listField])) {
+      errors.push({ code: "INVALID_FIELD_TYPE", message: `Polje '${listField}' mora biti seznam.` });
+    }
+  }
+  if (payload.deviceSettings !== undefined && (typeof payload.deviceSettings !== "object" || payload.deviceSettings === null)) {
+    errors.push({ code: "INVALID_FIELD_TYPE", message: "Polje 'deviceSettings' mora biti objekt." });
+  }
+  if (payload.nativeWinForms !== undefined && (typeof payload.nativeWinForms !== "object" || payload.nativeWinForms === null)) {
+    errors.push({ code: "INVALID_FIELD_TYPE", message: "Polje 'nativeWinForms' mora biti objekt." });
+  }
+  return { valid: errors.length === 0, errors };
 }
 
 export function createImplementationEngine({
@@ -254,7 +357,8 @@ export function createImplementationEngine({
 } = {}) {
   if (!registries) throw new Error("ImplementationEngine zahteva 'registries'.");
 
-  function loadHistory(scope) {
+  function loadHistory(scope, { skipRecovery = false } = {}) {
+    if (!skipRecovery) recoverPendingTransactions({ storage, scope });
     const raw = storage.getItem(historyStorageKey(scope));
     if (!raw) return [];
     try {
@@ -269,11 +373,14 @@ export function createImplementationEngine({
     storage.setItem(historyStorageKey(scope), JSON.stringify(entries));
   }
 
+  // Compatibility check verifying LayoutNode <-> real screen component mapping.
   function checkCompatibility({ projectId = "finai-ledger", target = "WEB", screenId, profilePayload }) {
     const screen = FINAI_SCREEN_REGISTRY.find((s) => s.id === screenId);
     const errors = [];
     const warnings = [];
     const affectedComponents = [];
+    const mappedComponents = [];
+    const unmappedComponents = [];
 
     if (!REGISTERED_REPOS[projectId]) {
       errors.push(`Neprijavljen projekt: '${projectId}'.`);
@@ -287,7 +394,6 @@ export function createImplementationEngine({
       if (screen.projectId !== projectId) {
         errors.push(`Zaslon '${screenId}' ne pripada projektu '${projectId}'.`);
       }
-      // Strict platform compatibility rejection (no silent warning bypass).
       const allowedTargets = screen.supportedTargets ?? [screen.target];
       if (!allowedTargets.includes(target)) {
         errors.push(`INCOMPATIBLE_TARGET_PLATFORM: Zaslon '${screenId}' (${screen.target}) ni združljiv s platformo '${target}'.`);
@@ -300,16 +406,35 @@ export function createImplementationEngine({
     } else {
       const val = validateLayoutConfig(layout, registries);
       if (!val.valid) errors.push(...val.errors.map((e) => `${e.code}: ${e.message}`));
-      if (Array.isArray(layout.root?.children)) {
-        affectedComponents.push(...layout.root.children.map((c) => c.id));
+
+      const allNodes = collectNodes(layout.root);
+      const stableSet = new Set(screen?.stableComponentIds ?? []);
+      for (const node of allNodes) {
+        if (node.id) affectedComponents.push(node.id);
+        const mappedId = node.slotId || node.targetComponentId;
+        if (mappedId && screen) {
+          if (stableSet.has(mappedId)) mappedComponents.push(mappedId);
+          else {
+            unmappedComponents.push(mappedId);
+            errors.push(`UNMAPPED_COMPONENT: Komponenta '${mappedId}' ne obstaja na zaslonu '${screenId}'.`);
+          }
+        }
       }
     }
+
+    const coverageRatio =
+      screen && screen.stableComponentIds.length > 0
+        ? Number((mappedComponents.length / screen.stableComponentIds.length).toFixed(2))
+        : 0;
 
     return {
       compatible: errors.length === 0,
       errors,
       warnings,
       affectedComponents,
+      mappedComponents,
+      unmappedComponents,
+      coverageRatio,
       screen: screen ?? null,
     };
   }
@@ -318,7 +443,7 @@ export function createImplementationEngine({
     return {
       theme: profile.payload.layout.theme ?? "dark",
       locale: profile.payload.layout.locale ?? "sl",
-      density: profile.payload.layout.density ?? "comfortable",
+      density: profile.payload.presentation?.density ?? profile.payload.layout.density ?? "comfortable",
       showFlowBar: profile.payload.presentation?.showFlowBar !== false,
       showPreviewToggle: profile.payload.presentation?.showPreviewToggle !== false,
       accent: profile.payload.presentation?.accent ?? "none",
@@ -333,8 +458,9 @@ export function createImplementationEngine({
         : [...FINAI_SCREEN_REGISTRY],
 
     checkCompatibility,
+    recoverPendingTransactions: (scope) => recoverPendingTransactions({ storage, scope }),
 
-    // Mode A — Personal Implementation (strict isolation + ownership + locks + transaction).
+    // Mode A — Personal Implementation (strict isolation + ownership + locks + WAL tx).
     applyPersonalImplementation({ hostContext, projectId = "finai-ledger", screenId, profile, target = "WEB" }) {
       assertVerifiedHostContext(hostContext, "uvd.customize", { requireBrand: true });
       const own = assertProfileOwnership(profile, hostContext);
@@ -352,7 +478,7 @@ export function createImplementationEngine({
       const lastValidKey = `${key}:last-valid`;
       const histKey = historyStorageKey(scope);
 
-      return runStorageTransaction(storage, [key, revKey, lastValidKey, histKey], () => {
+      return runStorageTransaction(storage, scope, [key, revKey, lastValidKey, histKey], () => {
         const previousRaw = storage.getItem(key);
         const nextRevision = readRevision(storage, key) + 1;
         const record = {
@@ -373,7 +499,7 @@ export function createImplementationEngine({
         storage.setItem(key, JSON.stringify(record));
         storage.setItem(revKey, String(nextRevision));
 
-        const hist = loadHistory(scope);
+        const hist = loadHistory(scope, { skipRecovery: true });
         hist.push({
           id: `impl-${hist.length + 1}`,
           mode: "A",
@@ -404,7 +530,7 @@ export function createImplementationEngine({
       });
     },
 
-    // Mode B — System Implementation (uvd.publish + ownership + locks + transaction).
+    // Mode B — System Implementation (uvd.publish + ownership + locks + WAL tx).
     applySystemImplementation({ hostContext, projectId = "finai-ledger", screenId, profile, target = "WEB" }) {
       assertVerifiedHostContext(hostContext, "uvd.publish", { requireBrand: true });
       const own = assertProfileOwnership(profile, hostContext);
@@ -422,7 +548,7 @@ export function createImplementationEngine({
       const lastValidKey = `${key}:last-valid`;
       const histKey = historyStorageKey(scope);
 
-      return runStorageTransaction(storage, [key, revKey, lastValidKey, histKey], () => {
+      return runStorageTransaction(storage, scope, [key, revKey, lastValidKey, histKey], () => {
         const previousRaw = storage.getItem(key);
         const nextRevision = readRevision(storage, key) + 1;
         const record = {
@@ -444,7 +570,7 @@ export function createImplementationEngine({
         storage.setItem(key, JSON.stringify(record));
         storage.setItem(revKey, String(nextRevision));
 
-        const hist = loadHistory(scope);
+        const hist = loadHistory(scope, { skipRecovery: true });
         hist.push({
           id: `impl-${hist.length + 1}`,
           mode: "B",
@@ -476,7 +602,7 @@ export function createImplementationEngine({
     },
 
     // Mode C — Development Implementation (registered repo, exact config file allowlist,
-    // real SHA-256 over UTF-8 bytes, optional live baseCommit verification).
+    // real SHA-256 over UTF-8 bytes, mandatory baseCommit verification when writeTokenPresent === true).
     async prepareDevelopmentImplementation({
       hostContext,
       projectId = "finai-ledger",
@@ -484,7 +610,7 @@ export function createImplementationEngine({
       targetPath,
       profile,
       writeTokenPresent = false,
-      requireVerifiedBaseCommit = false,
+      requireVerifiedBaseCommit = writeTokenPresent,
     }) {
       assertVerifiedHostContext(hostContext, "uvd.publish", { requireBrand: true });
       const own = assertProfileOwnership(profile, hostContext);
@@ -512,7 +638,6 @@ export function createImplementationEngine({
         return { ok: false, mode: "C", reason: "DISALLOWED_TARGET_PATH" };
       }
 
-      // SEC07: Verify base commit existence and repository ownership if a verifier is injected.
       let baseCommitVerification = "unverified_offline";
       if (typeof verifyBaseCommit === "function") {
         const check = await verifyBaseCommit({ repo: repoDef.repo, baseCommit });
@@ -524,7 +649,7 @@ export function createImplementationEngine({
         return { ok: false, mode: "C", reason: "BASE_COMMIT_VERIFIER_UNAVAILABLE" };
       }
 
-      const val = validateLayoutConfig(profile?.payload?.layout, registries);
+      const val = validateFullProfilePayload(profile?.payload, registries);
       if (!val.valid) {
         return { ok: false, mode: "C", reason: "VALIDATION_FAILED", errors: val.errors };
       }
@@ -562,8 +687,12 @@ export function createImplementationEngine({
     },
 
     // Convert profiles safely between A <-> B <-> C WITHOUT granting additional permissions.
+    // Converting INTO system mode (B) strictly requires uvd.publish permission and full payload validation.
     convertProfileMode({ hostContext, profile, targetMode }) {
       assertVerifiedHostContext(hostContext, "uvd.customize", { requireBrand: true });
+      if (targetMode === "B") {
+        assertVerifiedHostContext(hostContext, "uvd.publish", { requireBrand: true });
+      }
       const own = assertProfileOwnership(profile, hostContext);
       if (!own.ok) return { ok: false, reason: own.reason };
 
@@ -575,17 +704,27 @@ export function createImplementationEngine({
       if (!lockCheck.ok) return { ok: false, reason: lockCheck.reason, lock: lockCheck.lock };
 
       const clonedPayload = cloneConfig(profile.payload);
-      const val = validateLayoutConfig(clonedPayload.layout, registries);
+      const val = validateFullProfilePayload(clonedPayload, registries);
       if (!val.valid) return { ok: false, reason: "VALIDATION_FAILED", errors: val.errors };
+
       return {
         ok: true,
         targetMode,
         grantsAdditionalPermissions: false,
+        provenance: {
+          sourceProfileId: profile.id,
+          sourceLayer: profile.layer ?? "user",
+          sourceOwnerUserId: profile.ownerUserId ?? null,
+          convertedBy: hostContext.userId,
+          convertedAt: new Date().toISOString(),
+        },
         convertedProfile: {
           ...profile,
           name: `${profile.name} [${targetMode}]`,
           layer: targetMode === "B" ? "system" : "user",
           inheritedFrom: `converted:${profile.id}`,
+          convertedFromLayer: profile.layer ?? "user",
+          convertedBy: hostContext.userId,
           payload: clonedPayload,
         },
       };
@@ -608,7 +747,7 @@ export function createImplementationEngine({
       return diffConfigs(beforeLayout, afterLayout);
     },
 
-    // SEC06: Permission check + Mode B publish check + optimistic revision control + snapshot validation + transaction.
+    // SEC06: Permission check + Mode B publish check + optimistic revision control + snapshot validation + WAL tx.
     rollbackImplementation({
       hostContext,
       projectId = "finai-ledger",
@@ -638,6 +777,8 @@ export function createImplementationEngine({
       const revKey = `${key}:rev`;
       const histKey = historyStorageKey(scope);
 
+      recoverPendingTransactions({ storage, scope });
+
       const currentRevision = readRevision(storage, key);
       if (currentRevision !== expectedRevision) {
         return { ok: false, reason: "REVISION_CONFLICT", currentRevision, expectedRevision };
@@ -647,7 +788,6 @@ export function createImplementationEngine({
       const entry = hist.find((h) => h.id === implementationId);
       if (!entry) return { ok: false, reason: "IMPLEMENTATION_NOT_FOUND" };
 
-      // Validate restored snapshot before writing anything.
       if (entry.previousSnapshot) {
         const prevLayout = entry.previousSnapshot?.presentation?.layout;
         const val = validateLayoutConfig(prevLayout, registries);
@@ -656,7 +796,7 @@ export function createImplementationEngine({
         }
       }
 
-      return runStorageTransaction(storage, [key, revKey, histKey], () => {
+      return runStorageTransaction(storage, scope, [key, revKey, histKey], () => {
         const nextRevision = currentRevision + 1;
         if (entry.previousSnapshot) {
           const restoredRecord = {

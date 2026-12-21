@@ -151,22 +151,38 @@ public sealed class MainForm : Form
         });
         bar.Items.Add("Aktiviraj v FinAI (A)", null, (_, _) =>
         {
+            static string HexSeg(string s) => Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes(s.Trim())).ToLowerInvariant();
             var active = _profileStore.GetActive(_identity.TenantId, _identity.UserId);
-            var targetDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "e-integrator", "UvdStudio");
+            const string screenId = "finai.windows.main_window";
+            var targetDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "e-integrator", "UvdStudio", "runtime",
+                $"c-{HexSeg(_identity.TenantId)}",
+                $"u-{HexSeg(_identity.UserId)}");
             Directory.CreateDirectory(targetDir);
             var runtimeJson = System.Text.Json.JsonSerializer.Serialize(new
             {
+                schemaVersion = "4.1.0-rc03.1",
                 mode = "A",
+                tenantId = _identity.TenantId,
+                userId = _identity.UserId,
+                screenId,
                 profileName = active.Name,
                 theme = _darkTheme ? "dark" : "light",
-                brandText = "e-integrator / FinAI",
                 safeMode = false,
+                controls = new Dictionary<string, object>
+                {
+                    ["win.toolbar.brand"] = new { text = "e-integrator / FinAI", fontSize = 12f, fontStyle = "bold" },
+                    ["win.toolbar.secureOrders"] = new { visible = true, enabled = true },
+                },
             });
-            var tmp = Path.Combine(targetDir, "runtime-windows.json.tmp");
-            var final = Path.Combine(targetDir, "runtime-windows.json");
-            File.WriteAllText(tmp, runtimeJson);
+            var final = Path.Combine(targetDir, $"s-{HexSeg(screenId)}.json");
+            var backup = final + ".last-valid";
+            var tmp = final + ".tmp";
+            if (File.Exists(final)) File.Copy(final, backup, overwrite: true);
+            File.WriteAllText(tmp, runtimeJson, System.Text.Encoding.UTF8);
             File.Move(tmp, final, overwrite: true);
-            UpdateStatus($"Profil '{active.Name}' aktiviran za FinAI Windows (Mode A).");
+            UpdateStatus($"Profil '{active.Name}' aktiviran izolirano za FinAI Windows (Mode A).");
         });
         Controls.Add(bar);
     }

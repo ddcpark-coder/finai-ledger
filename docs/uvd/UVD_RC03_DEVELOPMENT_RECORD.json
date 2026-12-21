@@ -1,26 +1,30 @@
 {
-  "release": "4.1.0-rc03",
+  "release": "4.1.0-rc03.1",
   "branch": "feature/uvd-rc03-implementation-engine",
+  "pr": 457,
   "baseBranch": "feature/uvd-rc02-profile-manager",
-  "baseCommit": "2616834ba1f0b2e189d3c13803d5f657464c5a3a",
-  "scope": "IM01-IM16 Universal Implementation Engine & real FinAI WEB/Windows runtime integration",
+  "previousVerifiedCommit": "5f8834de8a5cb80ee4681da8a0cb6b63b8a1a015",
+  "scope": "RC03.1 Full Runtime Acceptance (WEB recursive LayoutNode, Windows 13-control declarative WinForms adapter, SEC01-SEC08 closure, WAL crash recovery, RC04 SDK prep)",
   "implemented": [
-    "app/uvd/im/implementationEngine.mjs (Modes A, B, C, convertProfileMode A<->B<->C, compatibility check, history, rollback)",
-    "app/uvd/im/runtimeConfigAdapter.mjs (presentation-only runtime reader with SafeMode fallback)",
-    "app/uvd/im/ImplementationCenter.jsx & app/uvd/implementation/page.jsx (/uvd/implementation/)",
-    "app/issued/IssuedInvoicesWorkspace.jsx (real FinAI WEB screen consumes active runtime presentation)",
-    "desktop/windows/UvdRuntimeApplier.cs & desktop/windows/MainWindow.cs (real FinAI Windows screen fail-safe applier)",
-    "desktop/uvd-studio/MainForm.cs (Aktiviraj v FinAI (A) atomic writer to runtime-windows.json, title bumped to RC03)",
-    "Windows installer configs & workflow bumped to 4.1.0-rc03 (STANDARD, FULL OFFLINE, SHA256SUMS)"
+    "app/uvd/im/systemLocks.mjs (authoritative system lock registry preserving actual Mode B system values)",
+    "app/uvd/im/implementationEngine.mjs (WAL crash-safe transactions, SHA-256 over UTF-8, injective keys, ownership checks, authoritative locks, rollback OCC, uvd.publish on A->B conversion, full payload validation, component-to-screen mapping compatibility, mandatory baseCommit check when writeTokenPresent=true)",
+    "app/uvd/im/runtimeConfigAdapter.mjs (SYSTEM -> PERSONAL resolution preserving actual locked system values, WAL recovery, returns recursive LayoutNode)",
+    "app/uvd/im/WebLayoutRuntime.jsx (recursive Grid/Stack/Flex/Split/Dock/Tabs/bounded Absolute renderer preserving real business events)",
+    "app/issued/IssuedInvoicesWorkspace.jsx (removes hardcoded demo-user, passes trusted system locks, renders real panels via WebLayoutRuntime when profile maps issued.* slots)",
+    "desktop/windows/UvdRuntimeApplier.cs (declarative allowlisted adapter for 13 WinForms controls, scoped hex-encoded tenant/user/screen JSON path, .last-valid recovery, SHA-256 check, locked security controls, DPI scaling)",
+    "desktop/windows/MainWindow.cs & desktop/uvd-studio/MainForm.cs (registers real WinForms controls and writes scoped runtime JSON with .last-valid backup)",
+    "app/uvd/im/ImplementationCenter.jsx (wires trusted locks, links Studio/Designer/Issued Invoices, displays platform support matrix)",
+    "app/uvd/rc04/projectRegistry.mjs & app/uvd/rc04/adapterSdk.mjs (RC04 synthetic universal project registry & Adapter SDK contracts)"
   ],
   "prototypes": [
-    "Mode B central distribution uses local storage adapter (no server API connected yet)",
-    "Mode C prepares validated bundle & PR payload; remote write requires scoped GitHub token (blocked_no_scoped_token)"
+    "Mode B central distribution uses local storage adapter (no server tenant-scoped API connected yet)",
+    "Mode C produces verifiable SHA-256 bundle; live GitHub PR write requires scoped write token + baseCommit verifier"
   ],
   "blockers": [
     "Windows installers are unsigned development builds",
-    "No physical Windows / WebView2 host in CI VM for DPI 125%/150% visual verification",
-    "No scoped GitHub write token configured for automated Mode C PR creation"
+    "Physical Windows / WebView2 host DPI 125%/150% QA cannot run on Linux VM",
+    "No scoped GitHub write token configured for automated Mode C PR creation",
+    "No server-side tenant-scoped API connected for Mode B central distribution"
   ],
   "safety": {
     "syntheticDataOnly": true,
