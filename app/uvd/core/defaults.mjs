@@ -1,4 +1,6 @@
-// Default 3x2 canonical LayoutNode workspace and pure immutable tree helpers.
+// Default 3x2 canonical LayoutNode workspace and pure recursive immutable tree helpers.
+
+import { rectsOverlap } from "./validator.mjs";
 
 export function createDefaultWorkspace() {
   return {
@@ -116,6 +118,36 @@ export function findNodeById(root, id) {
   return null;
 }
 
+export function findParentContainer(root, targetId) {
+  if (!root || !Array.isArray(root.children)) return null;
+  for (const child of root.children) {
+    if (child.id === targetId) return root;
+    const nested = findParentContainer(child, targetId);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+export function findFreeGridSlot(parent, w = 1, h = 1) {
+  const cols = parent?.gridConfig?.cols ?? 3;
+  const rows = parent?.gridConfig?.rows ?? 2;
+  const safeW = Math.max(1, Math.min(cols, w));
+  const safeH = Math.max(1, Math.min(rows, h));
+  const existing = (parent?.children ?? [])
+    .map((c) => c?.geometry)
+    .filter(Boolean);
+
+  for (let y = 0; y <= rows - safeH; y += 1) {
+    for (let x = 0; x <= cols - safeW; x += 1) {
+      const candidate = { x, y, w: safeW, h: safeH };
+      if (!existing.some((rect) => rectsOverlap(candidate, rect))) {
+        return candidate;
+      }
+    }
+  }
+  return null;
+}
+
 export function updateNode(config, nodeId, updater) {
   const next = cloneConfig(config);
   function walk(node) {
@@ -156,61 +188,87 @@ export function updateGridDimensions(config, cols, rows) {
   return next;
 }
 
+function makeUniqueIds(node, suffix) {
+  const copy = cloneConfig(node);
+  copy.id = `${copy.id}-${suffix}`;
+  if (Array.isArray(copy.children)) {
+    copy.children = copy.children.map((child, idx) => makeUniqueIds(child, `${suffix}-${idx}`));
+  }
+  return copy;
+}
+
 export function duplicateNode(config, nodeId) {
   const next = cloneConfig(config);
-  if (!Array.isArray(next.root.children)) return next;
-  const idx = next.root.children.findIndex((c) => c.id === nodeId);
-  if (idx === -1) return next;
-  const source = next.root.children[idx];
-  const cols = next.root.gridConfig?.cols ?? 3;
-  const rows = next.root.gridConfig?.rows ?? 2;
-  const newId = `${source.id}-copy-${Date.now().toString(36).slice(-4)}`;
-  const copy = cloneConfig(source);
-  copy.id = newId;
+  const parent = findParentContainer(next.root, nodeId);
+  if (!parent || !Array.isArray(parent.children)) return { config: next, newId: null };
+  const idx = parent.children.findIndex((c) => c.id === nodeId);
+  if (idx === -1) return { config: next, newId: null };
+
+  const source = parent.children[idx];
+  const suffix = `copy-${Date.now().toString(36).slice(-4)}`;
+  const copy = makeUniqueIds(source, suffix);
   copy.label = `${source.label || source.id} (kopija)`;
-  if (copy.geometry) {
-    const nextX = copy.geometry.x + 1 + copy.geometry.w <= cols ? copy.geometry.x + 1 : 0;
-    const nextY = copy.geometry.y + copy.geometry.h <= rows ? copy.geometry.y : 0;
-    copy.geometry = { ...copy.geometry, x: nextX, y: nextY };
+
+  if (parent.type === "grid" && copy.geometry) {
+    const freeSlot = findFreeGridSlot(parent, copy.geometry.w, copy.geometry.h);
+    if (freeSlot) {
+      copy.geometry = { ...copy.geometry, ...freeSlot };
+    }
   }
-  next.root.children.splice(idx + 1, 0, copy);
-  return { config: next, newId };
+
+  parent.children.splice(idx + 1, 0, copy);
+  return { config: next, newId: copy.id };
 }
 
 export function removeNode(config, nodeId) {
   if (config.root.id === nodeId) return config;
   const next = cloneConfig(config);
-  if (Array.isArray(next.root.children)) {
-    next.root.children = next.root.children.filter((c) => c.id !== nodeId);
+  function walk(node) {
+    if (!Array.isArray(node.children)) return;
+    node.children = node.children.filter((c) => c.id !== nodeId);
+    node.children.forEach(walk);
   }
+  walk(next.root);
   return next;
 }
 
 export function moveNodeInList(config, sourceId, targetId) {
   if (!sourceId || !targetId || sourceId === targetId) return config;
   const next = cloneConfig(config);
-  if (!Array.isArray(next.root.children)) return next;
-  const fromIdx = next.root.children.findIndex((c) => c.id === sourceId);
-  const toIdx = next.root.children.findIndex((c) => c.id === targetId);
-  if (fromIdx === -1 || toIdx === -1) return next;
-  const [moved] = next.root.children.splice(fromIdx, 1);
-  // Swap grid coordinates too so visual placement updates immediately.
-  const target = next.root.children[toIdx >= fromIdx ? toIdx - 1 : toIdx];
-  if (moved.geometry && target?.geometry) {
-    const tmpX = moved.geometry.x;
-    const tmpY = moved.geometry.y;
-    moved.geometry.x = target.geometry.x;
-    moved.geometry.y = target.geometry.y;
-    target.geometry.x = tmpX;
-    target.geometry.y = tmpY;
+  const sourceParent = findParentContainer(next.root, sourceId);
+  const targetParent = findParentContainer(next.root, targetId);
+  if (!sourceParent || !targetParent || sourceParent.id !== targetParent.id) {
+    return next;
   }
-  next.root.children.splice(toIdx, 0, moved);
+  const children = sourceParent.children;
+  const fromIdx = children.findIndex((c) => c.id === sourceId);
+  const toIdx = children.findIndex((c) => c.id === targetId);
+  if (fromIdx === -1 || toIdx === -1) return next;
+
+  const source = children[fromIdx];
+  const target = children[toIdx];
+  if (sourceParent.type === "grid" && source.geometry && target.geometry) {
+    const tmpGeom = { x: source.geometry.x, y: source.geometry.y };
+    source.geometry = { ...source.geometry, x: target.geometry.x, y: target.geometry.y };
+    target.geometry = { ...target.geometry, x: tmpGeom.x, y: tmpGeom.y };
+    // Clamp inside grid bounds after swap in case sizes differ.
+    const cols = sourceParent.gridConfig?.cols ?? 3;
+    const rows = sourceParent.gridConfig?.rows ?? 2;
+    source.geometry.x = Math.max(0, Math.min(cols - source.geometry.w, source.geometry.x));
+    source.geometry.y = Math.max(0, Math.min(rows - source.geometry.h, source.geometry.y));
+    target.geometry.x = Math.max(0, Math.min(cols - target.geometry.w, target.geometry.x));
+    target.geometry.y = Math.max(0, Math.min(rows - target.geometry.h, target.geometry.y));
+  }
+
+  const [moved] = children.splice(fromIdx, 1);
+  children.splice(toIdx, 0, moved);
   return next;
 }
 
 export function clampNodeGeometry(config, nodeId, patch) {
-  const cols = config.root.gridConfig?.cols ?? 3;
-  const rows = config.root.gridConfig?.rows ?? 2;
+  const parent = findParentContainer(config.root, nodeId);
+  const cols = parent?.gridConfig?.cols ?? config.root.gridConfig?.cols ?? 3;
+  const rows = parent?.gridConfig?.rows ?? config.root.gridConfig?.rows ?? 2;
   return updateNode(config, nodeId, (node) => {
     const cur = node.geometry ?? { x: 0, y: 0, w: 1, h: 1 };
     const w = Math.max(1, Math.min(cols, Math.trunc(patch.w ?? cur.w)));

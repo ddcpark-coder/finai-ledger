@@ -216,3 +216,94 @@ test("consolidated integration scenario: 3x2 -> 4x3, invoices limit 10 -> 25, ad
   assert.equal(queryRes.synthetic, true);
   assert.equal(queryRes.items.length, 25);
 });
+
+import fs from "node:fs";
+import {
+  duplicateNode,
+  findNodeById,
+  moveNodeInList,
+  removeNode,
+} from "../../app/uvd/core/defaults.mjs";
+import {
+  GEOMETRY_ALLOWED_KEYS,
+  GRID_CONFIG_ALLOWED_KEYS,
+  NODE_ALLOWED_KEYS,
+  ROOT_ALLOWED_KEYS,
+  SCOPE_ALLOWED_KEYS,
+} from "../../app/uvd/core/validator.mjs";
+
+test("enforces exact parity with JSON Schema Draft 2020-12 allowed properties", () => {
+  const schema = JSON.parse(
+    fs.readFileSync(new URL("../../app/uvd/core/uvd-layout.schema.json", import.meta.url), "utf8")
+  );
+  assert.deepEqual([...ROOT_ALLOWED_KEYS].sort(), Object.keys(schema.properties).sort());
+  assert.deepEqual([...SCOPE_ALLOWED_KEYS].sort(), Object.keys(schema.properties.scope.properties).sort());
+  assert.deepEqual([...NODE_ALLOWED_KEYS].sort(), Object.keys(schema.$defs.layoutNode.properties).sort());
+  assert.deepEqual([...GEOMETRY_ALLOWED_KEYS].sort(), Object.keys(schema.$defs.geometry.properties).sort());
+  assert.deepEqual([...GRID_CONFIG_ALLOWED_KEYS].sort(), Object.keys(schema.$defs.gridConfig.properties).sort());
+
+  const registries = createDefaultRegistries();
+  const extra = createDefaultWorkspace();
+  extra.unexpectedRootProp = true;
+  const res = validateLayoutConfig(extra, registries);
+  assert.equal(res.valid, false);
+  assert.ok(res.errors.some((e) => e.code === "ADDITIONAL_PROPERTY"));
+});
+
+test("protects input traversal against extreme nesting and oversized payloads", () => {
+  const registries = createDefaultRegistries();
+
+  // Deeply nested props (depth 40) must NOT overflow stack.
+  const deepConfig = createDefaultWorkspace();
+  let nested = { leaf: true };
+  for (let i = 0; i < 40; i += 1) nested = { next: nested };
+  deepConfig.root.children[0].props.deep = nested;
+  const deepRes = validateLayoutConfig(deepConfig, registries);
+  assert.equal(deepRes.valid, false);
+  assert.ok(deepRes.errors.some((e) => e.code === "INPUT_TOO_DEEP"));
+
+  // Oversized payload rejected before deep walk.
+  const hugeConfig = createDefaultWorkspace();
+  hugeConfig.root.children[0].props.blob = "x".repeat(300000);
+  const hugeRes = validateLayoutConfig(hugeConfig, registries);
+  assert.equal(hugeRes.valid, false);
+  assert.ok(hugeRes.errors.some((e) => e.code === "PAYLOAD_TOO_LARGE"));
+});
+
+test("detects grid cell overlaps, duplicates into free slot, and handles nested containers", () => {
+  const registries = createDefaultRegistries();
+  let cfg = updateGridDimensions(createDefaultWorkspace(), 4, 3);
+
+  // Duplicate KPI into a free non-overlapping cell on the 4x3 grid.
+  const dup = duplicateNode(cfg, "widget-kpi-1");
+  assert.ok(dup.newId);
+  cfg = dup.config;
+  const dupValidation = validateLayoutConfig(cfg, registries);
+  assert.equal(dupValidation.valid, true);
+  assert.equal(dupValidation.warnings.filter((w) => w.code === "CELL_OVERLAP").length, 0);
+
+  // Deliberately overlap two widgets and verify CELL_OVERLAP warning.
+  cfg = updateNode(cfg, dup.newId, (n) => ({
+    ...n,
+    geometry: { x: 0, y: 0, w: 1, h: 1 },
+  }));
+  const overlapValidation = validateLayoutConfig(cfg, registries);
+  assert.ok(overlapValidation.warnings.some((w) => w.code === "CELL_OVERLAP"));
+
+  // Verify nested stack inside grid validates and supports swap/remove recursively.
+  cfg.root.children.push({
+    id: "nested-stack",
+    type: "stack",
+    direction: "vertical",
+    geometry: { x: 3, y: 1, w: 1, h: 2 },
+    children: [
+      { id: "nested-a", type: "widget", componentId: "uvd.alerts", dataSourceId: "finai.demo.alerts" },
+      { id: "nested-b", type: "widget", componentId: "uvd.kpi", dataSourceId: "finai.demo.kpi.summary" },
+    ],
+  });
+  const nestedMoved = moveNodeInList(cfg, "nested-a", "nested-b");
+  const nestedParent = findNodeById(nestedMoved.root, "nested-stack");
+  assert.equal(nestedParent.children[0].id, "nested-b");
+  const afterRemove = removeNode(nestedMoved, "nested-a");
+  assert.equal(findNodeById(afterRemove.root, "nested-a"), null);
+});

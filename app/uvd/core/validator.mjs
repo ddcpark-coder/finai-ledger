@@ -1,12 +1,23 @@
 // Safe declarative configuration validator for UVD V4.1.
 // Zero eval, zero new Function, zero regex backtracking.
-// Mirrors the JSON Schema Draft 2020-12 contract in uvd-layout.schema.json.
+// Strictly aligned with JSON Schema Draft 2020-12 in uvd-layout.schema.json.
 
 export const DEFAULT_POLICY = Object.freeze({
   maxDepth: 6, // Initial safety cap; configurable policy, NOT a permanent architectural limit.
   maxNodes: 200,
   maxCols: 12,
   maxRows: 12,
+  maxGap: 64,
+  maxPayloadBytes: 262144, // 256 KiB defensive limit against oversized configs.
+  maxScanDepth: 16, // Hard iterative limit when scanning nested props/objects.
+  maxVisitedObjects: 2000,
+  maxKeysPerObject: 100,
+  maxArrayLength: 500,
+  maxTokens: 64,
+  maxPropsKeys: 64,
+  maxChildrenPerNode: 100,
+  maxActionIds: 16,
+  maxStyleClasses: 16,
   supportedContainerTypesInSp01: Object.freeze(["grid", "stack"]),
   knownContainerTypes: Object.freeze([
     "grid",
@@ -18,6 +29,54 @@ export const DEFAULT_POLICY = Object.freeze({
     "bounded-absolute",
   ]),
 });
+
+export const ROOT_ALLOWED_KEYS = Object.freeze([
+  "schemaVersion",
+  "id",
+  "title",
+  "scope",
+  "theme",
+  "locale",
+  "density",
+  "tokens",
+  "root",
+]);
+
+export const SCOPE_ALLOWED_KEYS = Object.freeze(["companyId", "moduleKey", "subviewKey"]);
+
+export const NODE_ALLOWED_KEYS = Object.freeze([
+  "id",
+  "type",
+  "label",
+  "componentId",
+  "dataSourceId",
+  "actionIds",
+  "geometry",
+  "gridConfig",
+  "direction",
+  "styleClasses",
+  "props",
+  "children",
+]);
+
+export const GEOMETRY_ALLOWED_KEYS = Object.freeze([
+  "x",
+  "y",
+  "w",
+  "h",
+  "minW",
+  "minH",
+  "maxW",
+  "maxH",
+]);
+
+export const GRID_CONFIG_ALLOWED_KEYS = Object.freeze(["cols", "rows", "gap"]);
+
+const ROOT_KEY_SET = new Set(ROOT_ALLOWED_KEYS);
+const SCOPE_KEY_SET = new Set(SCOPE_ALLOWED_KEYS);
+const NODE_KEY_SET = new Set(NODE_ALLOWED_KEYS);
+const GEOMETRY_KEY_SET = new Set(GEOMETRY_ALLOWED_KEYS);
+const GRID_CONFIG_KEY_SET = new Set(GRID_CONFIG_ALLOWED_KEYS);
 
 const FORBIDDEN_KEYS = new Set([
   "__proto__",
@@ -43,25 +102,104 @@ function isPlainObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function scanForbiddenKeys(value, path, errors, seenObjects) {
-  if (value === null || typeof value !== "object") return;
-  if (seenObjects.has(value)) return;
-  seenObjects.add(value);
-  if (Array.isArray(value)) {
-    value.forEach((item, idx) => scanForbiddenKeys(item, `${path}[${idx}]`, errors, seenObjects));
-    return;
-  }
-  for (const key of Object.keys(value)) {
-    if (FORBIDDEN_KEYS.has(key)) {
+function checkAllowedKeys(obj, allowedSet, path, errors) {
+  for (const key of Object.keys(obj)) {
+    if (!allowedSet.has(key)) {
       errors.push({
-        code: "FORBIDDEN_KEY",
+        code: "ADDITIONAL_PROPERTY",
         path: `${path}.${key}`,
-        message: `Prepovedan ključ '${key}' v uporabniški konfiguraciji.`,
+        message: `Nepričakovan ključ '${key}' (shema ne dovoljuje additionalProperties).`,
       });
-    } else {
-      scanForbiddenKeys(value[key], `${path}.${key}`, errors, seenObjects);
     }
   }
+}
+
+function estimatePayloadBytes(value, maxBytes) {
+  try {
+    const encoded = JSON.stringify(value);
+    if (typeof encoded !== "string") return 0;
+    return encoded.length;
+  } catch {
+    // Circular reference or unserializable value handled by traversal checks.
+    return maxBytes >= 0 ? -1 : 0;
+  }
+}
+
+// Iterative (stack-safe) defensive scan for forbidden keys, extreme nesting, and oversized objects.
+function scanInputSafety(rootValue, policy, errors) {
+  const stack = [{ value: rootValue, path: "$", depth: 0 }];
+  const seenObjects = new WeakSet();
+  let visited = 0;
+
+  while (stack.length > 0) {
+    const { value, path, depth } = stack.pop();
+    if (value === null || typeof value !== "object") continue;
+
+    if (depth > policy.maxScanDepth) {
+      errors.push({
+        code: "INPUT_TOO_DEEP",
+        path,
+        message: `Vhodna struktura presega varnostno mejo globine pregleda (${policy.maxScanDepth}).`,
+      });
+      return;
+    }
+
+    if (seenObjects.has(value)) continue;
+    seenObjects.add(value);
+
+    visited += 1;
+    if (visited > policy.maxVisitedObjects) {
+      errors.push({
+        code: "INPUT_TOO_COMPLEX",
+        path,
+        message: `Vhodna konfiguracija vsebuje preveč gnezdenih objektov/tabel (>${policy.maxVisitedObjects}).`,
+      });
+      return;
+    }
+
+    if (Array.isArray(value)) {
+      if (value.length > policy.maxArrayLength) {
+        errors.push({
+          code: "ARRAY_TOO_LARGE",
+          path,
+          message: `Seznam presega največjo dovoljeno dolžino (${value.length} > ${policy.maxArrayLength}).`,
+        });
+        return;
+      }
+      for (let i = value.length - 1; i >= 0; i -= 1) {
+        stack.push({ value: value[i], path: `${path}[${i}]`, depth: depth + 1 });
+      }
+      continue;
+    }
+
+    const keys = Object.keys(value);
+    if (keys.length > policy.maxKeysPerObject) {
+      errors.push({
+        code: "OBJECT_TOO_MANY_KEYS",
+        path,
+        message: `Objekt presega največje dovoljeno število ključev (${keys.length} > ${policy.maxKeysPerObject}).`,
+      });
+      return;
+    }
+
+    for (let i = keys.length - 1; i >= 0; i -= 1) {
+      const key = keys[i];
+      if (FORBIDDEN_KEYS.has(key)) {
+        errors.push({
+          code: "FORBIDDEN_KEY",
+          path: `${path}.${key}`,
+          message: `Prepovedan ključ '${key}' v uporabniški konfiguraciji.`,
+        });
+      } else {
+        stack.push({ value: value[key], path: `${path}.${key}`, depth: depth + 1 });
+      }
+    }
+  }
+}
+
+export function rectsOverlap(a, b) {
+  if (!a || !b) return false;
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 }
 
 export function validateLayoutConfig(config, registries, policyOverrides = {}) {
@@ -78,11 +216,36 @@ export function validateLayoutConfig(config, registries, policyOverrides = {}) {
       valid: false,
       errors: [{ code: "INVALID_ROOT", path: "$", message: "Konfiguracija mora biti JSON objekt." }],
       warnings,
-      stats: { nodeCount: 0, maxDepthObserved: 0 },
+      stats: { nodeCount: 0, maxDepthObserved: 0, payloadBytes: 0 },
     };
   }
 
-  scanForbiddenKeys(config, "$", errors, new WeakSet());
+  const payloadBytes = estimatePayloadBytes(config, policy.maxPayloadBytes);
+  if (payloadBytes > policy.maxPayloadBytes) {
+    errors.push({
+      code: "PAYLOAD_TOO_LARGE",
+      path: "$",
+      message: `Konfiguracija presega največjo dovoljeno velikost (${payloadBytes} > ${policy.maxPayloadBytes} B).`,
+    });
+    return {
+      valid: false,
+      errors,
+      warnings,
+      stats: { nodeCount: 0, maxDepthObserved: 0, payloadBytes },
+    };
+  }
+
+  scanInputSafety(config, policy, errors);
+  if (errors.some((e) => e.code === "INPUT_TOO_DEEP" || e.code === "INPUT_TOO_COMPLEX" || e.code === "ARRAY_TOO_LARGE" || e.code === "OBJECT_TOO_MANY_KEYS")) {
+    return {
+      valid: false,
+      errors,
+      warnings,
+      stats: { nodeCount, maxDepthObserved, payloadBytes: Math.max(0, payloadBytes) },
+    };
+  }
+
+  checkAllowedKeys(config, ROOT_KEY_SET, "$", errors);
 
   if (config.schemaVersion !== "4.1.0") {
     errors.push({
@@ -100,6 +263,20 @@ export function validateLayoutConfig(config, registries, policyOverrides = {}) {
     errors.push({ code: "INVALID_TITLE", path: "$.title", message: "Naslov mora biti neprazen niz (največ 160 znakov)." });
   }
 
+  if (config.scope !== undefined) {
+    if (!isPlainObject(config.scope)) {
+      errors.push({ code: "INVALID_SCOPE", path: "$.scope", message: "scope mora biti objekt." });
+    } else {
+      checkAllowedKeys(config.scope, SCOPE_KEY_SET, "$.scope", errors);
+      for (const k of SCOPE_ALLOWED_KEYS) {
+        const val = config.scope[k];
+        if (val !== undefined && (typeof val !== "string" || val.length < 1 || val.length > 64)) {
+          errors.push({ code: "INVALID_SCOPE_FIELD", path: `$.scope.${k}`, message: `${k} mora biti niz (1–64 znakov).` });
+        }
+      }
+    }
+  }
+
   if (config.theme !== "dark" && config.theme !== "light") {
     errors.push({ code: "INVALID_THEME", path: "$.theme", message: `Neveljavna tema: ${String(config.theme)}.` });
   }
@@ -110,6 +287,23 @@ export function validateLayoutConfig(config, registries, policyOverrides = {}) {
 
   if (config.density !== undefined && config.density !== "comfortable" && config.density !== "compact") {
     errors.push({ code: "INVALID_DENSITY", path: "$.density", message: `Neveljavna gostota: ${String(config.density)}.` });
+  }
+
+  if (config.tokens !== undefined) {
+    if (!isPlainObject(config.tokens)) {
+      errors.push({ code: "INVALID_TOKENS", path: "$.tokens", message: "tokens mora biti objekt." });
+    } else {
+      const tokenKeys = Object.keys(config.tokens);
+      if (tokenKeys.length > policy.maxTokens) {
+        errors.push({ code: "TOO_MANY_TOKENS", path: "$.tokens", message: `Preveč tokenov (>${policy.maxTokens}).` });
+      }
+      for (const key of tokenKeys) {
+        const val = config.tokens[key];
+        if (typeof val !== "string" || val.length > 120) {
+          errors.push({ code: "INVALID_TOKEN_VALUE", path: `$.tokens.${key}`, message: "Vrednost tokena mora biti niz (<=120 znakov)." });
+        }
+      }
+    }
   }
 
   function visitNode(node, path, depth, parentGridConfig) {
@@ -143,12 +337,22 @@ export function validateLayoutConfig(config, registries, policyOverrides = {}) {
       return;
     }
 
+    checkAllowedKeys(node, NODE_KEY_SET, path, errors);
+
     if (typeof node.id !== "string" || !ID_RE.test(node.id)) {
       errors.push({ code: "INVALID_NODE_ID", path: `${path}.id`, message: `Neveljaven ID vozlišča: ${String(node.id)}.` });
     } else if (seenIds.has(node.id)) {
       errors.push({ code: "DUPLICATE_NODE_ID", path: `${path}.id`, message: `Podvojen ID vozlišča: '${node.id}'.` });
     } else {
       seenIds.add(node.id);
+    }
+
+    if (node.label !== undefined && (typeof node.label !== "string" || node.label.length > 120)) {
+      errors.push({ code: "INVALID_LABEL", path: `${path}.label`, message: "label mora biti niz (<=120 znakov)." });
+    }
+
+    if (node.direction !== undefined && node.direction !== "vertical" && node.direction !== "horizontal") {
+      errors.push({ code: "INVALID_DIRECTION", path: `${path}.direction`, message: `Neveljavna smer: ${String(node.direction)}.` });
     }
 
     if (typeof node.type !== "string") {
@@ -160,6 +364,9 @@ export function validateLayoutConfig(config, registries, policyOverrides = {}) {
       if (!Array.isArray(node.styleClasses)) {
         errors.push({ code: "INVALID_STYLE_CLASSES", path: `${path}.styleClasses`, message: "styleClasses mora biti seznam." });
       } else {
+        if (node.styleClasses.length > policy.maxStyleClasses) {
+          errors.push({ code: "TOO_MANY_STYLE_CLASSES", path: `${path}.styleClasses`, message: `Preveč slogovnih razredov (>${policy.maxStyleClasses}).` });
+        }
         node.styleClasses.forEach((cls, idx) => {
           if (typeof cls !== "string" || !STYLE_CLASS_RE.test(cls)) {
             errors.push({
@@ -172,12 +379,21 @@ export function validateLayoutConfig(config, registries, policyOverrides = {}) {
       }
     }
 
+    if (node.props !== undefined) {
+      if (!isPlainObject(node.props)) {
+        errors.push({ code: "INVALID_PROPS", path: `${path}.props`, message: "props mora biti objekt." });
+      } else if (Object.keys(node.props).length > policy.maxPropsKeys) {
+        errors.push({ code: "TOO_MANY_PROPS", path: `${path}.props`, message: `Preveč lastnosti v props (>${policy.maxPropsKeys}).` });
+      }
+    }
+
     if (node.geometry !== undefined) {
       const g = node.geometry;
       if (!isPlainObject(g)) {
         errors.push({ code: "INVALID_GEOMETRY", path: `${path}.geometry`, message: "Geometrija mora biti objekt." });
       } else {
-        const { x, y, w, h } = g;
+        checkAllowedKeys(g, GEOMETRY_KEY_SET, `${path}.geometry`, errors);
+        const { x, y, w, h, minW, minH, maxW, maxH } = g;
         if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(w) || !Number.isInteger(h)) {
           errors.push({ code: "INVALID_GEOMETRY_TYPE", path: `${path}.geometry`, message: "Koordinate x, y, w, h morajo biti cela števila." });
         } else {
@@ -204,6 +420,11 @@ export function validateLayoutConfig(config, registries, policyOverrides = {}) {
             }
           }
         }
+        for (const [k, v] of [["minW", minW], ["minH", minH], ["maxW", maxW], ["maxH", maxH]]) {
+          if (v !== undefined && (!Number.isInteger(v) || v < 1)) {
+            errors.push({ code: "INVALID_GEOMETRY_BOUND", path: `${path}.geometry.${k}`, message: `${k} mora biti celo število >= 1.` });
+          }
+        }
       }
     }
 
@@ -226,6 +447,9 @@ export function validateLayoutConfig(config, registries, policyOverrides = {}) {
         if (!Array.isArray(node.actionIds)) {
           errors.push({ code: "INVALID_ACTION_IDS", path: `${path}.actionIds`, message: "actionIds mora biti seznam." });
         } else {
+          if (node.actionIds.length > policy.maxActionIds) {
+            errors.push({ code: "TOO_MANY_ACTIONS", path: `${path}.actionIds`, message: `Preveč actionIds (>${policy.maxActionIds}).` });
+          }
           node.actionIds.forEach((aid, idx) => {
             if (!registries.actions.has(aid)) {
               errors.push({
@@ -273,12 +497,16 @@ export function validateLayoutConfig(config, registries, policyOverrides = {}) {
       if (!isPlainObject(node.gridConfig)) {
         errors.push({ code: "MISSING_GRID_CONFIG", path: `${path}.gridConfig`, message: "Mreža zahteva gridConfig (cols, rows)." });
       } else {
-        const { cols, rows } = node.gridConfig;
+        checkAllowedKeys(node.gridConfig, GRID_CONFIG_KEY_SET, `${path}.gridConfig`, errors);
+        const { cols, rows, gap } = node.gridConfig;
         if (!Number.isInteger(cols) || cols < 1 || cols > policy.maxCols) {
           errors.push({ code: "INVALID_GRID_COLS", path: `${path}.gridConfig.cols`, message: `cols mora biti med 1 in ${policy.maxCols}.` });
         }
         if (!Number.isInteger(rows) || rows < 1 || rows > policy.maxRows) {
           errors.push({ code: "INVALID_GRID_ROWS", path: `${path}.gridConfig.rows`, message: `rows mora biti med 1 in ${policy.maxRows}.` });
+        }
+        if (gap !== undefined && (!Number.isInteger(gap) || gap < 0 || gap > policy.maxGap)) {
+          errors.push({ code: "INVALID_GRID_GAP", path: `${path}.gridConfig.gap`, message: `gap mora biti celo število med 0 in ${policy.maxGap}.` });
         }
         if (Number.isInteger(cols) && Number.isInteger(rows) && cols >= 1 && rows >= 1) {
           nextGridConfig = { cols, rows };
@@ -290,6 +518,27 @@ export function validateLayoutConfig(config, registries, policyOverrides = {}) {
       if (!Array.isArray(node.children)) {
         errors.push({ code: "INVALID_CHILDREN", path: `${path}.children`, message: "children mora biti seznam." });
       } else {
+        if (node.children.length > policy.maxChildrenPerNode) {
+          errors.push({ code: "TOO_MANY_CHILDREN", path: `${path}.children`, message: `Preveč podrejenih elementov (>${policy.maxChildrenPerNode}).` });
+        }
+        // Detect overlapping sibling cells inside a grid container.
+        if (nextGridConfig) {
+          for (let i = 0; i < node.children.length; i += 1) {
+            const a = node.children[i];
+            if (!isPlainObject(a?.geometry)) continue;
+            for (let j = i + 1; j < node.children.length; j += 1) {
+              const b = node.children[j];
+              if (!isPlainObject(b?.geometry)) continue;
+              if (rectsOverlap(a.geometry, b.geometry)) {
+                warnings.push({
+                  code: "CELL_OVERLAP",
+                  path: `${path}.children`,
+                  message: `Prekrivanje celic med '${a.id}' in '${b.id}'.`,
+                });
+              }
+            }
+          }
+        }
         activeAncestors.add(node);
         node.children.forEach((child, idx) => visitNode(child, `${path}.children[${idx}]`, depth + 1, nextGridConfig));
         activeAncestors.delete(node);
@@ -307,6 +556,6 @@ export function validateLayoutConfig(config, registries, policyOverrides = {}) {
     valid: errors.length === 0,
     errors,
     warnings,
-    stats: { nodeCount, maxDepthObserved },
+    stats: { nodeCount, maxDepthObserved, payloadBytes: Math.max(0, payloadBytes) },
   };
 }

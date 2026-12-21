@@ -30,6 +30,7 @@ import {
 import { STYLE_CLASSES } from "../core/tokens.mjs";
 import { t } from "../core/i18n.mjs";
 import WidgetRenderer from "./WidgetRenderer";
+import WidgetErrorBoundary from "./WidgetErrorBoundary";
 
 export default function UvdStudio() {
   const registries = useMemo(() => createDefaultRegistries(), []);
@@ -264,6 +265,7 @@ export default function UvdStudio() {
               <li key={node.id} style={{ paddingLeft: (depth - 1) * 12 }}>
                 <button
                   type="button"
+                  data-uvd-tree-id={node.id}
                   className={`uvd-tree-btn ${selectedId === node.id ? "selected" : ""}`}
                   onClick={() => setSelectedId(node.id)}
                 >
@@ -277,26 +279,67 @@ export default function UvdStudio() {
 
         <main className="uvd-canvas-area" aria-label={t(locale, "panel.canvas")}>
           <div className={`uvd-canvas-frame viewport-${viewport}`}>
-            <div
-              className={isStack ? "uvd-stack" : "uvd-grid"}
-              style={
-                isStack
-                  ? undefined
-                  : {
-                      gridTemplateColumns: `repeat(${gridCols}, minmax(0, 1fr))`,
-                      gridAutoRows: "minmax(150px, auto)",
-                      gap: `${config.root.gridConfig?.gap ?? 14}px`,
-                    }
-              }
-            >
-              {(config.root.children ?? []).map((node) => {
+            {(() => {
+              const renderLayoutNode = (node, parentType) => {
                 const geom = node.geometry ?? { x: 0, y: 0, w: 1, h: 1 };
-                const gridStyle = isStack
-                  ? undefined
-                  : {
+                const isInGrid = parentType === "grid";
+                const gridStyle = isInGrid
+                  ? {
                       gridColumn: `${geom.x + 1} / span ${geom.w}`,
                       gridRow: `${geom.y + 1} / span ${geom.h}`,
-                    };
+                    }
+                  : undefined;
+
+                if (node.type === "grid" || node.type === "stack") {
+                  const childIsStack = node.type === "stack";
+                  const containerCols = node.gridConfig?.cols ?? 3;
+                  const containerGap = node.gridConfig?.gap ?? 14;
+                  const containerStyle = childIsStack
+                    ? {
+                        display: "flex",
+                        flexDirection: node.direction === "horizontal" ? "row" : "column",
+                        gap: `${containerGap}px`,
+                        ...gridStyle,
+                      }
+                    : {
+                        display: "grid",
+                        gridTemplateColumns: `repeat(${containerCols}, minmax(0, 1fr))`,
+                        gridAutoRows: "minmax(150px, auto)",
+                        gap: `${containerGap}px`,
+                        ...gridStyle,
+                      };
+
+                  return (
+                    <div
+                      key={node.id}
+                      data-uvd-container-id={node.id}
+                      data-uvd-container-type={node.type}
+                      className={childIsStack ? "uvd-stack" : "uvd-grid"}
+                      style={containerStyle}
+                    >
+                      {(node.children ?? []).map((child) => renderLayoutNode(child, node.type))}
+                    </div>
+                  );
+                }
+
+                if (node.type !== "widget") {
+                  return (
+                    <section
+                      key={node.id}
+                      data-uvd-node-id={node.id}
+                      className="uvd-node-card uvd-alert-item warn"
+                      style={gridStyle}
+                    >
+                      <strong>{node.label || node.id}</strong>
+                      <div className="uvd-subtitle">
+                        {locale === "en"
+                          ? `Container type '${node.type}' is reserved for VD-SP03.`
+                          : `Tip vsebnika '${node.type}' je rezerviran za VD-SP03.`}
+                      </div>
+                    </section>
+                  );
+                }
+
                 const classes = [
                   "uvd-node-card",
                   selectedId === node.id ? "selected" : "",
@@ -309,20 +352,29 @@ export default function UvdStudio() {
                 return (
                   <section
                     key={node.id}
+                    data-uvd-node-id={node.id}
                     className={classes}
                     style={gridStyle}
                     tabIndex={0}
                     draggable
                     aria-label={node.label || node.id}
-                    onClick={() => setSelectedId(node.id)}
-                    onDragStart={() => setDragSourceId(node.id)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedId(node.id);
+                    }}
+                    onDragStart={(e) => {
+                      e.stopPropagation();
+                      setDragSourceId(node.id);
+                    }}
                     onDragOver={(e) => {
                       e.preventDefault();
+                      e.stopPropagation();
                       setDragOverId(node.id);
                     }}
                     onDragLeave={() => setDragOverId(null)}
                     onDrop={(e) => {
                       e.preventDefault();
+                      e.stopPropagation();
                       if (dragSourceId && dragSourceId !== node.id) {
                         commit(moveNodeInList(config, dragSourceId, node.id));
                       }
@@ -333,20 +385,24 @@ export default function UvdStudio() {
                     <div className="uvd-node-header">
                       <h3 className="uvd-node-title">{node.label || node.id}</h3>
                       <span className="uvd-tree-meta">
-                        {isStack ? node.componentId : `${geom.w}×${geom.h}`}
+                        {!isInGrid ? node.componentId : `${geom.w}×${geom.h}`}
                       </span>
                     </div>
-                    <WidgetRenderer
-                      node={node}
-                      adapter={adapter}
-                      registries={registries}
-                      locale={locale}
-                      onSort={handleSort}
-                    />
+                    <WidgetErrorBoundary nodeId={node.id} locale={locale}>
+                      <WidgetRenderer
+                        node={node}
+                        adapter={adapter}
+                        registries={registries}
+                        locale={locale}
+                        onSort={handleSort}
+                      />
+                    </WidgetErrorBoundary>
                   </section>
                 );
-              })}
-            </div>
+              };
+
+              return renderLayoutNode(config.root, null);
+            })()}
           </div>
         </main>
 
@@ -516,6 +572,21 @@ export default function UvdStudio() {
                     {validation.errors.map((err, i) => (
                       <li key={`${err.code}-${i}`} className="uvd-alert-item danger">
                         {err.code}: {err.message}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {validation.warnings?.length > 0 && (
+                <div style={{ marginTop: 12 }}>
+                  <div className="uvd-panel-title" style={{ color: "var(--warn)" }}>
+                    {locale === "en" ? "Warnings" : "Opozorila"}
+                  </div>
+                  <ul className="uvd-alerts-list">
+                    {validation.warnings.map((warn, i) => (
+                      <li key={`${warn.code}-${i}`} className="uvd-alert-item warn">
+                        {warn.code}: {warn.message}
                       </li>
                     ))}
                   </ul>
