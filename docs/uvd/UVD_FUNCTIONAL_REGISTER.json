@@ -1,0 +1,212 @@
+{
+  "version": "4.1",
+  "status": "proposed",
+  "scopeProtection": "No permanent removal or material restriction without explicit user approval",
+  "packages": [
+    {
+      "id": "VD-SP01",
+      "features": [
+        {
+          "id": "VD-SP01-1",
+          "name": "recursive canonical layout",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP01-2",
+          "name": "grid and stack",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP01-3",
+          "name": "configurable rows and columns",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP01-4",
+          "name": "drag resize span duplicate",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP01-5",
+          "name": "tree canvas inspector",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP01-6",
+          "name": "KPI table chart alerts",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP01-7",
+          "name": "record limits columns sorting",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP01-8",
+          "name": "style classes token aliases themes",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP01-9",
+          "name": "responsive preview",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP01-10",
+          "name": "keyboard",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP01-11",
+          "name": "undo redo local persistence recovery",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP01-12",
+          "name": "Slovenian English extensibility",
+          "status": "planned"
+        }
+      ]
+    },
+    {
+      "id": "VD-SP02",
+      "features": [
+        {
+          "id": "VD-SP02-1",
+          "name": "profiles trusted locks",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP02-2",
+          "name": "safe rules filters",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP02-3",
+          "name": "audit import export",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP02-4",
+          "name": "visual diff design linter",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP02-5",
+          "name": "WinForms PoC",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP02-6",
+          "name": "offline WebView2 PoC",
+          "status": "planned"
+        }
+      ]
+    },
+    {
+      "id": "VD-SP03",
+      "features": [
+        {
+          "id": "VD-SP03-1",
+          "name": "flex split dock tabs bounded absolute",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP03-2",
+          "name": "nested containers",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP03-3",
+          "name": "menus navigation forms dialogs",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP03-4",
+          "name": "new screens",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP03-5",
+          "name": "registered interactions",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP03-6",
+          "name": "web discovery",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP03-7",
+          "name": "command palette",
+          "status": "planned"
+        }
+      ]
+    },
+    {
+      "id": "VD-SP04",
+      "features": [
+        {
+          "id": "VD-SP04-1",
+          "name": "native controls move resize visibility grouping",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP04-2",
+          "name": "native menus toolbars dialogs",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP04-3",
+          "name": "DPI Dock Anchor accessibility",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP04-4",
+          "name": "standalone Windows offline installers",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP04-5",
+          "name": "local adapters synchronization",
+          "status": "planned"
+        }
+      ]
+    },
+    {
+      "id": "VD-SP05",
+      "features": [
+        {
+          "id": "VD-SP05-1",
+          "name": "project isolation adapters",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP05-2",
+          "name": "GitHub controlled publishing",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP05-3",
+          "name": "component discovery approval",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP05-4",
+          "name": "AI drafts",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP05-5",
+          "name": "pivot calendar timeline Kanban Gantt trees maps documents",
+          "status": "planned"
+        },
+        {
+          "id": "VD-SP05-6",
+          "name": "aggregation analytical formulas master detail drilldown cross filters",
+          "status": "planned"
+        }
+      ]
+    }
+  ]
+}
