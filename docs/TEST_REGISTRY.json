@@ -540,6 +540,46 @@
       ],
       "scope": "Windows 0.1.13 offline entry, interactive module navigation and unposted plan cancellation. Physical navigation confirmed by user. Synthetic-only.",
       "conclusion": "success"
+    },
+    {
+      "pr": 444,
+      "head": "e5bd1401eb2b4e168175633979d8a73d77d064d2",
+      "merge": "9490f15ef8a2d6f5cc46985322dd035c28a7418a",
+      "scope": "Windows 0.1.14, reservations and staged production, GL vs supplier reconciliation. Exact installer upgrade from 0.1.13, installed startup, WIP and encrypted restore PASS.",
+      "issue": 411,
+      "branch": "feature/sp0412-reserved-production",
+      "runs": [
+        50755968551,
+        50755968541,
+        50755968557,
+        50755968592,
+        50755968561,
+        50755968628
+      ],
+      "conclusion": "success"
+    },
+    {
+      "pr": 445,
+      "head": "be6199506cdb2b432093e187357bc6633a6edd52",
+      "merge": "bb63562d200d31cb433c518cf53df96ad21e3b7a",
+      "scope": "SP05.3 synthetic per-piece delivery review and scoped module settings. Corrected stateful fixture and mixed-unit denial. 13 sync tests/180 assertions, PWA 22 browser tests, local Node two focused tests. No financial posting or hosting.",
+      "issue": 427,
+      "branch": "feature/sp053-delivery-review",
+      "runs": [
+        50757526399,
+        50757526372,
+        50757526379,
+        50757526542,
+        50757526511,
+        50757526401,
+        50757526563,
+        50757526421,
+        50757526408,
+        50757526361,
+        50757526390
+      ],
+      "conclusion": "success",
+      "prior_failure": "50757164190, missing stateful origin and commercial fixture. Repaired in be6199506cdb2b432093e187357bc6633a6edd52."
     }
   ]
 }
