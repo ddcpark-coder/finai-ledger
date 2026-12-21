@@ -524,6 +524,22 @@
       ],
       "scope": "Windows 0.1.11 saved work plans, material 5000 + labor 800 + overhead 200 cents, two units, replay and role checks, encrypted recovery. Synthetic-only.",
       "conclusion": "success"
+    },
+    {
+      "pr": 443,
+      "head": "b90c54aa775540e9d4d60635508ae2606c7b3e0c",
+      "merge": "f6b61853d1eb90ebc59333c36b00146e8496af19",
+      "runs": [
+        50689888455,
+        50689888404,
+        50689888389,
+        50689888447,
+        50689888400,
+        50689888395,
+        50689888456
+      ],
+      "scope": "Windows 0.1.13 offline entry, interactive module navigation and unposted plan cancellation. Physical navigation confirmed by user. Synthetic-only.",
+      "conclusion": "success"
     }
   ]
 }

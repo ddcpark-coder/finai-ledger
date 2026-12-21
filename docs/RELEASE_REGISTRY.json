@@ -139,6 +139,30 @@
       "physical_device": "pending",
       "signed": false,
       "status": "verified_synthetic_installer"
+    },
+    {
+      "platform": "Windows",
+      "version": "0.1.12",
+      "pr": 443,
+      "head": "97a6f63869b118bc0cc6c526997bbeb5b37780f9",
+      "run": 50686430230,
+      "sha256": "AF4CD6C3F378F791ABE883E522649634D23705315C5D8406C663337021DB46A9",
+      "artifact": "https://github.com/ddcpark-coder/finai-ledger/actions/runs/50686430230/artifacts/17390801329",
+      "signed": false,
+      "status": "intermediate_qa_startup_user_confirmed"
+    },
+    {
+      "platform": "Windows",
+      "version": "0.1.13",
+      "pr": 443,
+      "head": "b90c54aa775540e9d4d60635508ae2606c7b3e0c",
+      "merge": "f6b61853d1eb90ebc59333c36b00146e8496af19",
+      "run": 50689888456,
+      "sha256": "CDBAC24DF55811BD7189C0E4116362CF38D27CE1D73BC38EF2F9B2622866A1FF",
+      "artifact": "https://github.com/ddcpark-coder/finai-ledger/actions/runs/50689888456/artifacts/17392460241",
+      "physical_device": "user confirmed startup and navigation only",
+      "signed": false,
+      "status": "verified_synthetic_installer"
     }
   ]
 }

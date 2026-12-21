@@ -641,34 +641,54 @@ internal sealed class SyntheticOrdersDialog : Form
         }
         if(production)
         {
-            var done=store.ReadWorkOrders(auth,company).Select(x=>x.Id).ToHashSet();
-            var cancelled=store.ReadCancelledWork(auth,company).ToHashSet();
-            var pending=store.ReadWorkPlans(auth,company).Where(x=>!done.Contains(x.Job.Id)&&!cancelled.Contains(x.Job.Id)).ToArray();
+            var pending=store.ReadProduction(auth,company).Where(x=>!x.Closed).ToArray();
             if(pending.Length>0)
             {
                 using var pick=new Form {Text="Odprti nalogi QA",Size=new Size(740,420),StartPosition=FormStartPosition.CenterParent};
                 var list=new ListBox {Dock=DockStyle.Fill,HorizontalScrollbar=true,AccessibleName="Shranjeni načrti"};
-                foreach(var plan in pending)list.Items.Add($"{plan.Job.Document} · {plan.Job.Product.Sku} × {plan.Job.Product.Quantity} · {plan.Job.Cost} centov");
+                foreach(var row in pending)list.Items.Add($"{row.Plan.Job.Document} · {row.Plan.Job.Product.Sku} · prevzeto {row.Finished}/{row.Plan.Job.Product.Quantity} · v delu {row.Wip} c");
                 var start=ActionButton("Nov načrt");start.Dock=DockStyle.Bottom;start.DialogResult=DialogResult.Yes;
                 var finish=ActionButton("Preglej izbrani nalog");finish.Dock=DockStyle.Bottom;finish.DialogResult=DialogResult.OK;
                 pick.Controls.AddRange([list,start,finish]);
                 var choice=ShowProtectedDialog(pick);Check();
                 if(choice==DialogResult.OK&&list.SelectedIndex>=0)
                 {
-                    var plan=pending[list.SelectedIndex];var job=plan.Job;
-                    var summary=string.Join(Environment.NewLine,job.Materials.Select(m=>$"{m.Sku} · {m.Lot} × {m.Quantity}"));
-                    using var confirm=new Form {Text="Potrditev proizvodnje QA",Size=new Size(640,450),StartPosition=FormStartPosition.CenterParent};
-                    var post=ActionButton("Zaključi in knjiži");post.DialogResult=DialogResult.OK;post.Dock=DockStyle.Bottom;
+                    var state=pending[list.SelectedIndex];var plan=state.Plan;var job=plan.Job;
+                    var summary=string.Join(Environment.NewLine,job.Materials.Select(m=>$"{m.Sku} · {m.From} · {m.Lot} · {m.Serial} × {m.Quantity}"));
+                    using var confirm=new Form {Text="Faze proizvodnje QA",Size=new Size(685,585),StartPosition=FormStartPosition.CenterParent};
+                    var post=ActionButton("Zaključi vse in knjiži");post.DialogResult=DialogResult.OK;post.Dock=DockStyle.Bottom;
                     confirm.Controls.Add(new TextBox {Multiline=true,ReadOnly=true,Dock=DockStyle.Fill,ScrollBars=ScrollBars.Vertical,
-                        Text=$"{job.Document} · {job.Product.Sku} × {job.Product.Quantity}\r\n{summary}\r\nMaterial {job.Cost-plan.Labor-plan.Overhead}, delo {plan.Labor}, režija {plan.Overhead}, skupaj {job.Cost} centov."});
-                    var cancelPlan=ActionButton("Prekliči načrt");cancelPlan.DialogResult=DialogResult.Abort;cancelPlan.Dock=DockStyle.Bottom;
+                        Text=$"{job.Document} · {job.Product.Sku} × {job.Product.Quantity} · {job.Cost/job.Product.Quantity} c/kos\r\n{summary}\r\nNačrt {job.Cost} c. Material {job.Cost-plan.Labor-plan.Overhead}, delo {plan.Labor}, režija {plan.Overhead}.\r\nKnjiženo v centih: material {state.Material}, delo {state.Labor}, režija {state.Overhead}, prevzem {state.ReleasedCost}, nedokončano {state.Wip}.\r\n"+
+                        (state.Reserved?"Vnesite nova skupna števila kosov od začetka naloga. Poraba se zaokroži navzgor. Prevzem je lahko poznejši.":"Starejši načrt brez rezervacije. Ob zaključku se preveri prosta zaloga.")});
+                    var cancelPlan=ActionButton(state.Started>0?"Ustavi in sprosti preostanek":"Prekliči načrt");cancelPlan.DialogResult=DialogResult.Abort;cancelPlan.Dock=DockStyle.Bottom;
+                    var startTo=new NumericUpDown {Minimum=state.Started,Maximum=job.Product.Quantity,Value=state.Started,AccessibleName="Začeto skupaj"};
+                    var finishTo=new NumericUpDown {Minimum=state.Finished,Maximum=job.Product.Quantity,Value=state.Finished,AccessibleName="Prevzeto skupaj"};
+                    if(state.Reserved)
+                    {
+                        var controls=new FlowLayoutPanel {Dock=DockStyle.Bottom,Height=100,AutoScroll=true};
+                        var stage=ActionButton("Knjiži fazo");stage.DialogResult=DialogResult.Retry;stage.Enabled=false;
+                        void Change()=>stage.Enabled=finishTo.Value<=startTo.Value&&(startTo.Value>state.Started||finishTo.Value>state.Finished);
+                        startTo.ValueChanged+=(_,_)=>Change();finishTo.ValueChanged+=(_,_)=>Change();
+                        controls.Controls.AddRange([Labeled("Začeto skupaj",startTo),Labeled("Prevzeto skupaj",finishTo),stage]);
+                        confirm.Controls.Add(controls);
+                    }
                     confirm.Controls.Add(post);confirm.Controls.Add(cancelPlan);
-                    var decision=ShowProtectedDialog(confirm);
-                    if(decision==DialogResult.OK){Check();store.CompleteWork(auth,company,job);}
+                    var decision=ShowProtectedDialog(confirm);Check();
+                    if(decision==DialogResult.Retry)store.StageWork(auth,company,job.Id,Id(),(int)startTo.Value,(int)finishTo.Value);
+                    else if(decision==DialogResult.OK)
+                    {
+                        if(state.Started==0)store.CompleteWork(auth,company,job);
+                        else store.StageWork(auth,company,job.Id,Id(),job.Product.Quantity,job.Product.Quantity);
+                    }
                     else if(decision==DialogResult.Abort)
                     {
-                        if(MessageBox.Show("Trajno prekličem neknjiženi proizvodni načrt?", "Preklic načrta", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2)==DialogResult.Yes)
-                        {Check();store.CancelWork(auth,company,job.Id);}
+                        var warning=state.Started==0?"Trajno prekličem načrt in sprostim zalogo?":$"Ustavim nalog, odpišem {state.Wip} c nedokončane proizvodnje na 9201 in sprostim rezervacijo? Prevzemi ostanejo knjiženi.";
+                        if(MessageBox.Show(warning,"Ustavitev QA",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes)
+                        {
+                            Check();
+                            if(state.Started==0)store.CancelWork(auth,company,job.Id);
+                            else store.StageWork(auth,company,job.Id,Id(),state.Started,state.Finished,true);
+                        }
                     }
                     return;
                 }
@@ -690,10 +710,10 @@ internal sealed class SyntheticOrdersDialog : Form
         if(production)grid.Columns.Add("qty","Poraba (kos)");
         else grid.Columns.Add(new DataGridViewCheckBoxColumn {HeaderText="Vključi"});
         grid.Columns.Add("item",production?"Artikel":"Dobavitelj in prevzem");
-        grid.Columns.Add("qtyAvailable","Količina");grid.Columns.Add("cost","Cena v centih");
+        grid.Columns.Add("qtyAvailable",production?"Prosto / rez.":"Količina");grid.Columns.Add("cost","Cena v centih");
         grid.Columns.Add("lot","LOT");grid.Columns.Add("context",production?"Skladišče / serija":"Testni DDV");
         foreach(DataGridViewColumn column in grid.Columns){column.SortMode=DataGridViewColumnSortMode.NotSortable;column.ReadOnly=column.Index!=0;}
-        if(production)foreach(var x in stock)grid.Rows.Add("0",x.Stock.Sku,x.Stock.Quantity,x.UnitCents,x.Stock.Lot,x.Stock.Warehouse+" / "+x.Stock.Serial);
+        if(production)foreach(var x in stock)grid.Rows.Add("0",x.Stock.Sku,$"{x.Available} / {x.Reserved}",x.UnitCents,x.Stock.Lot,x.Stock.Warehouse+" / "+x.Stock.Serial);
         else foreach(var v in receipts)grid.Rows.Add(false,v.Order.Supplier+" "+v.Order.Receipt.Document,v.Order.Receipt.Quantity,v.Order.UnitCents,v.Order.Receipt.Lot,v.Order.RateBps/100m+" %");
         flow.Controls.Add(grid);
         var doc=new TextBox {Width=235,MaxLength=48,Text=Token(production?"SYN-WO-":"SYN-INV-")};
@@ -710,7 +730,7 @@ internal sealed class SyntheticOrdersDialog : Form
         }
         else flow.Controls.AddRange([Labeled("Neto po računu (centi)",net),Labeled("DDV po računu (centi)",tax)]);
         var totals=new Label {Width=760,Height=56};flow.Controls.Add(totals);
-        var ok=ActionButton(production?"Shrani načrt brez knjiženja":"Potrdi knjiženje QA");ok.DialogResult=DialogResult.OK;
+        var ok=ActionButton(production?"Shrani in rezerviraj":"Potrdi knjiženje QA");ok.DialogResult=DialogResult.OK;
         var cancel=ActionButton("Prekliči");cancel.DialogResult=DialogResult.Cancel;form.CancelButton=cancel;
         flow.Controls.AddRange([ok,cancel]);
         var quantities=new int[grid.Rows.Count];
@@ -725,7 +745,7 @@ internal sealed class SyntheticOrdersDialog : Form
                 var cell=grid.Rows[i].Cells[0].Value;
                 if(production)
                 {
-                    if(!int.TryParse(cell?.ToString(),out var q)||q<0||q>1000000||q>stock[i].Stock.Quantity)
+                    if(!int.TryParse(cell?.ToString(),out var q)||q<0||q>1000000||q>stock[i].Available)
                     {totals.Text="Preverite količine porabe.";return;}
                     quantities[i]=q;total+=q*stock[i].UnitCents;
                 }
@@ -809,7 +829,8 @@ internal sealed class SyntheticOrdersDialog : Form
             var credit=ActionButton("Vrni blago");var refundButton=ActionButton("Prejeto povračilo");
             combined.Click+=(_,_)=>Choose("combined");work.Click+=(_,_)=>Choose("work");
             credit.Click+=(_,_)=>Choose("return");refundButton.Click+=(_,_)=>Choose("refund");
-            actions.Controls.AddRange([create,groups,next,combined,credit,refundButton,work,document,exit]);flow.Controls.Add(actions);
+            var report=ActionButton("Stanje in uskladitev");report.Click+=(_,_)=>Choose("report");
+            actions.Controls.AddRange([create,groups,next,combined,credit,refundButton,work,document,report,exit]);flow.Controls.Add(actions);
             string action="";
             void Choose(string command){action=command;box.DialogResult=DialogResult.OK;}
             create.Click+=(_,_)=>Choose("create");next.Click+=(_,_)=>Choose("next");document.Click+=(_,_)=>Choose("document");
@@ -837,6 +858,29 @@ internal sealed class SyntheticOrdersDialog : Form
             if(ShowProtectedDialog(box)!=DialogResult.OK)return;
             RequireSame();
             if(action is "combined" or "work"){ReviewOperations(action=="work");continue;}
+            if(action=="report")
+            {
+                var progress=store.ReadProduction(auth,company);
+                var inventory=store.ReadValuedStock(auth,company).Balances;
+                var trial=store.ReadTrialBalance(auth,company);
+                long Gl(string code)=>trial.Accounts.Where(x=>x.Account==code).Sum(x=>x.NetCents);
+                var values=new List<string>{"Sintetično stanje podjetja · lokalne knjižbe",
+                    $"Vrednost zalog {Money(inventory.Sum(v=>v.ValueCents))} · GL 9191 {Money(Gl("9191"))}",
+                    $"Rezervirano {Money(inventory.Sum(v=>checked(v.Reserved*v.UnitCents)))}",
+                    $"Nedokončana proizvodnja {Money(progress.Sum(v=>v.Wip))} · GL 9200 {Money(Gl("9200"))}",
+                    $"Odpis {Money(progress.Sum(v=>v.Variance))} · GL 9201 {Money(Gl("9201"))}",
+                    $"Odprte obveznosti {Money(rows.Sum(v=>v.Outstanding))} · GL 9195 {Money(-Gl("9195"))}",
+                    $"Odprta povračila {Money(rows.Sum(v=>v.RefundDue))} · GL 9197 {Money(Gl("9197"))}",
+                    $"Debet {Money(trial.DebitCents)} · kredit {Money(trial.CreditCents)}", "", "Dobavitelji"};
+                foreach(var supplierRows in rows.GroupBy(x=>x.Order.Supplier))
+                    values.Add($"{supplierRows.Key} · obveznosti {Money(supplierRows.Sum(v=>v.Outstanding))} · povračila {Money(supplierRows.Sum(v=>v.RefundDue))}");
+                values.Add("");values.Add("Proizvodni načrti in faze");
+                foreach(var j in progress)
+                    values.Add($"{j.Plan.Job.Document} · {(j.Closed?"zaprto":"odprto")} · začeto {j.Started} · prevzeto {j.Finished}/{j.Plan.Job.Product.Quantity} · material {Money(j.Material)} · delo {Money(j.Labor)} · režija {Money(j.Overhead)} · v delu {Money(j.Wip)} · odpis {Money(j.Variance)}");
+                using var overview=new Form {Text="Uskladitev QA",Size=new Size(850,580),StartPosition=FormStartPosition.CenterParent};
+                overview.Controls.Add(new TextBox {Multiline=true,ReadOnly=true,Dock=DockStyle.Fill,ScrollBars=ScrollBars.Vertical,Lines=values.ToArray(),AccessibleName="Stanje in primerjava s konti"});
+                RequireSame();ShowProtectedDialog(overview);continue;
+            }
             if(action=="groups"){ReviewPurchaseGroups();continue;}
             if(action=="create")
             {
@@ -1056,7 +1100,7 @@ internal sealed class SyntheticOrdersDialog : Form
             foreach(var v in valuedSnapshot!.Balances.Take(500))
             {
                 var b=v.Stock;
-                balance.Items.Add($"{b.Warehouse} · {b.Sku} · {b.Lot} · {b.Serial} · {b.Quantity} kos · {v.ValueCents/100m:N2} EUR");
+                balance.Items.Add($"{b.Warehouse} · {b.Sku} · {b.Lot} · {b.Serial} · {b.Quantity} kos · rezervirano {v.Reserved} · prosto {v.Available} · {v.ValueCents/100m:N2} EUR");
             }
         }
         else foreach(var b in snapshot!.Balances.Take(500))

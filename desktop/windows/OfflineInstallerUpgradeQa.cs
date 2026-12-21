@@ -653,7 +653,39 @@ internal static class OfflineInstallerUpgradeQa
            store.ReadJournalHistory(admin,plant).Count!=beforeCancel||
            !Reject(()=>store.CompleteWork(admin,plant,cancelledJob))||
            !Reject(()=>store.PlanWork(admin,plant,cancelledJob,800,200)))return false;
+        EncryptedLedgerStore.WorkOrder PhaseJob(string tag,int qty=2)=>job with {
+            Id=Id(),Document="SYN-WO-"+tag,Cost=1250L*qty+1000,
+            Materials=[material with {Quantity=qty,Reference=Id(),Document="SYN-DOC-U-"+tag}],
+            Product=job.Product with {Reference=Id(),Lot="SYN-LOT-"+tag,Document="SYN-DOC-F-"+tag}};
+        var phaseA=PhaseJob("A1");var phaseB=PhaseJob("B1");
+        store.PlanWork(admin,plant,phaseA,801,199);store.PlanWork(admin,plant,phaseB,801,199);
+        var blockedMove=material with {Reference=Id(),Document="SYN-DOC-BLOCKED",Quantity=1};
+        if(store.ReadValuedStock(admin,plant).Balances.Single(v=>v.Stock.Sku==material.Sku).Available!=0||
+           !Reject(()=>store.PostValuedStock(admin,plant,blockedMove,0))||
+           !Reject(()=>store.PostValuedStock(admin,plant,blockedMove with {To="SYN-WH-B"},0))||
+           !Reject(()=>store.CorrectSupplier(admin,plant,raw.Id,Id(),"SYN-CN-LOCK",1,0,Id(),"SYN-DOC-LOCK"))||
+           !Reject(()=>store.PlanWork(admin,plant,PhaseJob("C1"),801,199))||
+           !Reject(()=>store.CompleteWork(admin,plant,PhaseJob("D1") with {Cost=2500}))||
+           !Deny(()=>store.StageWork(viewer,plant,phaseA.Id,Id(),1,0))||
+           !Reject(()=>store.StageWork(admin,other,phaseA.Id,Id(),1,0)))return false;
+        var stepKey=Id();
+        store.StageWork(admin,plant,phaseA.Id,stepKey,1,0);
+        store.StageWork(admin,plant,phaseA.Id,stepKey,1,0);
+        if(store.ReadProduction(admin,plant).Single(x=>x.Plan.Job.Id==phaseA.Id).Wip!=1751||
+           !Reject(()=>store.StageWork(admin,plant,phaseA.Id,stepKey,1,1))||
+           !Reject(()=>store.StageWork(admin,plant,phaseA.Id,Id(),1,2))||
+           !Reject(()=>store.CancelWork(admin,plant,phaseA.Id))||
+           !Reject(()=>store.CompleteWork(admin,plant,phaseA)))return false;
+        store.StageWork(admin,plant,phaseA.Id,Id(),1,1);
+        store.StageWork(admin,plant,phaseA.Id,Id(),1,1,true);
+        store.StageWork(admin,plant,phaseB.Id,Id(),1,1);
+        store.StageWork(admin,plant,phaseB.Id,Id(),2,2);
+        if(!Reject(()=>store.StageWork(admin,plant,phaseB.Id,Id(),2,2))||
+           store.ReadValuedStock(admin,plant).Balances.Single(v=>v.Stock.Sku==material.Sku).Available!=1)return false;
+        var phaseC=PhaseJob("C2",1);
+        store.PlanWork(admin,plant,phaseC,801,199);
         store.ClosePeriod(admin,plant,month);
+        if(!Reject(()=>store.StageWork(admin,plant,phaseC.Id,Id(),1,0)))return false;
         if(!Reject(()=>store.CorrectSupplier(admin,plant,raw.Id,Id(),"SYN-CN-CLOSED",1,0,Id(),"SYN-DOC-CLOSED")))return false;
         bool VerifyPlant(EncryptedLedgerStore ledger,EncryptedLedgerStore.Session reader)
         {
@@ -662,11 +694,14 @@ internal static class OfflineInstallerUpgradeQa
             var trial=ledger.ReadTrialBalance(reader,plant);
             long Net(string code)=>trial.Accounts.Single(x=>x.Account==code).NetCents;
             return views.Count==2&&views.All(x=>x.Batch?.Journal==batch.Journal&&x.Balance==0)&&
-                ledger.ReadWorkPlans(reader,plant).Count==2&&ledger.ReadWorkPlans(reader,plant).Any(x=>x.Job.Id==job.Id)&&
-                ledger.ReadCancelledWork(reader,plant).Single()==cancelledJob.Id&&Net("9198")==-800&&Net("9199")==-200&&
+                ledger.ReadProduction(reader,plant).Single(x=>x.Plan.Job.Id==phaseA.Id) is {Closed:true,Variance:1,ReleasedCost:1750,Wip:0}&&
+                ledger.ReadProduction(reader,plant).Single(x=>x.Plan.Job.Id==phaseB.Id) is {Closed:true,Finished:2,Material:2500,Labor:801,Overhead:199,ReleasedCost:3500,Wip:0}&&
+                balances.Single(x=>x.Stock.Sku==material.Sku) is {Reserved:1,Available:0}&&
+                ledger.ReadWorkPlans(reader,plant).Count==5&&ledger.ReadWorkPlans(reader,plant).Any(x=>x.Job.Id==job.Id)&&
+                ledger.ReadCancelledWork(reader,plant).Single()==cancelledJob.Id&&Net("9198")==-2002&&Net("9199")==-499&&Net("9200")==0&&Net("9201")==1&&
                 ledger.ReadWorkOrders(reader,plant).Single().Journal==posted.Journal&&
-                balances.Count==2&&balances.Single(x=>x.Stock.Sku=="SYN-FINAL").ValueCents==6000&&
-                balances.Sum(x=>x.ValueCents)==11000&&trial.Balanced&&Net("9191")==11000&&Net("9192")==0&&
+                balances.Count==4&&balances.Single(x=>x.Stock.Lot=="SYN-LOT-FINAL").ValueCents==6000&&
+                balances.Sum(x=>x.ValueCents)==12500&&trial.Balanced&&Net("9191")==12500&&Net("9192")==0&&
                 Net("9193")==0&&Net("9194")==2200&&Net("9195")==0&&Net("9196")==-12200&&Net("9197")==0&&
                 ledger.ReadPurchaseDocument(reader,plant,batchId).Length>0&&ledger.ReadPurchaseDocument(reader,plant,creditId).Length>0;
         }
