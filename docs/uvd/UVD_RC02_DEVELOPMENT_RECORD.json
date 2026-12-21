@@ -5,12 +5,20 @@
   "baseBranch": "feature/uvd-sp05-universal",
   "baseCommit": "d943d6610c01fbdf2f99763395e1f0cfce12669c",
   "dependsOnPRs": [450, 451, 452, 453, 454, 455],
-  "status": "implemented_unsigned_rc02_pending_review",
+  "status": "rc02_qa_selector_fix_pushed",
   "syntheticOnly": true,
   "hostWrites": false,
   "signedRelease": false,
   "physicalWindowsQaVerified": false,
   "implementedFeatures": ["PM01", "PM02", "PM03", "PM04", "PM05", "PM06", "PM07"],
+  "ciVerifiedOnPreviousCommit": {
+    "commit": "5267b2c8281c78d6c9bdeb59d5f092309a2506a2",
+    "buildUvdWindows": "pass (3m15s) - https://github.com/ddcpark-coder/finai-ledger/actions/runs/50825639076/job/156859359024",
+    "uvdSp01": "pass (57s)",
+    "uvdSp02": "pass (5s)",
+    "staticWebRelease": "pass (39s)"
+  },
+  "qaFix": "Replaced ambiguous getByText('Vodstvo') (matched substring inside 'Računovodstvo') with exact scoped selectors in tests/e2e/uvd-rc02-pm.spec.cjs and added page.reload() persistence verification for Profil B and 4x3 grid.",
   "tests": [
     { "suite": "tests/uvd/uvd-pm.test.mjs + tests/uvd/uvd-sp02.test.mjs", "passed": 8, "failed": 0 },
     { "suite": "tests/e2e/uvd-rc02-pm.spec.cjs", "workflow": ".github/workflows/uvd-rc02-qa.yml", "artifacts": ["test-results/uvd-rc02-pm-dark.png", "test-results/uvd-rc02-pm-light.png"] }
