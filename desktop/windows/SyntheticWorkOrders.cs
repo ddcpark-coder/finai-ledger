@@ -69,6 +69,9 @@ internal sealed partial class EncryptedLedgerStore
                 while(reader.Read())rows.Add(ReadPurchaseArchive<WorkOrder>(reader.GetString(0)));
             }
             var plans=ReadWorkPlans(session,company).ToDictionary(x=>x.Job.Id);
+            var cancelled=ReadCancelledWorkIds(db,company);
+            if(cancelled.Any(id=>!plans.ContainsKey(id))||rows.Any(w=>cancelled.Contains(w.Id)))
+                throw new InvalidDataException("Invalid production cancellation history");
             var used=new HashSet<string>();
             foreach(var w in rows)
             {
@@ -81,6 +84,60 @@ internal sealed partial class EncryptedLedgerStore
                 VerifyPurchaseJournal(db,session,company,w.Id,w.Journal,WorkLines(w,plan));
             }
             return rows.AsReadOnly();
+        }
+    }
+
+    private static HashSet<string> ReadCancelledWorkIds(Microsoft.Data.Sqlite.SqliteConnection db,string company)
+    {
+        using var cmd=db.CreateCommand();
+        cmd.CommandText="SELECT subject_id FROM audit_events WHERE company_id=$c AND action='production.cancel.v1' ORDER BY event_id";
+        cmd.Parameters.AddWithValue("$c",company);
+        using var reader=cmd.ExecuteReader();
+        var ids=new HashSet<string>();
+        while(reader.Read())
+        {
+            var id=reader.GetString(0);
+            if(ValidateUuid(id)!=id||!ids.Add(id))
+                throw new InvalidDataException("Invalid or duplicate production cancellation");
+        }
+        return ids;
+    }
+
+    internal IReadOnlyList<string> ReadCancelledWork(Session session,string company)
+    {
+        company=ValidateUuid(company);
+        lock(stockGate)
+        {
+            ReadWorkOrders(session,company);
+            using var db=OpenDb();RequireRole(db,session,company,write:false);
+            return ReadCancelledWorkIds(db,company).OrderBy(x=>x,StringComparer.Ordinal).ToArray();
+        }
+    }
+
+    private static bool IsWorkCancelled(Microsoft.Data.Sqlite.SqliteConnection db,string company,string id)
+    {
+        using var cmd=db.CreateCommand();
+        cmd.CommandText="SELECT COUNT(*) FROM audit_events WHERE company_id=$c AND action='production.cancel.v1' AND subject_id=$id";
+        cmd.Parameters.AddWithValue("$c",company);
+        cmd.Parameters.AddWithValue("$id",id);
+        return Convert.ToInt64(cmd.ExecuteScalar())>0;
+    }
+
+    internal void CancelWork(Session session,string company,string id)
+    {
+        company=ValidateUuid(company);id=ValidateUuid(id);
+        lock(stockGate)
+        {
+            using var db=OpenDb();RequireRole(db,session,company,write:true);
+            if(!ReadWorkPlans(session,company).Any(x=>x.Job.Id==id))
+                throw new InvalidOperationException("Unknown production plan");
+            if(ReadWorkOrders(session,company).Any(x=>x.Id==id))
+                throw new InvalidOperationException("Posted production cannot be cancelled");
+            if(IsWorkCancelled(db,company,id))return;
+            using var tx=db.BeginTransaction();var now=PurchaseNow();
+            CheckPurchasePeriod(db,tx,company,now);
+            AppendAudit(db,tx,company,session.UserId,"production.cancel.v1",id,now);
+            tx.Commit();
         }
     }
 
@@ -98,6 +155,8 @@ internal sealed partial class EncryptedLedgerStore
         lock(stockGate)
         {
             using var db=OpenDb();RequireRole(db,session,company,write:true);
+            if(IsWorkCancelled(db,company,w.Id))
+                throw new InvalidOperationException("Production plan cancelled");
             var orders=ReadWorkOrders(session,company);
             var plans=ReadWorkPlans(session,company);
             var plan=plans.SingleOrDefault(x=>x.Job.Id==w.Id);

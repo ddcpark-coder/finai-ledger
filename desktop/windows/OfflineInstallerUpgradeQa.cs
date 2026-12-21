@@ -639,6 +639,20 @@ internal static class OfflineInstallerUpgradeQa
         var posted=store.CompleteWork(admin,plant,store.ReadWorkPlans(admin,plant).Single().Job);
         if(store.CompleteWork(admin,plant,job).Journal!=posted.Journal||
            !Reject(()=>store.CorrectSupplier(admin,plant,raw.Id,Id(),"SYN-CN-SHORT",5,0,Id(),"SYN-DOC-SHORT")))return false;
+        var cancelledJob=job with {Id=Id(),Document="SYN-WO-CANCEL",
+            Materials=[material with {Reference=Id(),Document="SYN-DOC-CANCEL-USE"}],
+            Product=job.Product with {Reference=Id(),Lot="SYN-LOT-CANCEL",Document="SYN-DOC-CANCEL-FINAL"}};
+        var beforeCancel=store.ReadJournalHistory(admin,plant).Count;
+        store.PlanWork(admin,plant,cancelledJob,800,200);
+        if(!Deny(()=>store.CancelWork(viewer,plant,cancelledJob.Id))||
+           !Reject(()=>store.CancelWork(admin,plant,job.Id))||
+           !Reject(()=>store.CancelWork(admin,plant,Id())))return false;
+        store.CancelWork(admin,plant,cancelledJob.Id);
+        store.CancelWork(admin,plant,cancelledJob.Id);
+        if(store.ReadCancelledWork(admin,plant).Single()!=cancelledJob.Id||
+           store.ReadJournalHistory(admin,plant).Count!=beforeCancel||
+           !Reject(()=>store.CompleteWork(admin,plant,cancelledJob))||
+           !Reject(()=>store.PlanWork(admin,plant,cancelledJob,800,200)))return false;
         store.ClosePeriod(admin,plant,month);
         if(!Reject(()=>store.CorrectSupplier(admin,plant,raw.Id,Id(),"SYN-CN-CLOSED",1,0,Id(),"SYN-DOC-CLOSED")))return false;
         bool VerifyPlant(EncryptedLedgerStore ledger,EncryptedLedgerStore.Session reader)
@@ -648,7 +662,8 @@ internal static class OfflineInstallerUpgradeQa
             var trial=ledger.ReadTrialBalance(reader,plant);
             long Net(string code)=>trial.Accounts.Single(x=>x.Account==code).NetCents;
             return views.Count==2&&views.All(x=>x.Batch?.Journal==batch.Journal&&x.Balance==0)&&
-                ledger.ReadWorkPlans(reader,plant).Single().Job.Id==job.Id&&Net("9198")==-800&&Net("9199")==-200&&
+                ledger.ReadWorkPlans(reader,plant).Count==2&&ledger.ReadWorkPlans(reader,plant).Any(x=>x.Job.Id==job.Id)&&
+                ledger.ReadCancelledWork(reader,plant).Single()==cancelledJob.Id&&Net("9198")==-800&&Net("9199")==-200&&
                 ledger.ReadWorkOrders(reader,plant).Single().Journal==posted.Journal&&
                 balances.Count==2&&balances.Single(x=>x.Stock.Sku=="SYN-FINAL").ValueCents==6000&&
                 balances.Sum(x=>x.ValueCents)==11000&&trial.Balanced&&Net("9191")==11000&&Net("9192")==0&&

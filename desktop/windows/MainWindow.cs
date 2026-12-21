@@ -17,7 +17,8 @@ namespace EIntegrator.Desktop;
 internal sealed class MainWindow : Form
 {
     private const string LocalHost = "finai-desktop.invalid";
-    private const string LocalStart = "https://finai-desktop.invalid/offline/";
+    // Virtual folder mapping serves files, not web-server directory indexes.
+    private const string LocalStart = "https://finai-desktop.invalid/offline/index.html";
     private const string Protocol = "finai.offline.v1";
 
     private readonly WebView2 browser = new() { Dock = DockStyle.Fill };
@@ -40,8 +41,11 @@ internal sealed class MainWindow : Form
         Text = "Priprava lokalne aplikacije …"
     };
 
-    public MainWindow()
+    internal int StartupQaResult { get; private set; } = 91;
+    private readonly bool startupQa;
+    public MainWindow(bool startupQa = false)
     {
+        this.startupQa = startupQa;
         Text = "e-integrator — lokalna izdaja";
         Width = 1360;
         Height = 860;
@@ -283,11 +287,26 @@ internal sealed class MainWindow : Form
                     OpenExternal(args.Uri);
             };
             core.WebMessageReceived += OnWebMessage;
-            browser.NavigationCompleted += (_, args) =>
+            browser.NavigationCompleted += async (_, args) =>
             {
                 status.Text = args.IsSuccess
                     ? "Lokalni način · deluje brez interneta · demo osnutki"
-                    : "Lokalni vmesnik se ni uspel prikazati.";
+                    : $"Lokalni vmesnik se ni uspel prikazati ({args.WebErrorStatus}).";
+                if (startupQa)
+                {
+                    try
+                    {
+                        var ready = false;
+                        for (var attempt = 0; args.IsSuccess && attempt < 30 && !ready; attempt++)
+                        {
+                            ready = await core.ExecuteScriptAsync("(() => { const nav=document.querySelector('nav[aria-label=\\\"Namizni moduli\\\"]'); const b=nav?.querySelector('button[aria-label=\\\"Dokumenti in osnutki\\\"]'); if(!b)return false; b.click(); return b.getAttribute('aria-current')==='page'; })()") == "true";
+                            if (!ready) await System.Threading.Tasks.Task.Delay(300);
+                        }
+                        StartupQaResult = ready ? 0 : 92;
+                    }
+                    catch { StartupQaResult = 93; }
+                    Close();
+                }
             };
             core.Navigate(LocalStart);
         }
@@ -396,6 +415,18 @@ internal sealed class MainWindow : Form
                     var importDeleteCompany = root.GetProperty("companyId").GetString() ?? "";
                     var importEvent = root.GetProperty("eventId").GetString() ?? "";
                     Respond(id, new { ok = true, deleted = mobileImports.Remove(importDeleteCompany, importEvent) });
+                    break;
+                case "workspace.open-protected":
+                    var module = root.TryGetProperty("module", out var moduleElement) ? moduleElement.GetString() : null;
+                    if (module is not ("ledger" or "sales" or "stock" or "purchase" or "advance" or "production"))
+                    { Respond(id, new { ok = false }); break; }
+                    // Fixed native entry only; no credentials, tenant or posting parameters from JS.
+                    Respond(id, new { ok = true });
+                    BeginInvoke(new Action(() =>
+                    {
+                        using var dialog = new SyntheticOrdersDialog(module);
+                        dialog.ShowDialog(this);
+                    }));
                     break;
                 case "offline.status":
                     Respond(id, new { ok = true, local = true, database = "sqlite-dpapi", sync = "disabled" });

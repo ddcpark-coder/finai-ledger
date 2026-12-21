@@ -4,12 +4,15 @@ import OfflineAdvanceReview from "../documents/OfflineAdvanceReview";
 import OfflineProductionReview from "../documents/OfflineProductionReview";
 
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
+
 import BusinessBriefCompact from "../next11/BusinessBriefCompact";
 
 const protocol = "finai.offline.v1";
+const modules = [["overview","Nadzorna plošča","▦"],["drafts","Dokumenti in osnutki","▤"],["delivery","Dobavnice in mobilni uvoz","⇄"],["purchase","Nabava","↓"],["advance","Avansi","€"],["production","Proizvodnja","⚙"],["ledger","Računovodstvo","≡"],["sales","Prodaja","↗"],["stock","Zaloge","□"],["crm","CRM","◇"]];
 const css = [
   ".offline{min-height:100vh;color:var(--finai-offline-text);background:radial-gradient(ellipse at 85% 0%,#1b466450,transparent 45%),var(--finai-offline-bg);font-family:Inter,system-ui,Segoe UI,sans-serif;padding:40px 24px}",
+  ".offline{display:grid;grid-template-columns:224px minmax(0,1fr);gap:24px;padding:20px}.offline.collapsed{grid-template-columns:56px minmax(0,1fr)}.offline .sidebar{position:sticky;top:16px;align-self:start;display:flex;flex-direction:column;gap:6px;border-right:1px solid var(--finai-offline-line);padding-right:10px}.offline .sidebar button{text-align:left;background:transparent;color:var(--finai-offline-text);padding:11px 9px;border-radius:4px;display:flex;gap:10px;align-items:center}.offline .sidebar button[aria-current=page]{background:var(--finai-offline-button);color:var(--finai-offline-button-text)}.offline .sidebar button:focus-visible{outline:2px solid var(--finai-offline-accent)}.offline .sidebar .nav-icon{min-width:20px;text-align:center}.offline .wrap{width:100%;min-width:0}.offline .bar{margin-bottom:24px!important}.offline [hidden]{display:none!important}@media(max-width:750px){.offline{grid-template-columns:56px minmax(0,1fr);gap:10px;padding:10px}.offline .nav-label{display:none}}",
+  ".offline.light{--finai-offline-bg:#f3f6f8;--finai-offline-text:#172d3a;--finai-offline-accent:#14676b;--finai-offline-brand:#14676b;--finai-offline-intro:#365564;--finai-offline-panel-start:#ffffff;--finai-offline-panel-end:#edf3f5;--finai-offline-line:#c5d5dc;--finai-offline-input:#ffffff;--finai-offline-input-line:#a9bec8;--finai-offline-button:#17636a;--finai-offline-button-text:#ffffff;--finai-offline-muted:#405e6c;background:#f3f6f8}.offline.light label,.offline.light .draft p,.offline.light .draft .meta,.offline.light .footer,.offline.light .message,.offline.light .pill,.offline.light button.ghost{color:#294c59}.offline.light .pill{border-color:#9bb9bd}",
   ".offline *{box-sizing:border-box}.offline a{color:var(--finai-offline-accent);text-decoration:none}",
   ".offline .wrap{max-width:1040px;margin:0 auto}.offline .bar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:66px}",
   ".offline .brand{font-size:22px;font-weight:760;letter-spacing:-.6px}.offline .brand em{color:var(--finai-offline-brand);font-style:normal}",
@@ -33,6 +36,14 @@ const css = [
 /** Offline-only first proof: native host owns encrypted SQLite; no remote calls. */
 export default function OfflinePage() {
   const [connected, setConnected] = useState(false);
+  const [activeModule,setActiveModule] = useState("overview");
+  const [collapsed,setCollapsed] = useState(false);
+  const [theme,setTheme] = useState("dark");
+  useEffect(()=>{try{setTheme(localStorage.getItem("finai.desktop.theme")==="light"?"light":"dark");}catch{}},[]);
+  function toggleTheme(){const next=theme==="dark"?"light":"dark";setTheme(next);try{localStorage.setItem("finai.desktop.theme",next);}catch{}}
+  useEffect(()=>{try{setCollapsed(localStorage.getItem("finai.desktop.nav.collapsed")==="1");}catch{}},[]);
+  function toggleMenu(){const next=!collapsed;setCollapsed(next);try{localStorage.setItem("finai.desktop.nav.collapsed",next?"1":"0");}catch{}}
+  function openProtected(){send("workspace.open-protected",{module:activeModule}).then(result=>{if(!result.ok)throw new Error("Rejected");}).catch(()=>setMessage("Zaščitenega okna ni mogoče odpreti."));}
   const [drafts, setDrafts] = useState([]);
   const [title, setTitle] = useState("");
   const [note, setNote] = useState("");
@@ -180,18 +191,26 @@ export default function OfflinePage() {
   }
 
   return (
-    <main className="offline">
+    <main className={`offline${collapsed?" collapsed":""}${theme==="light"?" light":""}`}>
       <style>{css}</style>
+      <nav className="sidebar" aria-label="Namizni moduli">
+        <button type="button" aria-label={collapsed?"Razširi meni":"Strni meni"} aria-expanded={!collapsed} onClick={toggleMenu}>☰ {!collapsed&&<span className="nav-label">Moduli</span>}</button>
+        <button type="button" onClick={toggleTheme} aria-label={theme==="dark"?"Svetla tema":"Temna tema"}><span className="nav-icon" aria-hidden="true">{theme==="dark"?"☀":"☾"}</span>{!collapsed&&<span className="nav-label">{theme==="dark"?"Svetla tema":"Temna tema"}</span>}</button>
+        {modules.map(([id,label,icon])=><button key={id} type="button" title={label} aria-label={label} aria-current={activeModule===id?"page":undefined} onClick={()=>setActiveModule(id)}><span className="nav-icon" aria-hidden="true">{icon}</span>{!collapsed&&<span className="nav-label">{label}</span>}</button>)}
+      </nav>
       <div className="wrap">
         <header className="bar">
           <div className="brand">e-<em>integrator</em> <span style={{fontWeight:400,color:"#90adbf",fontSize:13}}> / FinAI</span></div>
           <div className="pill">{connected ? "● Lokalna povezava aktivna" : "Predogled · namizni način"}</div>
         </header>
+        {["ledger","sales","stock","purchase","advance","production"].includes(activeModule)&&<div className="panel" style={{marginBottom:16}}><button type="button" disabled={!connected} onClick={openProtected}>Odpri zaščiteno lokalno poslovno okolje</button><p className="muted">Potrebna je lokalna prijava in izbira podjetja. Samo sintetični podatki.</p></div>}
+        <section hidden={activeModule!=="overview"}>
         <div className="eyebrow">Samostojna namizna različica · OFFLINE-01</div>
-        <h1>FinAI deluje tudi<br/>brez interneta.</h1>
+        <h1>Nadzorna plošča</h1>
         <p className="intro">To je prvi lokalni prototip. Osnutki se shranjujejo v SQLite zbirko na tvojem računalniku in so zaščiteni s šifriranjem Windows. Za njihovo ustvarjanje, ponovno odpiranje in brisanje ni potrebna internetna povezava.</p>
         <BusinessBriefCompact key={queueCompany} companyId={Number(queueCompany)} mode="windows"/>
-        <div className="grid">
+        </section>
+        <div className="grid" hidden={activeModule!=="drafts"}>
           <section className="panel">
             <h2>Nov lokalni osnutek</h2>
             <p className="muted">Za zdaj samo preizkusni zapiski. Knjižbe, računi, davčna poročila in sinhronizacija bodo omogočeni po ločenih varnostnih in računovodskih testih.</p>
@@ -215,7 +234,7 @@ export default function OfflinePage() {
             </article>)}
           </section>
         </div>
-        <section className="panel" aria-label="Šifrirana lokalna vrsta dobavnic" style={{marginTop:20}}>
+        <section hidden={activeModule!=="delivery"} className="panel" aria-label="Šifrirana lokalna vrsta dobavnic" style={{marginTop:20}}>
           <h2>Terenska dobavnica – lokalna testna vrsta</h2>
           <p className="muted">Primer za Windows namizno aplikacijo. Dobavnice so sintetične in šifrirane z DPAPI.
             Ni prenosa v oblak, podpisovanja, izdaje računa ali sinhronizacije.
@@ -258,11 +277,12 @@ export default function OfflinePage() {
             </article>:<p className="muted">Za izbrano podjetje ni uvoženega mobilnega dogodka.</p>}
           </div>
         </section>
-        <OfflinePurchaseReview/>
-        <OfflineAdvanceReview/>
-        <OfflineProductionReview/>
+        <section hidden={activeModule!=="purchase"}><OfflinePurchaseReview/></section>
+        <section hidden={activeModule!=="advance"}><OfflineAdvanceReview/></section>
+        <section hidden={activeModule!=="production"}><OfflineProductionReview/></section>
+        {["ledger","sales","stock","crm"].includes(activeModule)&&<section className="panel"><h2>{modules.find(m=>m[0]===activeModule)?.[1]}</h2><p className="muted">{activeModule==="crm"?"Lokalni CRM še ni integriran.":"Razpoložljive sintetične poslovne funkcije odpri v zaščitenem Windows oknu Šifrirani osnutki v zgornji vrstici. Ta modul še nima samostojne delovne površine."}</p></section>}
 
-        <p className="footer">Offline-first zasnova · Testni osnutki se ne pošiljajo na strežnik · <Link href="/">Predogled ostalih FinAI modulov</Link> · Produkcijsko knjiženje še ni omogočeno.</p>
+        <p className="footer">Offline-first zasnova · Testni osnutki se ne pošiljajo na strežnik · Produkcijsko knjiženje še ni omogočeno.</p>
       </div>
     </main>
   );
