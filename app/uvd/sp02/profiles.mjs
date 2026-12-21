@@ -9,12 +9,41 @@ import { validateLayoutConfig } from "../core/validator.mjs";
 export const PROFILE_LAYERS = Object.freeze(["system", "tenant", "role", "user"]);
 const LAYER_RANK = Object.freeze({ system: 0, tenant: 1, role: 2, user: 3 });
 
-export function assertVerifiedHostContext(hostContext, requiredPermission = null) {
+// Unforgeable module-private brand: plain JSON objects cannot spoof a verified hostContext.
+const VERIFIED_HOST_BRAND = Symbol("uvd.verifiedHostContext");
+
+export function createVerifiedHostContext({ tenantId, userId, role, permissions = [] }) {
+  for (const [k, v] of [["tenantId", tenantId], ["userId", userId], ["role", role]]) {
+    if (typeof v !== "string" || v.trim().length === 0) {
+      throw new Error(`UNVERIFIED_HOST_CONTEXT: '${k}' mora biti neprazen niz.`);
+    }
+  }
+  const safePerms = Object.freeze(
+    Array.isArray(permissions) ? [...new Set(permissions.filter((p) => typeof p === "string" && p.length > 0))] : []
+  );
+  return Object.freeze({
+    [VERIFIED_HOST_BRAND]: true,
+    verified: true,
+    tenantId: tenantId.trim(),
+    userId: userId.trim(),
+    role: role.trim(),
+    permissions: safePerms,
+  });
+}
+
+export function isVerifiedHostContext(hostContext) {
+  return Boolean(hostContext && typeof hostContext === "object" && hostContext[VERIFIED_HOST_BRAND] === true);
+}
+
+export function assertVerifiedHostContext(hostContext, requiredPermission = null, options = {}) {
   if (!hostContext || typeof hostContext !== "object") {
     throw new Error("UNVERIFIED_HOST_CONTEXT: Manjka hostContext.");
   }
   if (hostContext.verified !== true) {
     throw new Error("UNVERIFIED_HOST_CONTEXT: Identiteta ni preverjena (verified !== true).");
+  }
+  if (options.requireBrand === true && !isVerifiedHostContext(hostContext)) {
+    throw new Error("UNVERIFIED_HOST_CONTEXT: Nepreverjen ali ponarejen hostContext (manjka zaupanja vreden žig).");
   }
   for (const field of ["tenantId", "userId", "role"]) {
     if (typeof hostContext[field] !== "string" || hostContext[field].trim().length === 0) {
@@ -111,8 +140,8 @@ export function resolveProfileHierarchy({
   hostContext = null,
   registries = null,
 }) {
-  // Strictly require verified tenantId, userId, and role. Deny-by-default permissions.
-  const allowedPermissions = assertVerifiedHostContext(hostContext);
+  // Strictly require verified, unforgeable hostContext. Deny-by-default permissions.
+  const allowedPermissions = assertVerifiedHostContext(hostContext, null, { requireBrand: true });
   const canCustomize = allowedPermissions.has("uvd.customize");
   const effectiveRegistries = registries ?? createDefaultRegistries();
 
@@ -125,7 +154,7 @@ export function resolveProfileHierarchy({
   const appliedLayers = ["system"];
 
   if (tenantProfile) {
-    if (tenantProfile.tenantId !== hostContext.tenantId) {
+    if (typeof tenantProfile.tenantId !== "string" || tenantProfile.tenantId !== hostContext.tenantId) {
       throw new Error(`TENANT_ISOLATION_VIOLATION: profil pripada '${tenantProfile.tenantId}', aktivno podjetje je '${hostContext.tenantId}'.`);
     }
     if (tenantProfile.theme) resolved.theme = tenantProfile.theme;
@@ -140,10 +169,10 @@ export function resolveProfileHierarchy({
   }
 
   if (roleProfile) {
-    if (roleProfile.tenantId && roleProfile.tenantId !== hostContext.tenantId) {
-      throw new Error("TENANT_ISOLATION_VIOLATION: kršitev izolacije podjetij v vlogovnem profilu.");
+    if (typeof roleProfile.tenantId !== "string" || roleProfile.tenantId !== hostContext.tenantId) {
+      throw new Error("TENANT_ISOLATION_VIOLATION: vlogovni profil mora vsebovati ujemajoč tenantId.");
     }
-    if (roleProfile.role && roleProfile.role !== hostContext.role) {
+    if (typeof roleProfile.role !== "string" || roleProfile.role !== hostContext.role) {
       throw new Error(`ROLE_MISMATCH: vlogovni profil '${roleProfile.role}' ne ustreza vlogi '${hostContext.role}'.`);
     }
     if (roleProfile.density) resolved.density = roleProfile.density;
@@ -154,11 +183,11 @@ export function resolveProfileHierarchy({
   }
 
   if (userProfile) {
-    if (userProfile.tenantId && userProfile.tenantId !== hostContext.tenantId) {
-      throw new Error("TENANT_ISOLATION_VIOLATION: kršitev izolacije podjetij v uporabniškem profilu.");
+    if (typeof userProfile.tenantId !== "string" || userProfile.tenantId !== hostContext.tenantId) {
+      throw new Error("TENANT_ISOLATION_VIOLATION: uporabniški profil mora vsebovati ujemajoč tenantId.");
     }
-    if (userProfile.userId && userProfile.userId !== hostContext.userId) {
-      throw new Error("USER_MISMATCH: uporabniški profil ne pripada aktivnemu uporabniku.");
+    if (typeof userProfile.userId !== "string" || userProfile.userId !== hostContext.userId) {
+      throw new Error("USER_MISMATCH: uporabniški profil mora vsebovati ujemajoč userId.");
     }
     if (!canCustomize) {
       violations.push({

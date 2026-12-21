@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { createDefaultRegistries } from "../../app/uvd/core/registries.mjs";
 import { createDefaultWorkspace, findNodeById, updateGridDimensions } from "../../app/uvd/core/defaults.mjs";
-import { createTrustedLockRegistry, resolveProfileHierarchy } from "../../app/uvd/sp02/profiles.mjs";
+import { createTrustedLockRegistry, createVerifiedHostContext, resolveProfileHierarchy } from "../../app/uvd/sp02/profiles.mjs";
 import { evaluateRule } from "../../app/uvd/sp02/rules.mjs";
 import { exportLayoutJson, importLayoutJson } from "../../app/uvd/sp02/importExport.mjs";
 import { createVersionStore, diffConfigs } from "../../app/uvd/sp02/versioning.mjs";
@@ -20,19 +20,26 @@ function makeMemoryStorage() {
   };
 }
 
-const VERIFIED_ADMIN = {
-  verified: true,
+const VERIFIED_ADMIN = createVerifiedHostContext({
   tenantId: "company-10",
   userId: "user-42",
   role: "accountant",
   permissions: ["uvd.read", "uvd.customize", "uvd.publish", "uvd.rollback", "uvd.audit.read"],
-};
+});
 
-test("hardened profiles: verified identity, deny-by-default permissions, layer-ranked locks, merged validation", () => {
+test("hardened profiles: verified identity, unforgeable brand, deny-by-default, layer-ranked locks, merged validation", () => {
   const systemConfig = createDefaultWorkspace();
   const trustedLocks = createTrustedLockRegistry([
     { nodeId: "widget-alerts", lockedProperties: ["label", "style"], reason: "Obvezno sistemsko opozorilo", sourceLayer: "system" },
   ]);
+
+  // Forged plain object claiming verified:true MUST fail closed!
+  assert.throws(() =>
+    resolveProfileHierarchy({
+      systemConfig,
+      hostContext: { tenantId: "company-10", userId: "user-42", role: "accountant", verified: true, permissions: ["uvd.customize"] },
+    })
+  );
 
   // Unverified context must fail closed
   assert.throws(() =>
@@ -46,7 +53,7 @@ test("hardened profiles: verified identity, deny-by-default permissions, layer-r
   const emptyPerms = resolveProfileHierarchy({
     systemConfig,
     userProfile: { tenantId: "company-10", userId: "user-42", locale: "en" },
-    hostContext: { ...VERIFIED_ADMIN, permissions: [] },
+    hostContext: createVerifiedHostContext({ tenantId: "company-10", userId: "user-42", role: "accountant", permissions: [] }),
   });
   assert.ok(emptyPerms.violations.some((v) => v.code === "PERMISSION_DENIED"));
   assert.equal(emptyPerms.config.locale, "sl");
