@@ -91,9 +91,11 @@ test("SEC18: Strict SemVer validation and downgrade/unsupported migration reject
   assert.ok(compareSemVer("4.2.0", "4.2.0-rc04") > 0);
   assert.equal(checkConfigVersionCompatibility("4.1.x").compatible, false);
   assert.equal(checkConfigVersionCompatibility("4.1.5").compatible, true);
-  assert.equal(checkConfigVersionCompatibility("4.3.0").compatible, false);
+  assert.equal(checkConfigVersionCompatibility("4.3.0").compatible, true);
+  assert.equal(checkConfigVersionCompatibility("4.4.0").compatible, false);
 
-  assert.equal(migrateConfig({ schemaVersion: "invalid" }, "4.2.0").reason, "INVALID_SEMVER");
-  assert.equal(migrateConfig({ schemaVersion: "4.2.0" }, "4.1.0").reason, "DOWNGRADE_NOT_ALLOWED");
-  assert.equal(migrateConfig({ schemaVersion: "3.9.0" }, "4.2.0").reason, "UNSUPPORTED_MAJOR_VERSION");
+  assert.equal(migrateConfig({ schemaVersion: "invalid" }, "4.3.0").reason, "INVALID_SEMVER");
+  assert.equal(migrateConfig({ schemaVersion: "4.3.0" }, "4.1.0").reason, "DOWNGRADE_NOT_ALLOWED");
+  assert.equal(migrateConfig({ schemaVersion: "3.9.0" }, "4.3.0").reason, "UNSUPPORTED_MAJOR_VERSION");
+  assert.equal(migrateConfig({ schemaVersion: "4.3.0" }, "4.4.0").reason, "UNSUPPORTED_TARGET_VERSION");
 });

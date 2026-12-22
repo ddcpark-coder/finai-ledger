@@ -20,6 +20,10 @@
 | SEC16 | Tipizirane pogodbe v Adapter SDK | `adapterSdk.mjs` (`propSpecs`) | Izvedeno |
 | SEC17 | Natančno SemVer preverjanje in migracije | `parseSemVer`, `compareSemVer`, `configMigration.mjs` | Izvedeno |
 | SEC18 | Nespremenljivost projektnih definicij in pogodb | `deepFreeze` + `Object.freeze` | Izvedeno |
+| SEC19 | Avtenticirana seja (`Authenticated`, `SessionChanged`, `CanPublishSystem`) | `RuntimeIdentityProvider.cs`, `MainWindow.cs`, `UvdRuntimeApplier.cs` | Izvedeno |
+| SEC20 | Preverjanje obstoječega `.json` + `.sha256` pred prepisom `.last-valid` | `ProfileToWinFormsConverter.cs` (`WriteAtomic`, `RollbackLastValid`) | Izvedeno |
+| SEC21 | Transakcijska skladnost `.tx` para `.json` + `.sha256` pri aktivaciji in povrnitvi | `ProfileToWinFormsConverter.cs`, `UvdRuntimeApplier.cs` | Izvedeno |
+| SEC22 | Dejansko evidentiranje nepodprtih kontrol in lastnosti | `ExtractControlPatchesWithReport` → `UnsupportedItems` | Izvedeno |
 
 **Odprte varnostne/infrastrukturne omejitve:**
 - Centralni strežniški tenant-scoped API za Mode B še ni povezan.

@@ -79,7 +79,14 @@ internal sealed record ControlSnapshot(
     int Width,
     int Height,
     int TabIndex,
-    string? Text);
+    string? Text,
+    int? SplitterDistance = null,
+    bool? ShowHeaders = null,
+    int? RowHeight = null,
+    bool? WrapContents = null,
+    TableLayoutPanelCellPosition? CellPos = null,
+    int? ColSpan = null,
+    int? RowSpan = null);
 
 internal static class UvdRuntimeApplier
 {
@@ -336,12 +343,37 @@ internal static class UvdRuntimeApplier
         return (sysDoc, personalDoc);
     }
 
+    private static HashSet<Control> BuildLockedAncestors(IReadOnlyDictionary<string, Control>? registeredControls)
+    {
+        var locked = new HashSet<Control>();
+        if (registeredControls is null) return locked;
+        foreach (var id in SecurityLockedIds)
+        {
+            if (!registeredControls.TryGetValue(id, out var ctrl)) continue;
+            var current = ctrl;
+            while (current is not null)
+            {
+                locked.Add(current);
+                current = current.Parent;
+            }
+        }
+        return locked;
+    }
+
     private static List<ControlSnapshot> CaptureSnapshots(IReadOnlyDictionary<string, Control>? registeredControls)
     {
         var snaps = new List<ControlSnapshot>();
         if (registeredControls is null) return snaps;
         foreach (var control in registeredControls.Values)
         {
+            int? splitterDist = control is SplitContainer sc ? sc.SplitterDistance : null;
+            bool? showHeaders = control is DataGridView dg1 ? dg1.ColumnHeadersVisible : null;
+            int? rowHeight = control is DataGridView dg2 ? dg2.RowTemplate.Height : null;
+            bool? wrapContents = control is FlowLayoutPanel flp ? flp.WrapContents : null;
+            TableLayoutPanelCellPosition? cellPos = control.Parent is TableLayoutPanel t1 ? t1.GetCellPosition(control) : null;
+            int? colSpan = control.Parent is TableLayoutPanel t2 ? t2.GetColumnSpan(control) : null;
+            int? rowSpan = control.Parent is TableLayoutPanel t3 ? t3.GetRowSpan(control) : null;
+
             snaps.Add(new ControlSnapshot(
                 control,
                 control.Visible,
@@ -355,7 +387,14 @@ internal static class UvdRuntimeApplier
                 control.Width,
                 control.Height,
                 control.TabIndex,
-                control is Label or Button or CheckBox ? control.Text : null));
+                control is Label or Button or CheckBox ? control.Text : null,
+                splitterDist,
+                showHeaders,
+                rowHeight,
+                wrapContents,
+                cellPos,
+                colSpan,
+                rowSpan));
         }
         return snaps;
     }
@@ -378,6 +417,19 @@ internal static class UvdRuntimeApplier
                 s.Control.Height = s.Height;
                 s.Control.TabIndex = s.TabIndex;
                 if (s.Text is not null) s.Control.Text = s.Text;
+                if (s.Control is SplitContainer sc && s.SplitterDistance.HasValue) sc.SplitterDistance = s.SplitterDistance.Value;
+                if (s.Control is DataGridView dg)
+                {
+                    if (s.ShowHeaders.HasValue) dg.ColumnHeadersVisible = s.ShowHeaders.Value;
+                    if (s.RowHeight.HasValue) dg.RowTemplate.Height = s.RowHeight.Value;
+                }
+                if (s.Control is FlowLayoutPanel flp && s.WrapContents.HasValue) flp.WrapContents = s.WrapContents.Value;
+                if (s.Control.Parent is TableLayoutPanel parentTable)
+                {
+                    if (s.CellPos.HasValue) parentTable.SetCellPosition(s.Control, s.CellPos.Value);
+                    if (s.ColSpan.HasValue) parentTable.SetColumnSpan(s.Control, s.ColSpan.Value);
+                    if (s.RowSpan.HasValue) parentTable.SetRowSpan(s.Control, s.RowSpan.Value);
+                }
             }
             catch { }
         }
@@ -391,7 +443,8 @@ internal static class UvdRuntimeApplier
         string tenantId = "",
         string userId = "",
         string screenId = "finai.windows.main_window",
-        Func<UvdRuntimeDocument, bool>? verifySystemAuthority = null)
+        Func<UvdRuntimeDocument, bool>? verifySystemAuthority = null,
+        bool authenticated = false)
     {
         if (string.IsNullOrWhiteSpace(tenantId) || string.IsNullOrWhiteSpace(userId)) return;
 
@@ -399,10 +452,13 @@ internal static class UvdRuntimeApplier
         var origFore = window.ForeColor;
         var origStatus = statusLabel.Text;
         var snapshots = CaptureSnapshots(registeredControls);
+        var lockedAncestors = BuildLockedAncestors(registeredControls);
 
         try
         {
-            var (sysDoc, personalDoc) = LoadScopedDocuments(tenantId, userId, screenId, verifySystemAuthority);
+            // SEC19: Require authenticated session before consulting elevated Mode B system authority.
+            var effectiveVerifier = authenticated ? verifySystemAuthority : null;
+            var (sysDoc, personalDoc) = LoadScopedDocuments(tenantId, userId, screenId, effectiveVerifier);
             var activeDoc = personalDoc ?? sysDoc;
             if (activeDoc is null || activeDoc.SafeMode == true) return;
 
@@ -432,7 +488,7 @@ internal static class UvdRuntimeApplier
                 {
                     if (!registeredControls.TryGetValue(controlId, out var control)) continue;
                     if (!IsAllowedControlType(control) || patch is null) continue;
-                    ApplyControlPatch(control, controlId, patch, dpiScale);
+                    ApplyControlPatch(control, controlId, patch, dpiScale, lockedAncestors);
                 }
             }
 
@@ -442,7 +498,7 @@ internal static class UvdRuntimeApplier
                 {
                     if (!registeredControls.TryGetValue(controlId, out var control)) continue;
                     if (!IsAllowedControlType(control) || patch is null) continue;
-                    ApplyControlPatch(control, controlId, patch, dpiScale);
+                    ApplyControlPatch(control, controlId, patch, dpiScale, lockedAncestors);
                 }
             }
         }
@@ -456,9 +512,9 @@ internal static class UvdRuntimeApplier
         }
     }
 
-    private static void ApplyControlPatch(Control control, string controlId, UvdControlPatch patch, float dpiScale)
+    private static void ApplyControlPatch(Control control, string controlId, UvdControlPatch patch, float dpiScale, HashSet<Control> lockedAncestors)
     {
-        var isSecurityLocked = SecurityLockedIds.Contains(controlId);
+        var isSecurityLocked = SecurityLockedIds.Contains(controlId) || lockedAncestors.Contains(control);
 
         if (!isSecurityLocked)
         {

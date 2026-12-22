@@ -59,13 +59,14 @@ public static class ProfileToWinFormsConverter
         return Path.Combine(scopeDir, $"s-{EncodeSegment(screenId)}.json");
     }
 
-    public static Dictionary<string, Dictionary<string, object?>> ExtractControlPatches(string payloadJson, string fallbackTheme)
+    public static (Dictionary<string, Dictionary<string, object?>> Controls, IReadOnlyList<string> UnsupportedItems) ExtractControlPatchesWithReport(string payloadJson, string fallbackTheme)
     {
         var controls = new Dictionary<string, Dictionary<string, object?>>(StringComparer.Ordinal);
+        var unsupported = new List<string>();
         if (string.IsNullOrWhiteSpace(payloadJson))
         {
             EnsureSecurityLocks(controls);
-            return controls;
+            return (controls, unsupported);
         }
 
         using var doc = JsonDocument.Parse(payloadJson);
@@ -74,7 +75,7 @@ public static class ProfileToWinFormsConverter
         // 1. Walk canonical recursive LayoutNode tree (root.root or root.layout.root)
         if (TryGetLayoutRoot(root, out var layoutRoot))
         {
-            WalkLayoutNode(layoutRoot, controls, depth: 0);
+            WalkLayoutNode(layoutRoot, controls, unsupported, depth: 0);
         }
 
         // 2. Apply explicit nativeWinForms.controls overrides if present
@@ -86,8 +87,12 @@ public static class ProfileToWinFormsConverter
             foreach (var prop in nwfControls.EnumerateObject())
             {
                 if (!RegisteredControlIds.Contains(prop.Name) || prop.Value.ValueKind != JsonValueKind.Object)
+                {
+                    unsupported.Add($"unregistered-control:{prop.Name}");
                     continue;
-                var patch = ParseControlObject(prop.Value);
+                }
+                var (patch, badProps) = ParseControlObjectWithReport(prop.Name, prop.Value);
+                unsupported.AddRange(badProps);
                 MergePatch(controls, prop.Name, patch);
             }
         }
@@ -103,8 +108,11 @@ public static class ProfileToWinFormsConverter
 
         // 4. Always enforce security-locked controls
         EnsureSecurityLocks(controls);
-        return controls;
+        return (controls, unsupported);
     }
+
+    public static Dictionary<string, Dictionary<string, object?>> ExtractControlPatches(string payloadJson, string fallbackTheme)
+        => ExtractControlPatchesWithReport(payloadJson, fallbackTheme).Controls;
 
     private static bool TryGetLayoutRoot(JsonElement root, out JsonElement layoutRoot)
     {
@@ -122,7 +130,7 @@ public static class ProfileToWinFormsConverter
         return false;
     }
 
-    private static void WalkLayoutNode(JsonElement node, Dictionary<string, Dictionary<string, object?>> controls, int depth)
+    private static void WalkLayoutNode(JsonElement node, Dictionary<string, Dictionary<string, object?>> controls, List<string> unsupported, int depth)
     {
         if (depth > 6 || node.ValueKind != JsonValueKind.Object) return;
 
@@ -174,30 +182,64 @@ public static class ProfileToWinFormsConverter
 
             if (patch.Count > 0) MergePatch(controls, id, patch);
         }
+        else if (!string.IsNullOrWhiteSpace(id) && depth > 0)
+        {
+            unsupported.Add($"unmapped-node:{id}");
+        }
 
         if (node.TryGetProperty("children", out var children) && children.ValueKind == JsonValueKind.Array)
         {
             foreach (var child in children.EnumerateArray())
             {
-                WalkLayoutNode(child, controls, depth + 1);
+                WalkLayoutNode(child, controls, unsupported, depth + 1);
             }
         }
     }
 
-    private static Dictionary<string, object?> ParseControlObject(JsonElement obj)
+    private static (Dictionary<string, object?> Patch, List<string> UnsupportedProps) ParseControlObjectWithReport(string controlId, JsonElement obj)
     {
         var patch = new Dictionary<string, object?>();
-        if (TryGetString(obj, "text", out var text)) patch["text"] = text;
-        if (obj.TryGetProperty("visible", out var vis) && vis.ValueKind is JsonValueKind.True or JsonValueKind.False) patch["visible"] = vis.GetBoolean();
-        if (obj.TryGetProperty("enabled", out var en) && en.ValueKind is JsonValueKind.True or JsonValueKind.False) patch["enabled"] = en.GetBoolean();
-        if (TryGetString(obj, "backColor", out var bg)) patch["backColor"] = bg;
-        if (TryGetString(obj, "foreColor", out var fg)) patch["foreColor"] = fg;
-        if (obj.TryGetProperty("fontSize", out var fs) && fs.TryGetSingle(out var fsVal)) patch["fontSize"] = fsVal;
-        if (TryGetString(obj, "fontStyle", out var fst)) patch["fontStyle"] = fst;
-        if (obj.TryGetProperty("tabOrder", out var to) && to.TryGetInt32(out var toVal)) patch["tabOrder"] = toVal;
-        if (obj.TryGetProperty("width", out var w) && w.TryGetInt32(out var wVal)) patch["width"] = wVal;
-        if (obj.TryGetProperty("height", out var h) && h.TryGetInt32(out var hVal)) patch["height"] = hVal;
-        return patch;
+        var bad = new List<string>();
+        foreach (var prop in obj.EnumerateObject())
+        {
+            switch (prop.Name)
+            {
+                case "text" when prop.Value.ValueKind == JsonValueKind.String:
+                    patch["text"] = prop.Value.GetString();
+                    break;
+                case "visible" when prop.Value.ValueKind is JsonValueKind.True or JsonValueKind.False:
+                    patch["visible"] = prop.Value.GetBoolean();
+                    break;
+                case "enabled" when prop.Value.ValueKind is JsonValueKind.True or JsonValueKind.False:
+                    patch["enabled"] = prop.Value.GetBoolean();
+                    break;
+                case "backColor" when prop.Value.ValueKind == JsonValueKind.String:
+                    patch["backColor"] = prop.Value.GetString();
+                    break;
+                case "foreColor" when prop.Value.ValueKind == JsonValueKind.String:
+                    patch["foreColor"] = prop.Value.GetString();
+                    break;
+                case "fontSize" when prop.Value.TryGetSingle(out var fsVal):
+                    patch["fontSize"] = fsVal;
+                    break;
+                case "fontStyle" when prop.Value.ValueKind == JsonValueKind.String:
+                    patch["fontStyle"] = prop.Value.GetString();
+                    break;
+                case "tabOrder" when prop.Value.TryGetInt32(out var toVal):
+                    patch["tabOrder"] = toVal;
+                    break;
+                case "width" when prop.Value.TryGetInt32(out var wVal):
+                    patch["width"] = wVal;
+                    break;
+                case "height" when prop.Value.TryGetInt32(out var hVal):
+                    patch["height"] = hVal;
+                    break;
+                default:
+                    bad.Add($"unsupported-prop:{controlId}.{prop.Name}");
+                    break;
+            }
+        }
+        return (patch, bad);
     }
 
     private static void MergePatch(Dictionary<string, Dictionary<string, object?>> target, string controlId, Dictionary<string, object?> patch)
@@ -276,7 +318,7 @@ public static class ProfileToWinFormsConverter
             }
 
             var theme = ExtractTheme(payloadJson, fallbackTheme);
-            var controls = ExtractControlPatches(payloadJson, fallbackTheme);
+            var (controls, unsupportedItems) = ExtractControlPatchesWithReport(payloadJson, fallbackTheme);
             var finalPath = GetScopedRuntimePath(tenantId, userId, screenId, isSystem ? "B" : "A");
             var dir = Path.GetDirectoryName(finalPath)!;
             Directory.CreateDirectory(dir);
@@ -307,16 +349,32 @@ public static class ProfileToWinFormsConverter
             var backupShaPath = backupPath + ".sha256";
             var txPath = finalPath + ".tx";
 
-            // Write pair WAL marker so a crash between moving .json and .sha256 is detectable/recoverable.
-            File.WriteAllText(txPath, "pending", Encoding.ASCII);
-            if (File.Exists(finalPath)) File.Copy(finalPath, backupPath, overwrite: true);
-            if (File.Exists(shaPath)) File.Copy(shaPath, backupShaPath, overwrite: true);
+            // SEC20: Verify existing .json + .sha256 integrity BEFORE overwriting .last-valid backup.
+            var existingVerified = false;
+            if (File.Exists(finalPath) && File.Exists(shaPath))
+            {
+                var existingBytes = File.ReadAllBytes(finalPath);
+                var existingSha = File.ReadAllText(shaPath, Encoding.ASCII).Trim().ToLowerInvariant();
+                var computedSha = Convert.ToHexString(SHA256.HashData(existingBytes)).ToLowerInvariant();
+                existingVerified = existingSha.Length == 64 &&
+                    CryptographicOperations.FixedTimeEquals(
+                        Encoding.ASCII.GetBytes(existingSha),
+                        Encoding.ASCII.GetBytes(computedSha));
+            }
+
+            // SEC21: Pair WAL marker around atomic replacement of .json + .sha256.
+            File.WriteAllText(txPath, "activate", Encoding.ASCII);
+            if (existingVerified)
+            {
+                File.Copy(finalPath, backupPath, overwrite: true);
+                File.Copy(shaPath, backupShaPath, overwrite: true);
+            }
             File.WriteAllBytes(tmpPath, jsonBytes);
             File.WriteAllText(shaPath + ".tmp", sha256, Encoding.ASCII);
             File.Move(tmpPath, finalPath, overwrite: true);
             File.Move(shaPath + ".tmp", shaPath, overwrite: true);
             if (File.Exists(txPath)) File.Delete(txPath);
-            return new UvdRuntimeWriteResult(true, finalPath, backupPath, controls.Count, sha256, UnsupportedItems: Array.Empty<string>());
+            return new UvdRuntimeWriteResult(true, finalPath, backupPath, controls.Count, sha256, UnsupportedItems: unsupportedItems);
         }
         catch (Exception ex)
         {
@@ -328,18 +386,31 @@ public static class ProfileToWinFormsConverter
     {
         var finalPath = GetScopedRuntimePath(tenantId, userId, screenId, mode);
         var backupPath = finalPath + ".last-valid";
-        if (!File.Exists(backupPath)) return false;
-        var tmpPath = finalPath + ".rollback.tmp";
-        File.Copy(backupPath, tmpPath, overwrite: true);
-        File.Move(tmpPath, finalPath, overwrite: true);
         var backupSha = backupPath + ".sha256";
         var shaPath = finalPath + ".sha256";
-        if (File.Exists(backupSha))
+        var txPath = finalPath + ".tx";
+        if (!File.Exists(backupPath) || !File.Exists(backupSha)) return false;
+
+        // SEC20: Verify integrity of .last-valid before rolling back.
+        var bytes = File.ReadAllBytes(backupPath);
+        var expectedSha = File.ReadAllText(backupSha, Encoding.ASCII).Trim().ToLowerInvariant();
+        var actualSha = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+        if (expectedSha.Length != 64 || !CryptographicOperations.FixedTimeEquals(
+                Encoding.ASCII.GetBytes(expectedSha),
+                Encoding.ASCII.GetBytes(actualSha)))
         {
-            var tmpSha = shaPath + ".rollback.tmp";
-            File.Copy(backupSha, tmpSha, overwrite: true);
-            File.Move(tmpSha, shaPath, overwrite: true);
+            return false;
         }
+
+        // SEC21: Transactional pair WAL around rollback restore.
+        File.WriteAllText(txPath, "rollback", Encoding.ASCII);
+        var tmpPath = finalPath + ".rollback.tmp";
+        var tmpSha = shaPath + ".rollback.tmp";
+        File.WriteAllBytes(tmpPath, bytes);
+        File.WriteAllText(tmpSha, actualSha, Encoding.ASCII);
+        File.Move(tmpPath, finalPath, overwrite: true);
+        File.Move(tmpSha, shaPath, overwrite: true);
+        if (File.Exists(txPath)) File.Delete(txPath);
         return true;
     }
 }

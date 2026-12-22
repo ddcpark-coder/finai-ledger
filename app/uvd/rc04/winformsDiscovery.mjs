@@ -61,18 +61,33 @@ export function analyzeWinFormsSource(sourceText, { filePath = "Form.cs", screen
 
 export function proposeWinFormsContracts(analysis) {
   return Object.freeze(
-    (analysis?.controls ?? []).map((ctrl) =>
-      defineComponentContract({
+    (analysis?.controls ?? []).map((ctrl) => {
+      const baseSpecs = {
+        visible: { type: "boolean" },
+        enabled: { type: "boolean" },
+        backColor: { type: "color" },
+        foreColor: { type: "color" },
+        fontSize: { type: "number", min: 7, max: 28 },
+        padding: { type: "array", maxLength: 4 },
+        margin: { type: "array", maxLength: 4 },
+        width: { type: "number", min: 24, max: 2400 },
+        height: { type: "number", min: 20, max: 1600 },
+        tabOrder: { type: "number", min: 0, max: 1000 },
+      };
+      if (ctrl.controlType !== "TextBox" && ctrl.controlType !== "CheckBox") {
+        baseSpecs.fontStyle = { type: "enum", enumValues: ["regular", "bold", "italic"] };
+        baseSpecs.dock = { type: "enum", enumValues: ["none", "top", "bottom", "left", "right", "fill"] };
+      }
+      return defineComponentContract({
         id: ctrl.id,
         platform: "Windows",
         controlType: ctrl.controlType,
-        allowedProps:
-          ctrl.controlType === "TextBox" || ctrl.controlType === "CheckBox"
-            ? ["visible", "enabled", "backColor", "foreColor", "fontSize", "padding", "margin", "width", "height", "tabOrder"]
-            : ["visible", "enabled", "backColor", "foreColor", "fontSize", "fontStyle", "padding", "margin", "dock", "width", "height", "tabOrder"],
+        allowedProps: Object.keys(baseSpecs),
+        propSpecs: baseSpecs,
         lockedProps: ctrl.securitySensitive ? ["visible", "enabled"] : [],
+        requireStrictTyping: true,
         eventsPreserved: true,
-      })
-    )
+      });
+    })
   );
 }

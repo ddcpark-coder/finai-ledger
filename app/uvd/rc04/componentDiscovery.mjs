@@ -62,25 +62,40 @@ export function analyzeReactSource(sourceText, { platform = "WEB", filePath = "C
 export function proposeContractsFromAnalysis(analysis, { lockedProps = ["visible", "enabled"] } = {}) {
   const contracts = [];
   for (const comp of analysis?.components ?? []) {
+    const specs = {
+      theme: { type: "enum", enumValues: ["dark", "light"] },
+      density: { type: "enum", enumValues: ["compact", "comfortable"] },
+      accent: { type: "enum", enumValues: ["none", "teal", "blue", "violet", "warn", "danger", "ok"] },
+      padding: { type: "number", min: 0, max: 48 },
+      className: { type: "string", maxLength: 120 },
+    };
     contracts.push(
       defineComponentContract({
         id: `${analysis.platform.toLowerCase()}.${comp.name}`,
         platform: analysis.platform,
         controlType: "ReactComponent",
-        allowedProps: ["theme", "density", "accent", "padding", "className", ...comp.props.slice(0, 8)],
+        allowedProps: Object.keys(specs),
+        propSpecs: specs,
         lockedProps,
+        requireStrictTyping: true,
         eventsPreserved: true,
       })
     );
   }
   for (const slot of analysis?.slots ?? []) {
+    const slotSpecs = {
+      visible: { type: "boolean" },
+      order: { type: "number", min: 0, max: 100 },
+    };
     contracts.push(
       defineComponentContract({
         id: slot,
         platform: analysis.platform,
         controlType: "Slot",
-        allowedProps: ["visible", "style", "geometry", "order"],
+        allowedProps: Object.keys(slotSpecs),
+        propSpecs: slotSpecs,
         lockedProps: [],
+        requireStrictTyping: true,
         eventsPreserved: true,
       })
     );

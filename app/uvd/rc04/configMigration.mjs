@@ -1,10 +1,10 @@
-// UVD V4.2 RC04 (SEC18) — Strict SemVer configuration migrations (4.0.0 -> 4.1.0 -> 4.2.0).
+// UVD V4.3 RC05.1 (SEC18) — Strict SemVer configuration migrations (4.0.0 -> 4.1.0 -> 4.2.0 -> 4.3.0).
 // Rejects invalid SemVer strings, downgrades, and unsupported major/minor jumps.
-// Preserves LayoutNode, design tokens, and backward compatibility with RC01/RC02/RC03 profiles.
+// Preserves LayoutNode, design tokens, and backward compatibility with RC01–RC05 profiles.
 
 import { compareSemVer, parseSemVer } from "./adapterSdk.mjs";
 
-export const LATEST_CONFIG_VERSION = "4.2.0";
+export const LATEST_CONFIG_VERSION = "4.3.0";
 
 export function migrateConfig(config, targetVersion = LATEST_CONFIG_VERSION) {
   if (!config || typeof config !== "object" || Array.isArray(config)) {
@@ -27,6 +27,9 @@ export function migrateConfig(config, targetVersion = LATEST_CONFIG_VERSION) {
   if (parsedSource.major !== 4 || parsedTarget.major !== 4) {
     return { ok: false, reason: "UNSUPPORTED_MAJOR_VERSION", from: ver, to: targetVersion };
   }
+  if (parsedTarget.minor > 3) {
+    return { ok: false, reason: "UNSUPPORTED_TARGET_VERSION", from: ver, to: targetVersion };
+  }
 
   if (parsedSource.minor === 0 && parsedTarget.minor >= 1) {
     copy.density = copy.density ?? "comfortable";
@@ -36,13 +39,21 @@ export function migrateConfig(config, targetVersion = LATEST_CONFIG_VERSION) {
     steps.push("4.0.0 -> 4.1.0: dodana density in tokens");
   }
 
-  if ((ver.startsWith("4.1.") || (parsedSource.minor === 1 && parsedTarget.minor === 2)) && parsedTarget.minor === 2) {
+  if (ver.startsWith("4.1.") && parsedTarget.minor >= 2) {
     copy.projectId = copy.projectId ?? "finai-ledger";
     copy.platform = copy.platform ?? "WEB";
     copy.compatibility = copy.compatibility ?? { minRuntime: "4.1.0", multiProjectSafe: true };
+    copy.schemaVersion = "4.2.0";
+    ver = "4.2.0";
+    steps.push("4.1.x -> 4.2.0: dodani metapodatki projectId, platform in compatibility");
+  }
+
+  if (ver.startsWith("4.2.") && parsedTarget.minor >= 3) {
+    copy.integrityPolicy = copy.integrityPolicy ?? { sha256SidecarRequired: true, strictContractTyping: true };
+    copy.sessionPolicy = copy.sessionPolicy ?? { requireAuthenticatedSession: true };
     copy.schemaVersion = targetVersion;
     ver = targetVersion;
-    steps.push(`4.1.x -> ${targetVersion}: dodani metapodatki projectId, platform in compatibility`);
+    steps.push(`4.2.x -> ${targetVersion}: dodani integrityPolicy in sessionPolicy (RC05.1)`);
   }
 
   if (parsedSource.minor === parsedTarget.minor && ver !== targetVersion) {

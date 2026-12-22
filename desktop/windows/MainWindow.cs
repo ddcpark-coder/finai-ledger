@@ -141,7 +141,17 @@ internal sealed class MainWindow : Form
             ["win.layout.root"] = layout,
         };
         var runtimeId = EIntegrator.Desktop.Uvd.RuntimeIdentityProvider.ResolveCurrent();
-        UvdRuntimeApplier.ApplySafe(this, brand, status, registeredControls, runtimeId.TenantId, runtimeId.UserId);
+        void ApplyForIdentity(EIntegrator.Desktop.Uvd.ResolvedRuntimeIdentity id)
+        {
+            if (IsDisposed) return;
+            UvdRuntimeApplier.ApplySafe(this, brand, status, registeredControls, id.TenantId, id.UserId, authenticated: id.Authenticated);
+        }
+        ApplyForIdentity(runtimeId);
+        EIntegrator.Desktop.Uvd.RuntimeIdentityProvider.SessionChanged += updated =>
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            BeginInvoke(() => ApplyForIdentity(updated));
+        };
         try
         {
             var watchDir = UvdRuntimeApplier.GetWatchDirectory(runtimeId.TenantId, runtimeId.UserId);
@@ -154,7 +164,7 @@ internal sealed class MainWindow : Form
             void Reload()
             {
                 if (IsDisposed || !IsHandleCreated) return;
-                BeginInvoke(() => UvdRuntimeApplier.ApplySafe(this, brand, status, registeredControls, runtimeId.TenantId, runtimeId.UserId));
+                BeginInvoke(() => ApplyForIdentity(EIntegrator.Desktop.Uvd.RuntimeIdentityProvider.ResolveCurrent()));
             }
             watcher.Changed += (_, _) => Reload();
             watcher.Created += (_, _) => Reload();
