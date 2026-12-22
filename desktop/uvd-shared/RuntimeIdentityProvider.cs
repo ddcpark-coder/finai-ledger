@@ -1,27 +1,59 @@
-// UVD V4.1 RC03.2 — Resolves runtime tenant/user identity from the OS/environment
-// without hardcoding 'demo-company-1' or 'local-desktop-user' in runtime entry points.
-// Fails safely to OS user scope when no authenticated FinAI tenant token is injected.
+// UVD V4.3 RC05 — Authenticated FinAI session identity provider.
+// Environment variables alone are NOT proof of authenticity and are marked unverified.
+// Only an explicitly registered verified session sets Authenticated == true.
 
 namespace EIntegrator.Desktop.Uvd;
 
-public sealed record ResolvedRuntimeIdentity(string TenantId, string UserId, string Source);
+public sealed record ResolvedRuntimeIdentity(string TenantId, string UserId, string Source, bool Authenticated);
 
 public static class RuntimeIdentityProvider
 {
+    private static readonly object Sync = new();
+    private static ResolvedRuntimeIdentity? _verifiedSession;
+
+    public static void RegisterAuthenticatedSession(string tenantId, string userId, bool verifiedByAuthHost)
+    {
+        if (!verifiedByAuthHost)
+        {
+            throw new InvalidOperationException("UNVERIFIED_SESSION: seja mora biti potrjena s strani avtentikacijskega gostitelja.");
+        }
+        if (string.IsNullOrWhiteSpace(tenantId) || string.IsNullOrWhiteSpace(userId))
+        {
+            throw new ArgumentException("tenantId in userId sta obvezna.");
+        }
+        lock (Sync)
+        {
+            _verifiedSession = new ResolvedRuntimeIdentity(tenantId.Trim(), userId.Trim(), "authenticated-session", Authenticated: true);
+        }
+    }
+
+    public static void ClearAuthenticatedSession()
+    {
+        lock (Sync)
+        {
+            _verifiedSession = null;
+        }
+    }
+
     public static ResolvedRuntimeIdentity ResolveCurrent()
     {
+        lock (Sync)
+        {
+            if (_verifiedSession is not null) return _verifiedSession;
+        }
+
+        // Environment variables alone are NOT trusted as authenticated authority.
         var envTenant = Environment.GetEnvironmentVariable("FINAI_TENANT_ID");
         var envUser = Environment.GetEnvironmentVariable("FINAI_USER_ID");
         if (!string.IsNullOrWhiteSpace(envTenant) && !string.IsNullOrWhiteSpace(envUser))
         {
-            return new ResolvedRuntimeIdentity(envTenant.Trim(), envUser.Trim(), "env-session");
+            return new ResolvedRuntimeIdentity(envTenant.Trim(), envUser.Trim(), "unverified-env-hint", Authenticated: false);
         }
 
-        // Fallback to real Windows OS identity (per-machine/user isolated, never a shared constant).
         var machine = Environment.MachineName;
         var user = Environment.UserName;
         var osScopeTenant = string.IsNullOrWhiteSpace(machine) ? "local-workstation" : $"ws-{machine.ToLowerInvariant()}";
         var osScopeUser = string.IsNullOrWhiteSpace(user) ? "os-user" : $"{Environment.UserDomainName}\\{user}";
-        return new ResolvedRuntimeIdentity(osScopeTenant, osScopeUser, "os-identity");
+        return new ResolvedRuntimeIdentity(osScopeTenant, osScopeUser, "unverified-os-fallback", Authenticated: false);
     }
 }

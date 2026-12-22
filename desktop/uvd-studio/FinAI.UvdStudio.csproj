@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>FinAI.UvdStudio</AssemblyName>
     <RootNamespace>FinAI.UvdStudio</RootNamespace>
-    <Version>4.2.0-rc04</Version>
+    <Version>4.3.0-rc05</Version>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
   </PropertyGroup>

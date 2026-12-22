@@ -1,12 +1,11 @@
-// UVD V4.2 RC04 (SEC17–SEC18) — Standardized Adapter SDK Contract.
-// Typed component contracts, allowed value constraints, strict SemVer checks,
-// and hard prohibition of business-data/executable properties.
+// UVD V4.3 RC05 — Standardized Adapter SDK Contract.
+// Requires full typing (propSpecs) for ALL allowed properties, deep immutability,
+// full SemVer 2.0.0 prerelease precedence comparison, and hard prohibition of business props.
 
-export const ADAPTER_SDK_VERSION = "1.1.0";
+export const ADAPTER_SDK_VERSION = "2.0.0-rc05";
 
-const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?$/;
+const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 
-// SEC18: Business data and executable hooks may NEVER be altered via presentation contracts.
 export const FORBIDDEN_BUSINESS_PROPS = Object.freeze([
   "value",
   "checked",
@@ -29,6 +28,15 @@ export const FORBIDDEN_BUSINESS_PROPS = Object.freeze([
 ]);
 
 const FORBIDDEN_SET = new Set(FORBIDDEN_BUSINESS_PROPS.map((p) => p.toLowerCase()));
+const NUMERIC_IDENT_RE = /^\d+$/;
+
+function deepFreeze(value, seen = new WeakSet()) {
+  if (value === null || typeof value !== "object") return value;
+  if (seen.has(value)) return value;
+  seen.add(value);
+  for (const key of Object.keys(value)) deepFreeze(value[key], seen);
+  return Object.freeze(value);
+}
 
 export function parseSemVer(version) {
   if (typeof version !== "string") return null;
@@ -42,6 +50,30 @@ export function parseSemVer(version) {
   });
 }
 
+// Full SemVer 2.0.0 §11 precedence comparison for prerelease identifiers.
+function comparePrerelease(a, b) {
+  if (a === b) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  const pa = a.split(".");
+  const pb = b.split(".");
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i += 1) {
+    if (i >= pa.length) return -1;
+    if (i >= pb.length) return 1;
+    const ia = pa[i];
+    const ib = pb[i];
+    if (ia === ib) continue;
+    const aNum = NUMERIC_IDENT_RE.test(ia);
+    const bNum = NUMERIC_IDENT_RE.test(ib);
+    if (aNum && bNum) return Number(ia) - Number(ib);
+    if (aNum) return -1;
+    if (bNum) return 1;
+    return ia < ib ? -1 : 1;
+  }
+  return 0;
+}
+
 export function compareSemVer(a, b) {
   const pa = typeof a === "string" ? parseSemVer(a) : a;
   const pb = typeof b === "string" ? parseSemVer(b) : b;
@@ -49,10 +81,7 @@ export function compareSemVer(a, b) {
   if (pa.major !== pb.major) return pa.major - pb.major;
   if (pa.minor !== pb.minor) return pa.minor - pb.minor;
   if (pa.patch !== pb.patch) return pa.patch - pb.patch;
-  if (pa.prerelease === pb.prerelease) return 0;
-  if (pa.prerelease === null) return 1;
-  if (pb.prerelease === null) return -1;
-  return pa.prerelease < pb.prerelease ? -1 : 1;
+  return comparePrerelease(pa.prerelease, pb.prerelease);
 }
 
 export function defineComponentContract({
@@ -63,6 +92,7 @@ export function defineComponentContract({
   propSpecs = {},
   lockedProps = [],
   eventsPreserved = true,
+  requireStrictTyping = false,
 }) {
   if (typeof id !== "string" || !/^[a-z0-9._-]+$/i.test(id)) {
     throw new Error("INVALID_COMPONENT_ID");
@@ -82,26 +112,27 @@ export function defineComponentContract({
     if (!spec || typeof spec !== "object" || !["string", "number", "boolean", "enum", "color", "array"].includes(spec.type)) {
       throw new Error(`INVALID_PROP_SPEC: '${prop}'`);
     }
-    frozenSpecs[prop] = Object.freeze({
-      ...spec,
-      ...(Array.isArray(spec.enumValues) ? { enumValues: Object.freeze([...spec.enumValues]) } : {}),
-    });
+    frozenSpecs[prop] = deepFreeze({ ...spec });
   }
 
   for (const prop of allowedProps) {
     if (FORBIDDEN_SET.has(String(prop).toLowerCase())) {
       throw new Error(`FORBIDDEN_BUSINESS_PROP: '${prop}' ne sme biti dovoljena predstavitvena lastnost.`);
     }
+    if (requireStrictTyping && !Object.prototype.hasOwnProperty.call(frozenSpecs, prop)) {
+      throw new Error(`UNTYPED_ALLOWED_PROP: '${prop}' mora imeti definiran tip v propSpecs.`);
+    }
   }
 
-  return Object.freeze({
+  return deepFreeze({
     sdkVersion: ADAPTER_SDK_VERSION,
     id,
     platform,
     controlType: String(controlType || "unknown"),
-    allowedProps: Object.freeze([...new Set([...allowedProps, ...Object.keys(frozenSpecs)])]),
-    propSpecs: Object.freeze(frozenSpecs),
-    lockedProps: Object.freeze([...new Set(lockedProps)]),
+    allowedProps: [...new Set([...allowedProps, ...Object.keys(frozenSpecs)])],
+    propSpecs: frozenSpecs,
+    lockedProps: [...new Set(lockedProps)],
+    strictTyping: Boolean(requireStrictTyping),
     eventsPreserved: true,
   });
 }
@@ -156,7 +187,7 @@ export function validateComponentPatch(contract, patch) {
   return { valid: rejected.length === 0, rejected };
 }
 
-export function checkConfigVersionCompatibility(configVersion, minVersion = "4.1.0", maxVersion = "4.2.999") {
+export function checkConfigVersionCompatibility(configVersion, minVersion = "4.1.0", maxVersion = "4.3.999") {
   const cfg = parseSemVer(configVersion);
   const min = parseSemVer(minVersion);
   const normalizedMax = String(maxVersion).endsWith(".x")

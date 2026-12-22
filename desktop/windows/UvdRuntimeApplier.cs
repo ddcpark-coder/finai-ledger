@@ -287,6 +287,8 @@ internal static class UvdRuntimeApplier
         Func<UvdRuntimeDocument, bool>? verifySystemAuthority)
     {
         if (!File.Exists(path)) return null;
+        // Reject half-committed pair if a .tx WAL marker is still present (caller falls back to .last-valid).
+        if (!path.EndsWith(".last-valid", StringComparison.Ordinal) && File.Exists(path + ".tx")) return null;
         try
         {
             var info = new FileInfo(path);

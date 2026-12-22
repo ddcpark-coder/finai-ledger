@@ -103,10 +103,10 @@ export default function ProjectManagerPanel() {
         </div>
       </header>
 
-      <main className="uvd-canvas-area" style={{ alignItems: "stretch", maxWidth: 1120, margin: "0 auto", width: "100%" }}>
-        {status && <div className="uvd-alert-item ok" data-uvd-rc04-status>{status}</div>}
+      <main className="uvd-canvas-area" style={{ alignItems: "stretch", maxWidth: 1120, margin: "0 auto", width: "100%", boxSizing: "border-box" }}>
+        {status && <div className="uvd-alert-item ok" data-uvd-rc04-status style={{ flexShrink: 0 }}>{status}</div>}
 
-        <div className="uvd-node-card" style={{ gap: 10 }}>
+        <div className="uvd-node-card" style={{ gap: 10, flexShrink: 0, cursor: "default", boxSizing: "border-box", width: "100%" }}>
           <h2 className="uvd-panel-title">{isEn ? "1. Registered Projects (Isolated Sandboxes)" : "1. Registrirani projekti (izolirani peskovniki)"}</h2>
           <div className="uvd-controls" style={{ flexWrap: "wrap" }}>
             {projects.map((p) => (
@@ -127,9 +127,9 @@ export default function ProjectManagerPanel() {
             </div>
           )}
           <div className="uvd-geom-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 8 }}>
-            <input className="uvd-input" data-uvd-rc04-new-id placeholder="synthetic-nova-app" value={newId} onChange={(e) => setNewId(e.target.value)} />
-            <input className="uvd-input" data-uvd-rc04-new-name placeholder={isEn ? "Display name" : "Ime projekta"} value={newName} onChange={(e) => setNewName(e.target.value)} />
-            <select className="uvd-select" value={newPlatform} onChange={(e) => setNewPlatform(e.target.value)}>
+            <input className="uvd-input" aria-label={isEn ? "New synthetic project ID" : "ID novega sintetičnega projekta"} data-uvd-rc04-new-id placeholder="synthetic-nova-app" value={newId} onChange={(e) => setNewId(e.target.value)} />
+            <input className="uvd-input" aria-label={isEn ? "Display name" : "Ime projekta"} data-uvd-rc04-new-name placeholder={isEn ? "Display name" : "Ime projekta"} value={newName} onChange={(e) => setNewName(e.target.value)} />
+            <select className="uvd-select" aria-label={isEn ? "Target platform" : "Ciljna platforma"} value={newPlatform} onChange={(e) => setNewPlatform(e.target.value)}>
               {SUPPORTED_PLATFORMS.map((pl) => <option key={pl} value={pl}>{pl}</option>)}
             </select>
             <button type="button" className="uvd-btn primary" data-uvd-rc04-register onClick={handleRegister}>
@@ -138,10 +138,17 @@ export default function ProjectManagerPanel() {
           </div>
         </div>
 
-        <div className="uvd-node-card" style={{ gap: 10 }}>
+        <div className="uvd-node-card" style={{ gap: 12, flexShrink: 0, cursor: "default", boxSizing: "border-box", width: "100%" }}>
           <h2 className="uvd-panel-title">{isEn ? "2. Read-Only React/TS Discovery & Contract Proposals" : "2. Read-only React/TS odkrivanje in predlogi pogodb"}</h2>
-          <textarea className="uvd-input" rows={3} value={sourceCode} onChange={(e) => setSourceCode(e.target.value)} style={{ fontFamily: "monospace", width: "100%" }} />
-          <div className="uvd-controls">
+          <textarea
+            className="uvd-input"
+            aria-label={isEn ? "React/TS source snippet for read-only analysis" : "Izvorna koda React/TS za read-only analizo"}
+            rows={4}
+            value={sourceCode}
+            onChange={(e) => setSourceCode(e.target.value)}
+            style={{ fontFamily: "monospace", width: "100%", display: "block", boxSizing: "border-box", minHeight: 92, flexShrink: 0, resize: "vertical" }}
+          />
+          <div className="uvd-controls" style={{ position: "relative", zIndex: 1, flexShrink: 0, marginTop: 4 }}>
             <button type="button" className="uvd-btn primary" data-uvd-rc04-analyze onClick={handleAnalyze}>
               {isEn ? "Analyze & propose contracts" : "Analiziraj in predlagaj pogodbe"}
             </button>
@@ -150,12 +157,19 @@ export default function ProjectManagerPanel() {
             </button>
           </div>
           {proposals && (
-            <div className="uvd-alert-item ok" data-uvd-rc04-proposals>
+            <div className="uvd-alert-item ok" data-uvd-rc04-proposals style={{ flexShrink: 0 }}>
               {isEn ? "Detected slots" : "Odkrite reže"}: <code>{proposals.analysis.slots.join(", ") || "—"}</code> · {isEn ? "Contracts" : "Pogodbe"}: <strong>{proposals.contracts.length}</strong>
             </div>
           )}
           {bundleJson && (
-            <textarea className="uvd-input" rows={6} readOnly value={bundleJson} style={{ fontFamily: "monospace", width: "100%" }} />
+            <textarea
+              className="uvd-input"
+              aria-label={isEn ? "Exported project bundle JSON" : "Izvoženi projektni paket JSON"}
+              rows={6}
+              readOnly
+              value={bundleJson}
+              style={{ fontFamily: "monospace", width: "100%", display: "block", boxSizing: "border-box", minHeight: 120, flexShrink: 0, resize: "vertical" }}
+            />
           )}
         </div>
       </main>

@@ -305,13 +305,17 @@ public static class ProfileToWinFormsConverter
             var sha256 = Convert.ToHexString(SHA256.HashData(jsonBytes)).ToLowerInvariant();
             var shaPath = finalPath + ".sha256";
             var backupShaPath = backupPath + ".sha256";
+            var txPath = finalPath + ".tx";
 
+            // Write pair WAL marker so a crash between moving .json and .sha256 is detectable/recoverable.
+            File.WriteAllText(txPath, "pending", Encoding.ASCII);
             if (File.Exists(finalPath)) File.Copy(finalPath, backupPath, overwrite: true);
             if (File.Exists(shaPath)) File.Copy(shaPath, backupShaPath, overwrite: true);
             File.WriteAllBytes(tmpPath, jsonBytes);
-            File.Move(tmpPath, finalPath, overwrite: true);
             File.WriteAllText(shaPath + ".tmp", sha256, Encoding.ASCII);
+            File.Move(tmpPath, finalPath, overwrite: true);
             File.Move(shaPath + ".tmp", shaPath, overwrite: true);
+            if (File.Exists(txPath)) File.Delete(txPath);
             return new UvdRuntimeWriteResult(true, finalPath, backupPath, controls.Count, sha256, UnsupportedItems: Array.Empty<string>());
         }
         catch (Exception ex)

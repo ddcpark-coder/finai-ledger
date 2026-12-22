@@ -223,6 +223,11 @@
   background: var(--bg2);
 }
 
+.uvd-canvas-area > .uvd-node-card {
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+
 .uvd-canvas-frame {
   width: 100%;
   transition: max-width 0.15s ease;

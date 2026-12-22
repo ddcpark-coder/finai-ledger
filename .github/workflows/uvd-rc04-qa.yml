@@ -27,8 +27,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Run targeted RC04 and SEC14-SEC18 unit tests
-        run: node --test tests/uvd/uvd-rc04.test.mjs tests/uvd/uvd-rc04-sec.test.mjs tests/uvd/uvd-rc04-multiproject.test.mjs
+      - name: Run targeted RC04/RC05 and SEC14-SEC18 unit tests
+        run: node --test tests/uvd/uvd-rc04.test.mjs tests/uvd/uvd-rc04-sec.test.mjs tests/uvd/uvd-rc04-multiproject.test.mjs tests/uvd/uvd-rc05.test.mjs
       - name: Install app dependencies and Playwright Chromium
         run: |
           npm install --no-audit --no-fund --package-lock=false
