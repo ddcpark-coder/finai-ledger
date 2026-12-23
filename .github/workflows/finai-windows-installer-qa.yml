@@ -170,7 +170,7 @@ jobs:
           $args = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $target + '"'))
           if ('${{ steps.previous-artifact.outcome }}' -eq 'success') {
             $old = (Resolve-Path 'previous-artifact/e-integrator-desktop-offline-setup-win-x64-unsigned.exe').Path
-            if ((Get-FileHash $old -Algorithm SHA256).Hash -ne '7EB64757444226B5894AC721155C3CF8102A175FF7C2438CD85A97DBB7D2B38F') { throw 'Previous installer digest mismatch' }
+            if ((Get-FileHash $old -Algorithm SHA256).Hash -ne '11C6EBEDCEB283C04DF1D672171B30045B009D8381D6AD177587E722E6D0320F') { throw 'Previous installer digest mismatch' }
             Write-Output 'FINAI_PREVIOUS_EXACT_ARTIFACT=PASS'
           } else {
             $old = (Resolve-Path 'previous-source/dist/installer/e-integrator-desktop-offline-setup-win-x64-unsigned.exe').Path
