@@ -1,0 +1,19 @@
+{
+  "version": "4.1.0",
+  "package": "VD-SP05",
+  "branch": "feature/uvd-sp05-universal",
+  "baseBranch": "feature/uvd-sp04-windows-app",
+  "baseCommit": "338c053926d7d3753e7bfdf7aa54adbc8e565b0f",
+  "dependsOnPRs": [450, 451, 452, 453, 454],
+  "status": "implemented_pending_review",
+  "syntheticOnly": true,
+  "hostWrites": false,
+  "tests": [
+    { "suite": "tests/uvd/uvd-sp05.test.mjs", "command": "node --test tests/uvd/uvd-sp05.test.mjs", "passed": 3, "failed": 0 }
+  ],
+  "knownLimitations": [
+    "Univerzalni projektni adapterji delujejo izključno na sintetičnih profilih (brez dostopa do drugih repozitorijev).",
+    "AI pomočnik je determinističen generator osnutkov (draft-only, brez zunanjega LLM klica in brez samodejne uveljavitve).",
+    "RoslynControlAnalyzer uporablja allowlist regex pogodbo do morebitne odobritve NuGet paketa Microsoft.CodeAnalysis.CSharp."
+  ]
+}

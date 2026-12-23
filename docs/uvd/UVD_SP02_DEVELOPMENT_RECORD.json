@@ -1,0 +1,36 @@
+{
+  "version": "4.1.0",
+  "package": "VD-SP02",
+  "branch": "feature/uvd-sp02-advanced-engine",
+  "baseBranch": "feature/uvd-sp01-core-studio",
+  "baseCommit": "e671814edc4a106d78aba4e9f5ef03cb8998996f",
+  "dependsOnPRs": [450, 451],
+  "status": "implemented_pending_review",
+  "syntheticOnly": true,
+  "hostWrites": false,
+  "newExternalDependenciesAdded": false,
+  "implementedFeatures": [
+    "1–2. Sistemski, poslovni, vlogovni in uporabniški profili + hierarhično združevanje system -> tenant -> role -> user (app/uvd/sp02/profiles.mjs)",
+    "3. Zaupanja vredni zunanji zaklepi zunaj uporabniško spremenljive konfiguracije (createTrustedLockRegistry)",
+    "4. Varna deklarativna pogojna pravila prikaza brez eval/new Function (app/uvd/sp02/rules.mjs)",
+    "5. Varni uvoz in izvoz konfiguracij z UTF-8 mejami (app/uvd/sp02/importExport.mjs)",
+    "6–7, 10. Zgodovina različic, diff, optimistična kontrola revizij (OCC), varno objavljanje in obnovitev (app/uvd/sp02/versioning.mjs)",
+    "8. Revizijska sled po podjetju z zakrivanjem občutljivih ključev (app/uvd/sp02/auditLog.mjs)",
+    "9. Statčni Design Linter (app/uvd/sp02/designLinter.mjs)",
+    "11. Izolacija podjetij in preverjanje uporabniških pravic preko zaupanja vrednega hostContext",
+    "12. Prvi 3 sintetični podatkovni adapterji: invoices, partners, cashflow (app/uvd/sp02/syntheticAdapters.mjs)",
+    "C. WinForms in offline WebView2 tehnična prototipa (desktop/windows/uvd/)"
+  ],
+  "tests": [
+    {
+      "suite": "tests/uvd/uvd-sp02.test.mjs",
+      "command": "node --test tests/uvd/uvd-sp02.test.mjs",
+      "passed": 7,
+      "failed": 0
+    }
+  ],
+  "knownLimitations": [
+    "Fizično Windows okolje in WebView2 Runtime v tem Linux VM nista na voljo; vizualno preverjanje DPI 125 % / 150 % in živi WebView2 zagon ostajata odprti nalogi za Windows QA napravo.",
+    "Tranzitivni SBOM/npm audit za prihodnje opcijske adapterje (react-grid-layout, @tanstack/react-table, echarts, ajv>=8.20.0) zahtevata zaklenjen package-lock.json."
+  ]
+}

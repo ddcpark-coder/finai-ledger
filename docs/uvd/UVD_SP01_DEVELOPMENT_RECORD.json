@@ -1,0 +1,56 @@
+{
+  "version": "4.1.0",
+  "package": "VD-SP01",
+  "cycle": "VD-SP01.3",
+  "branch": "feature/uvd-sp01-core-studio",
+  "baseCommit": "f91d0a0b94378b4f1ffb139ae489215b63194740",
+  "previousHeadCommit": "8a7aa83643c3a960fea53c5cb9f0cee09d103b1b",
+  "prNumber": 451,
+  "status": "final_acceptance_ready",
+  "approvalDate": "2026-12-21",
+  "syntheticOnly": true,
+  "hostWrites": false,
+  "newExternalDependenciesAdded": false,
+  "functionalCoverage": {
+    "VD-SP01-1": "implemented",
+    "VD-SP01-2": "implemented",
+    "VD-SP01-3": "implemented",
+    "VD-SP01-4": "implemented",
+    "VD-SP01-5": "implemented",
+    "VD-SP01-6": "implemented",
+    "VD-SP01-7": "implemented",
+    "VD-SP01-8": "implemented",
+    "VD-SP01-9": "implemented",
+    "VD-SP01-10": "implemented",
+    "VD-SP01-11": "implemented",
+    "VD-SP01-12": "implemented"
+  },
+  "deferredToLaterPackages": {
+    "VD-SP02": ["trusted server-signed locks", "safe rules/filters", "audit log", "import/export", "visual diff", "design linter", "WinForms & WebView2 PoCs"],
+    "VD-SP03": ["flex/split/dock/tabs/bounded-absolute", "menus/forms/navigation", "web discovery", "command palette"],
+    "VD-SP04_SP05": ["native WinForms control adapter", "Windows offline installers", "multi-project adapters", "AI drafts"]
+  },
+  "tests": [
+    {
+      "suite": "tests/uvd/uvd-core.test.mjs",
+      "command": "node --test tests/uvd/uvd-core.test.mjs",
+      "passed": 15,
+      "failed": 0
+    },
+    {
+      "suite": "tests/e2e/uvd-sp01.spec.cjs",
+      "command": "npx playwright test tests/e2e/uvd-sp01.spec.cjs --project=desktop-chromium",
+      "artifacts": [
+        "test-results/uvd-desktop-dark.png",
+        "test-results/uvd-desktop-light.png",
+        "test-results/uvd-mobile-preview.png"
+      ],
+      "workflow": ".github/workflows/uvd-sp01-qa.yml"
+    }
+  ],
+  "knownLimitations": [
+    "Lokalni peskovnik nima dostopa do registry.npmjs.org; npm install, SBOM/tranzitivni licenčni izpis in Playwright se izvajajo v GitHub Actions.",
+    "Lokalni zaklep gradnika (locked/lockReason) je samo predstavitvena zaščita v urejevalniku, ne pa avtoritativna varnostna kontrola (ta pride v VD-SP02).",
+    "Lokalno shranjevanje v brskalniku je demo/offline-first osnutek brez sinhronizacije med napravami."
+  ]
+}

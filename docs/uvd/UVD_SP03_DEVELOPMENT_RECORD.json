@@ -1,0 +1,39 @@
+{
+  "version": "4.1.0",
+  "package": "VD-SP03",
+  "branch": "feature/uvd-sp03-advanced-designer",
+  "baseBranch": "feature/uvd-sp02-advanced-engine",
+  "baseCommit": "243201bb059c9a02a6d09be1920aebea57f11c92",
+  "dependsOnPRs": [450, 451, 452],
+  "status": "implemented_pending_review",
+  "syntheticOnly": true,
+  "hostWrites": false,
+  "newExternalDependenciesAdded": false,
+  "implementedFeatures": [
+    "1. flex, split, dock, tabs in bounded-absolute vsebniki (app/uvd/sp03/containerAdapters.mjs, AdvancedDesigner.jsx)",
+    "2. Vizualni urejevalnik menijev in navigacije (studioModels.mjs)",
+    "3. Oblikovalnik obrazcev (studioModels.mjs)",
+    "4. Oblikovalnik novih zaslonov (studioModels.mjs)",
+    "5–6. Razširjeni register gradnikov in pivot analitika (createSp03Registries, computePivotSummary)",
+    "7. Registrirane interakcije Trigger -> Condition -> Action z dovoljenji (interactions.mjs)",
+    "8. Analyst način (AdvancedDesigner.jsx)",
+    "9. Command Palette Ctrl+K (AdvancedDesigner.jsx)",
+    "10. Web Component Discovery Engine z eksplicitno odobritvijo (discoverWebComponents)",
+    "11–12. Razširjena SL/EN lokalizacija in ARIA/tipkovnična dostopnost",
+    "13. Vizualni Diff (ponovna uporaba VD-SP02 diffConfigs)",
+    "14. Uporabniška navodila (docs/uvd/UVD_SP03_USER_GUIDE.md)"
+  ],
+  "tests": [
+    {
+      "suite": "tests/uvd/uvd-sp03.test.mjs",
+      "command": "node --test tests/uvd/uvd-sp03.test.mjs",
+      "passed": 3,
+      "failed": 0
+    },
+    {
+      "suite": "tests/e2e/uvd-sp03.spec.cjs",
+      "workflow": ".github/workflows/uvd-sp03-qa.yml",
+      "artifacts": ["test-results/uvd-sp03-dark.png", "test-results/uvd-sp03-light.png"]
+    }
+  ]
+}
