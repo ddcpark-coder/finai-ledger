@@ -31,7 +31,7 @@ test("field app shell works without network after first visit and isolates synth
  const review=page.locator("details").filter({hasText:"Preveri količine s prepoznavo"});
  await review.locator("summary").click();
  const guide=page.locator("details").filter({hasText:"FinAI Academy · pomoč pri dobavi"});
- await guide.locator("summary").click();
+ await guide.locator(":scope > summary").click();
  await guide.getByRole("button",{name:"Napredno",exact:true}).click();
  await expect(guide.getByText(/Vsak dogodek ima UUID/)).toBeVisible();
  const capture=review.locator('input[type="file"]').first();
@@ -59,6 +59,14 @@ test("field app shell works without network after first visit and isolates synth
  await review.getByText("Zavrni predlog").click();
  await expect(review.getByText("Predlog · 2 kos")).toHaveCount(0);
  await review.getByRole("button",{name:"Preberi količine"}).click();
+ const area=review.getByRole("combobox",{name:"Enota za pregled 2"});
+ await area.selectOption("cm²");
+ const measured=review.getByRole("textbox",{name:/Preverjena količina 2/});
+ await measured.fill("49999");
+ await review.getByText("Preveril sem vse količine in jih potrjujem").click();
+ await expect(review.getByText(/Predlog ni potrjen/)).toBeVisible();
+ await expect(review.getByText("Potrjeno · 2 kos")).toHaveCount(0);
+ await measured.fill("50000");
  await review.getByText("Preveril sem vse količine in jih potrjujem").click();
  await expect(review.getByText("Potrjeno · 2 kos")).toBeVisible();
  await company.selectOption("2");

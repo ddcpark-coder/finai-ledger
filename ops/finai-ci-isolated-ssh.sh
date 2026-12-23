@@ -93,5 +93,16 @@ if [[ "$operation" == status ]]; then
   [[ "$active" == none || "$active" =~ ^[0-9a-f]{64}$ ]] ||
     { echo 'STOP: invalid production status' >&2; exit 68; }
   echo "production_active=$active"
+  if [[ "${FINAI_READ_API_STATUS:-}" == yes ]]; then
+    api_status="$(ssh "${opts[@]}" "$remote" finai:api:status:v1 </dev/null)"
+    grep -Fxq FINAI_API_GATE=v1 <<<"$api_status"
+    grep -Fxq FINAI_API_STAGE_GUARD=db-recovery-v1 <<<"$api_status"
+    commit="$(sed -n 's/^active_commit=//p' <<<"$api_status")"
+    digest="$(sed -n 's/^active_archive=//p' <<<"$api_status")"
+    [[ "$commit" =~ ^[0-9a-f]{40}$ && "$digest" =~ ^[0-9a-f]{64}$ ]] || exit 68
+    echo "FINAI_API_ACTIVE_COMMIT=$commit"
+    echo "FINAI_API_ACTIVE_SHA256=$digest"
+    echo FINAI_API_RECOVERY_GUARD_PRESENT=YES
+  fi
 fi
 echo "FINAI_DEPLOY_${operation^^}=PASS"

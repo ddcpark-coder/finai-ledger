@@ -58,14 +58,15 @@ export default function DemoQuantityReview({companyId,onReview=()=>{},busy=false
     <input type="file" accept="image/png,image/jpeg,image/webp" capture="environment" disabled={busy||capturing||(failed!==null&&failed!==index)}
      onChange={event=>{const file=event.target.files?.[0];event.target.value="";capture(file,index)}}/>
    </label>
-   {proposal&&!proposal.reviewed&&<label>Preverjena količina {index+1}
+   {proposal&&!proposal.reviewed&&<><label>Preverjena količina {index+1}
     <input inputMode="decimal" maxLength={8} disabled={busy||capturing} value={entries[index].value}
      onChange={e=>setEntries(entries.map((v,i)=>i===index?{...v,value:e.target.value}:v))}/>
+    </label>
     {doc.lines[index].unit==="m²"&&<select aria-label={"Enota za pregled "+(index+1)}
       disabled={busy||capturing} value={entries[index].unit}
       onChange={e=>setEntries(entries.map((v,i)=>i===index?{value:"",unit:e.target.value}:v))}>
       <option>m²</option><option>cm²</option></select>}
-   </label>}
+   </>}
    {proposal&&<span>{proposal.reviewed?"Potrjeno":"Predlog"} · {proposal.quantities[index]} {doc.lines[index].unit}</span>}
   </div>)}
   <p role="status">{message}</p>

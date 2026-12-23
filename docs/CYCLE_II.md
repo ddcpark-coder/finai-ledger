@@ -8,6 +8,8 @@ V Prodaji izberi naročilo. Pred prvo dobavo lahko evidentiraš več avansov do 
 
 Po dobavi in računu izberi račun za dobropis. Za fizični prevzem izberi dobropis in količino. Pri seriji je dovoljen en kos iz iste izdaje v izvorno skladišče, z istim LOT in vrednotenjem. Navadni ponovni prevzem serije ostane zavrnjen. Denarno vračilo je ločeno.
 
+Za ročno uskladitev sintetičnega izpiska izberi plačilo ali prejeti avans za priliv oziroma vračilo za odliv. Vnesi enolični številčni ID vrstice v okviru podjetja in točen znesek v centih. Povezava ostane v revizijski sledi brez podvojitve prometa. Uvoz iz banke in delitev vrstice med več plačil ostajata odprta.
+
 ## Teren in moduli
 
 Pri OCR primerjaj številke z izvirnikom, popravi napačno prepoznavo in potrdi. 50000 cm² je 5 m². Razlika od podpisane dobavnice blokira povezavo. Decimalni vnos služi preverjanju. Finančni prenos delnih m² ostaja zaprt. Potrdilo hrambe ne knjiži. Po izgubi licence naj skrbnik najprej pregleda predlog odstranitve odvisnih modulov in šele nato potrdi shranjevanje. Uporabi vgrajeno pomoč SL/EN.

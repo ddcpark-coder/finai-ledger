@@ -729,6 +729,15 @@ internal static class OfflineInstallerUpgradeQa
            !Reject(()=>store.RecordDispatch(admin,plant,Bill(shipB.Id,"DUP")))||
            !Reject(()=>store.RecordDispatch(admin,plant,paidPart with {Id=Id(),Document="SYN-PAY-OVER",Amount=8152})))return false;
         store.RecordDispatch(admin,plant,paidPart with {Id=Id(),Document="SYN-PAY-FINAL",Amount=8151});
+        var bankLine=Change("bank","BANK",paidPart.Id,1000) with {Document="SYN-BANK-000000000017"};
+        var journalBeforeMatch=store.ReadJournalHistory(admin,plant).Count;
+        if(!Reject(()=>store.RecordDispatch(admin,plant,bankLine with {Amount=1001}))||
+           !Reject(()=>store.RecordDispatch(admin,plant,bankLine with {Parent=invoiceB.Id})))return false;
+        store.RecordDispatch(admin,plant,bankLine);
+        if(store.RecordDispatch(admin,plant,bankLine)!=bankLine||
+           !Reject(()=>store.RecordDispatch(admin,plant,bankLine with {Id=Id(),Document="SYN-BANK-000000000018"}))||
+           !Reject(()=>store.RecordDispatch(admin,plant,bankLine with {Id=Id(),Parent=deposit.Id,Amount=deposit.Amount}))||
+           store.ReadJournalHistory(admin,plant).Count!=journalBeforeMatch)return false;
         var salesNote=store.RecordDispatch(admin,plant,Change("credit","CN",invoiceB.Id,9151,1));
         if(!Reject(()=>store.RecordDispatch(admin,plant,Change("credit","CN-X",invoiceB.Id,9151,1)))||
            !Reject(()=>store.RecordDispatch(admin,plant,Change("refund","REF-X",invoiceB.Id,9152))))return false;
@@ -777,6 +786,7 @@ internal static class OfflineInstallerUpgradeQa
                 ledger.ReadCancelledWork(reader,plant).Single()==cancelledJob.Id&&Net("9198")==-2002&&Net("9199")==-499&&Net("9200")==0&&Net("9201")==1&&
                 ledger.ReadWorkOrders(reader,plant).Single().Journal==posted.Journal&&
                 ledger.ReadDispatch(reader,plant,saleId) is {Shipped:3,Invoiced:3,Outstanding:17082,Advance:0}&&
+                ledger.ReadDispatch(reader,plant,saleId).Steps.Single(x=>x.Kind=="bank")==bankLine&&
                 Net("9104")==17082&&Net("9105")==-15002&&Net("9106")==-3300&&Net("9108")==1220&&Net("9109")==0&&
                 balances.Count==3&&balances.Single(x=>x.Stock.Lot=="SYN-LOT-B1").ValueCents==1750&&balances.Single(x=>x.Stock.Lot=="SYN-LOT-FINAL").ValueCents==6000&&
                 balances.Sum(x=>x.ValueCents)==9000&&trial.Balanced&&Net("9191")==9000&&Net("9192")==0&&

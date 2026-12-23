@@ -43,6 +43,9 @@ internal sealed partial class EncryptedLedgerStore
             return amounts;
         }
         public bool AcceptsDeposit(long amount,int rate)=>amount>0&&Shipped==0&&amount<=Gross(Quantity,rate)-Advance;
+        public bool CanMatch(SaleStep source,long amount,bool incoming)=>
+            (incoming?source.Kind is "pay" or "advance":source.Kind is "refund" or "release")&&
+            amount==source.Amount&&!Steps.Any(x=>x.Kind=="bank"&&x.Parent==source.Id);
         public long Outstanding=>Steps.Where(s=>s.Kind=="invoice").Sum(Remaining);
         public long Advance=>Steps.Where(s=>s.Kind=="advance").Sum(s=>s.Amount)
             -Steps.Where(s=>s.Kind is "apply" or "release").Sum(s=>s.Amount);
@@ -156,6 +159,13 @@ internal sealed partial class EncryptedLedgerStore
             ValidateStockMove(move);
             return []; // AppendValued books the inventory issue and expense.
         }
+        // Evidence against an existing journal only. One company-wide statement line,
+        // one settlement. Never create a second cash posting from reconciliation.
+        if(e.Kind=="bank"&&e.Issue==null&&e.Journal=="-"&&e.Units==0&&
+           e.Document.StartsWith("SYN-BANK-",StringComparison.Ordinal)&&e.Document.Length==21&&
+           e.Document[9..].All(char.IsAsciiDigit)&&e.Document[9..]!="000000000000"&&
+           book.CanMatch(parent,e.Amount,parent.Kind is "pay" or "advance"))
+            return [];
         if(e.Kind=="return")return AdjustSale(book,e,parent,left);
         if(e.Issue!=null)throw new InvalidOperationException("Neveljavna dobava.");
         if(e.Kind=="invoice"&&parent.Kind=="ship"&&e.Units>0&&e.Units<=left&&StockToken(e.Document,"SYN-INV-"))

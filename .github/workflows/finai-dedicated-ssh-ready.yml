@@ -32,6 +32,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Public HTTPS timing and anonymous access (no cookies or response bodies)
+        shell: bash
+        run: |
+          for target in app.e-integrator.si/finai-build.json api.e-integrator.si/up api.e-integrator.si/api/health api.e-integrator.si/api/readiness api.e-integrator.si/api/me; do
+            echo "$target"
+            curl --disable --silent --max-time 12 --connect-timeout 8 --proto '=https' -H 'Accept: application/json' --output /dev/null --write-out 'ip=%{remote_ip} dns=%{time_namelookup} tcp=%{time_connect} tls=%{time_appconnect} http=%{http_code} result=%{exitcode}\n' "https://$target" || echo 'Probe unavailable'
+          done
       - name: Inspect dedicated staging SSH bindings without exposing credentials
         shell: bash
         env:
@@ -75,5 +82,5 @@ jobs:
           [[ "$FINAI_DEPLOY_SSH_HOST" == lcp-86.controlpanel.si && "$FINAI_DEPLOY_SSH_USER" == einteg86 && "$FINAI_DEPLOY_SSH_PORT" == 22 ]]
           fingerprint="$(printf '%s\n' "$FINAI_DEPLOY_SSH_KNOWN_HOSTS" | ssh-keygen -lf - -E sha256 | awk '{print $2}')"
           [[ "$fingerprint" == 'SHA256:pvZiddi7Sx9cz/6MddgAkzsvC5IV+poTHdWMOIvYVCs' ]]
-          bash ops/finai-ci-isolated-ssh.sh status
+          FINAI_READ_API_STATUS=yes bash ops/finai-ci-isolated-ssh.sh status
           echo 'FINAI_READONLY_SSH_READY=PASS'
