@@ -663,5 +663,12 @@
       "formal_acceptance": "not_inferred",
       "agent": "OpenAI Codex / ChatGPT integration"
     }
-  ]
+  ],
+  "candidate_sp0414_16": {
+    "issue": 411,
+    "branch": "feature/sp0414-16-native-adjustments",
+    "status": "candidate",
+    "scope": "Native 0.1.16 sales corrections, VAT, advance, LOT, recovery QA",
+    "formal_acceptance": "not_inferred"
+  }
 }

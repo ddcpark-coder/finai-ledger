@@ -1,24 +1,24 @@
 {
   "schema": 1,
-  "as_of": "2026-12-21",
+  "as_of": "2026-12-23",
   "integration_branch": "integration/sp01-4",
   "formal": {
     "accepted": 9,
     "total": 20,
     "percent": 45
   },
-  "last_verified_business_merge": "bb63562d200d31cb433c518cf53df96ad21e3b7a",
+  "last_verified_business_merge": "58b9c8b3d8d4178f638d0530145b8a2323540c30",
   "next_issue": 411,
   "production_approval": false,
-  "evidence_scope": "P10 development acceptance: verified exact PR #408 head d309367bc33d1ef854a29748f64d0e03bc4e0160 5/5 CI, 213 tests/4786 assertions + 9 focused tests; independent Windows native and WEB/mobile procurement contract previously PASS at unchanged #407 head. P09/P11/P12 external or incomplete acceptance gates open. Not live-data approval.; #412 5/5 CI, installer 50004095409 PASS, see #411. SP04.2 CI PASS; no new Hiper M change. #413 exact head 10ceb6c591faeeefec31d682c5d2fc0e345e2aab 6/6 PASS; actual upgrade and paid return run 50009225324 PASS. SP04.3 #414 6/6 PASS, exact prior artifact upgrade 50044880132 PASS; SP04.4 #415 6/6 PASS, exact original installer upgrade 50103513353 PASS. SP04.5 #416 6/6 PASS, exact prior artifact upgrade 50158941328 PASS. SP04.6 physical quantity stock ledger candidate. #417 6/6 PASS original 0.1.5→0.1.6 upgrade 50162558591 PASS. SP04.7 valued stock and generated document archive candidate. Superseding checkpoint: #418 merged, six exact-head workflows PASS, registry reconciled.; 2026-12-20 #426 SP04.8 7/7 exact-head CI PASS, 0.1.7→0.1.8 exact artifact upgrade plus procurement payable and recovery PASS. #428 SP05.1 5/5 exact-head CI PASS, PWA 20 browser tests and verified artifact. Formal not inferred.; #430 6/6 PASS verified grouped procurement and synthetic attachment restore, actual 0.1.8→0.1.9 upgrade. #434 API repository-only release marker. Push 50675514753 built the artifact and skipped host staging. #432 6/6 PASS. Exact 0.1.9 to 0.1.10 installed upgrade, combined invoice, paid and unpaid returns, partial refunds, material-only work order, multiple customer advances, cumulative VAT and encrypted recovery. #433 5/5 PASS. Revision-bound synthetic receipt ACK. Initial audit 50675161963 failed. Updated Guzzle 8.8.1 and PSR-7 3.6.2. Audit and Laravel 213 tests/4792 assertions PASS. No client or business posting change. #436 SP05.2 mobile loopback client verifies event, tenant, document, revisions, digest and storage flags. Schema 27 guarded staging candidate verified in CI only. Initial run 50677463307 failed on sign canvas visibility, corrected with explicit visibility wait. No hosted deployment or business posting. #438 Manual review and explicit requeue of divergent encrypted synthetic receipts with sealed local history. No posting or deployment. #439 Fixed synthetic raster quantity review. Local 2/2. PWA 22/22 including real Chromium IndexedDB reload and tenant separation, UI 84/84. First PWA run 50680110355 failed on duplicate document text. Duplicate removed and offline assertions scoped to tenant switch. No physical QA or host publication. #441 Windows 0.1.11 saved work plans, material 5000 + labor 800 + overhead 200 cents, two units, replay and role checks, encrypted recovery. Synthetic-only. #443 Windows 0.1.13 offline entry, interactive module navigation and unposted plan cancellation. Physical navigation confirmed by user. Synthetic-only. #444/445 synthetic QA. See TEST_REGISTRY and RELEASE_REGISTRY for exact scope and artifacts.",
+  "evidence_scope": "P10 development acceptance: verified exact PR #408 head d309367bc33d1ef854a29748f64d0e03bc4e0160 5/5 CI, 213 tests/4786 assertions + 9 focused tests; independent Windows native and WEB/mobile procurement contract previously PASS at unchanged #407 head. P09/P11/P12 external or incomplete acceptance gates open. Not live-data approval.; #412 5/5 CI, installer 50004095409 PASS, see #411. SP04.2 CI PASS; no new Hiper M change. #413 exact head 10ceb6c591faeeefec31d682c5d2fc0e345e2aab 6/6 PASS; actual upgrade and paid return run 50009225324 PASS. SP04.3 #414 6/6 PASS, exact prior artifact upgrade 50044880132 PASS; SP04.4 #415 6/6 PASS, exact original installer upgrade 50103513353 PASS. SP04.5 #416 6/6 PASS, exact prior artifact upgrade 50158941328 PASS. SP04.6 physical quantity stock ledger candidate. #417 6/6 PASS original 0.1.5→0.1.6 upgrade 50162558591 PASS. SP04.7 valued stock and generated document archive candidate. Superseding checkpoint: #418 merged, six exact-head workflows PASS, registry reconciled.; 2026-12-20 #426 SP04.8 7/7 exact-head CI PASS, 0.1.7→0.1.8 exact artifact upgrade plus procurement payable and recovery PASS. #428 SP05.1 5/5 exact-head CI PASS, PWA 20 browser tests and verified artifact. Formal not inferred.; #430 6/6 PASS verified grouped procurement and synthetic attachment restore, actual 0.1.8→0.1.9 upgrade. #434 API repository-only release marker. Push 50675514753 built the artifact and skipped host staging. #432 6/6 PASS. Exact 0.1.9 to 0.1.10 installed upgrade, combined invoice, paid and unpaid returns, partial refunds, material-only work order, multiple customer advances, cumulative VAT and encrypted recovery. #433 5/5 PASS. Revision-bound synthetic receipt ACK. Initial audit 50675161963 failed. Updated Guzzle 8.8.1 and PSR-7 3.6.2. Audit and Laravel 213 tests/4792 assertions PASS. No client or business posting change. #436 SP05.2 mobile loopback client verifies event, tenant, document, revisions, digest and storage flags. Schema 27 guarded staging candidate verified in CI only. Initial run 50677463307 failed on sign canvas visibility, corrected with explicit visibility wait. No hosted deployment or business posting. #438 Manual review and explicit requeue of divergent encrypted synthetic receipts with sealed local history. No posting or deployment. #439 Fixed synthetic raster quantity review. Local 2/2. PWA 22/22 including real Chromium IndexedDB reload and tenant separation, UI 84/84. First PWA run 50680110355 failed on duplicate document text. Duplicate removed and offline assertions scoped to tenant switch. No physical QA or host publication. #441 Windows 0.1.11 saved work plans, material 5000 + labor 800 + overhead 200 cents, two units, replay and role checks, encrypted recovery. Synthetic-only. #443 Windows 0.1.13 offline entry, interactive module navigation and unposted plan cancellation. Physical navigation confirmed by user. Synthetic-only. #444/445 synthetic QA. See TEST_REGISTRY and RELEASE_REGISTRY for exact scope and artifacts. #447 Windows 0.1.15 installer 50759173530 success. #448 field controls merged. See TEST_REGISTRY.",
   "deployment": "WEB #428 main d2bc3864de9d72ad83e16ba0ae620c9eb41462a8 protected synthetic static release run 50636782557: isolated status, deny check, SHA256 stage, promote and exact HTTPS live marker PASS; release SHA256 38043606adc9a62169ffdd506937c7aef4be253ae3e030b1e4037fe6a60382fd. API #409 historical protected stage/promote 49928001412, unchanged; no schema migration or real data.",
   "package_status": {
     "P09": "internal evidence PASS; official EN 16931 and signature validation pending",
     "P10": "accepted_development_scope",
     "P11": "internal evidence PASS; actual provider/device contract acceptance pending",
     "P12": "targeted internal evidence PASS; full independent accessibility/document evidence pending",
-    "P13": "0.1.14 verified reserved material, phased consumption/output, WIP, early close, GL/supplier report. Native partial sales, wider CRM, DMS, adaptive layouts and permissions pending.",
-    "P14": "Exact 0.1.13 to 0.1.14 install and restore PASS. Physical clean offline, rollback and independent evidence pending.",
+    "P13": "0.1.15 verified partial valued dispatch, invoice and settlement. 0.1.16 adjustments candidate. Full CRM, DMS, adaptive layouts and permissions pending.",
+    "P14": "0.1.14 to 0.1.15 installer QA PASS. Physical clean offline, rollback and independent evidence pending.",
     "P15": "Encrypted PWA and signature with synthetic digit capture control. Physical camera, Android, second browser, offline identity and role QA pending.",
     "P16": "Explicit, authenticated and idempotent audit link to existing issued synthetic delivery notes for samples 2/3. Mixed units denied. Broader OCR, posting, revisions and multi-device QA pending.",
     "P17": "Synthetic licensed field-link subset, company-scoped activation and dependency checks. Full catalog, Master identity and administration pending.",
@@ -30,14 +30,14 @@
   "agents": {
     "active": [
       "ChatGPT",
-      "OpenAI Codex"
-    ],
-    "inactive": [
+      "OpenAI Codex",
       "Google Antigravity"
     ],
+    "inactive": [],
     "retired": [
       "Jules"
-    ]
+    ],
+    "scope_note": "AG isolated UVD RC06. Work native accounting."
   },
   "last_verified_api_source_merge": "bb63562d200d31cb433c518cf53df96ad21e3b7a"
 }

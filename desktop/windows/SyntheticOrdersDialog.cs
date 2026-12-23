@@ -570,11 +570,12 @@ internal sealed class SyntheticOrdersDialog : Form
             Check();
             var book=store.ReadDispatch(auth,company,draft);
             var order=book.Steps.FirstOrDefault();
-            var lots=store.ReadValuedStock(auth,company).Balances.Where(v=>v.Stock.Sku==book.Sku&&v.Available>0).ToArray();
+            var valued=store.ReadValuedStock(auth,company);
+            var lots=valued.Balances.Where(v=>v.Stock.Sku==book.Sku&&v.Available>0).ToArray();
             using var box=new Form {Text="Prodaja iz zaloge · sintetični QA",Size=new Size(810,650),StartPosition=FormStartPosition.CenterParent};
             var flow=new FlowLayoutPanel {Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Padding=new Padding(12),BackColor=Surface,ForeColor=TextInk};
             box.Controls.Add(flow);
-            flow.Controls.Add(new Label {Width=710,Height=60,Text=$"{book.Sku} · {book.Price} c/kos · naročeno {book.Quantity} · dobavljeno {book.Shipped} · zaračunano {book.Invoiced} · odprto {book.Outstanding/100m:N2} EUR.\r\nIzberi naročilo za dobavo, dobavnico za račun ali račun za plačilo."});
+            flow.Controls.Add(new Label {Width=710,Height=60,Text=$"{book.Sku} · {book.Price} c/kos · naročeno {book.Quantity} · dobavljeno {book.Shipped} · zaračunano {book.Invoiced} · odprto {book.Outstanding/100m:N2} EUR.\r\nAvans {book.Advance/100m:N2} EUR. Izberi izvorno listino in postopek."});
             var customer=new TextBox {Width=210,MaxLength=48,Text=order?.Customer??"SYN-CUST-01",ReadOnly=order!=null};
             var rate=new ComboBox {Width=135,DropDownStyle=ComboBoxStyle.DropDownList,Enabled=order==null};
             int[] rates=[0,950,2200];rate.Items.AddRange(["0 %","9,5 %","22 %"]);rate.SelectedIndex=Array.IndexOf(rates,order?.Rate??2200);
@@ -584,7 +585,7 @@ internal sealed class SyntheticOrdersDialog : Form
             foreach(var e in book.Steps)
             {
                 var source=book.Steps.FirstOrDefault(x=>x.Id==e.Parent)?.Document??"osnutek";
-                string open=e.Kind=="invoice"?$"odprto {book.Remaining(e)/100m:N2} EUR":e.Kind=="pay"?"":$"preostanek {book.Remaining(e)} kos";
+                string open=e.Kind is "invoice" or "advance"?$"odprto {book.Remaining(e)/100m:N2} EUR":e.Kind=="pay"?"":$"preostanek {book.Remaining(e)} kos";
                 history.Items.Add($"{source} → {e.Document} · {e.Units} kos · {e.Amount/100m:N2} EUR · {open} · {e.Issue?.Lot} {e.Issue?.Serial}");
             }
             var lotsList=new ComboBox {Width=650,DropDownStyle=ComboBoxStyle.DropDownList,AccessibleName="Prosti LOT in serija"};
@@ -593,7 +594,10 @@ internal sealed class SyntheticOrdersDialog : Form
             var count=new NumericUpDown {Width=170,Minimum=1,Maximum=200,Value=1};
             var cents=new NumericUpDown {Width=170,Minimum=1,Maximum=4000000000m,Value=1};
             var entry=new FlowLayoutPanel {AutoSize=true};
-            entry.Controls.AddRange([Labeled("Količina",count),Labeled("Plačilo v centih",cents)]);
+            var operation=new ComboBox {Width=265,DropDownStyle=ComboBoxStyle.DropDownList};
+            operation.Items.AddRange(["Osnovni korak","Prejmi avans","Porabi avans","Vrni avans","Dobropis","Storno računa","Vrni preplačilo","Prevzemi vrnjeno blago"]);
+            operation.SelectedIndex=0;
+            entry.Controls.AddRange([Labeled("Postopek",operation),Labeled("Količina",count),Labeled("Znesek v centih",cents)]);
             var summary=new Label {Width=715,Height=62};
             var apply=ActionButton("Potrdi naročilo");apply.DialogResult=DialogResult.OK;
             var cancel=ActionButton("Nazaj");cancel.DialogResult=DialogResult.Cancel;box.CancelButton=cancel;
@@ -607,6 +611,33 @@ internal sealed class SyntheticOrdersDialog : Form
                 selected=history.SelectedIndex<0?null:book.Steps[history.SelectedIndex];
                 kind=selected?.Kind switch {null=>"order","order"=>"ship","ship"=>"invoice","invoice"=>"pay",_=>""};
                 long available=selected==null?book.Quantity:book.Remaining(selected);
+                if(operation.SelectedIndex>0)
+                {
+                    kind=operation.SelectedIndex switch {1=>"advance",2=>"apply",3=>"release",4=>"credit",5=>"void",6=>"refund",_=>"return"};
+                    count.Enabled=kind is "credit" or "return";
+                    cents.Enabled=kind is "advance" or "apply" or "release" or "refund";
+                    lotsList.Enabled=false;
+                    int units=(int)count.Value;
+                    amount=(long)cents.Value;
+                    bool invoice=selected?.Kind=="invoice";
+                    bool valid=kind switch {
+                        "advance"=>selected?.Kind=="order"&&book.Steps.Length==1&&amount<=book.Gross(book.Quantity,selected.Rate),
+                        "apply"=>invoice&&amount<=available&&amount<=book.Advance,
+                        "release"=>selected?.Kind=="advance"&&amount<=book.Advance,
+                        "refund"=>invoice&&amount<=-available,
+                        "credit"=>invoice&&units<=book.Creditable(selected!),
+                        "void"=>invoice&&!book.Steps.Any(x=>x.Parent==selected!.Id),
+                        "return"=>selected?.Kind=="credit"&&units<=available&&book.Origin(selected).Serial=="-",
+                        _=>false};
+                    if(valid)amount=kind switch {
+                        "credit"=>book.CreditAmount(selected!,units),"void"=>selected!.Amount,
+                        "return"=>checked(units*valued.Moves.Single(x=>x.Move==book.Origin(selected!)).UnitCents),_=>amount};
+                    apply.Enabled=valid;
+                    apply.Text="Potrdi · "+operation.Text;
+                    summary.Text=valid?$"{selected!.Document} · {operation.Text} · {amount/100m:N2} EUR. Samo lokalna evidenca. Dobropis ne spremeni zaloge.":
+                        "Preveri izvor, razpoložljivi znesek in količino. Vračilo blaga zahteva dobropis za LOT brez serijske številke.";
+                    return;
+                }
                 var take=(int)count.Value;
                 var net=take*book.Price;var tax=checked((net*rates[rate.SelectedIndex]+5000)/10000);
                 amount=kind=="invoice"?net+tax:kind=="pay"?(long)cents.Value:0;
@@ -622,6 +653,7 @@ internal sealed class SyntheticOrdersDialog : Form
                     "invoice"=>$"Na dobavnici še {available} kos. Neto {net} c, DDV {tax} c, skupaj {amount} c.",
                     "pay"=>$"Odprto na računu {available} c. Brez bančnih transakcij.",_=>"Izberi izvorno listino."};
             }
+            operation.SelectedIndexChanged+=(_,_)=>UpdateSale();
             history.SelectedIndexChanged+=(_,_)=>UpdateSale();lotsList.SelectedIndexChanged+=(_,_)=>UpdateSale();
             count.ValueChanged+=(_,_)=>UpdateSale();cents.ValueChanged+=(_,_)=>UpdateSale();
             if(order!=null)history.SelectedIndex=0;
@@ -629,15 +661,19 @@ internal sealed class SyntheticOrdersDialog : Form
             if(ShowProtectedDialog(box)!=DialogResult.OK)return;
             Check();
             var key=Guid.NewGuid();
-            var prefix=kind switch {"order"=>"SYN-SO-","ship"=>"SYN-DOC-","invoice"=>"SYN-INV-","pay"=>"SYN-PAY-",_=>throw new InvalidOperationException()};
+            var prefix=kind switch {"order"=>"SYN-SO-","ship"=>"SYN-DOC-","invoice"=>"SYN-INV-","pay"=>"SYN-PAY-",
+                "credit"=>"SYN-CN-","void"=>"SYN-VOID-","refund"=>"SYN-REF-","return"=>"SYN-DOC-",
+                "advance"=>"SYN-ADV-","apply"=>"SYN-USE-","release"=>"SYN-REL-",_=>throw new InvalidOperationException()};
             var number=prefix+key.ToString("N").ToUpperInvariant();
-            int qty=kind=="order"?book.Quantity:kind=="pay"?0:(int)count.Value;
+            int qty=kind switch {"order"=>book.Quantity,"void"=>selected!.Units,
+                "ship" or "invoice" or "credit" or "return"=>(int)count.Value,_=>0};
             EncryptedLedgerStore.StockMove? issue=null;
             if(kind=="ship")
             {
                 var s=lots[lotsList.SelectedIndex].Stock;
                 issue=new(key.ToString("D"),s.Sku,s.Lot,s.Serial,s.Warehouse,"-",qty,number);
             }
+            if(kind=="return")issue=book.Receipt(selected!,key.ToString("D"),number,qty);
             store.RecordDispatch(auth,company,new(key.ToString("D"),draft,kind,number,selected?.Id??draft,
                 customer.Text.Trim(),rates[rate.SelectedIndex],qty,amount,issue),book.Steps.Length);
         }

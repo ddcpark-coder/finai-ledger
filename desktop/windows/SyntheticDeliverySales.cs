@@ -12,13 +12,84 @@ internal sealed partial class EncryptedLedgerStore
     internal sealed record DispatchBook(string Draft,string Sku,int Quantity,long Price,SaleStep[] Steps)
     {
         public int Shipped=>Steps.Where(s=>s.Kind=="ship").Sum(s=>s.Units);
-        public int Invoiced=>Steps.Where(s=>s.Kind=="invoice").Sum(s=>s.Units);
-        public long Outstanding=>Steps.Where(s=>s.Kind=="invoice").Sum(s=>s.Amount)-Steps.Where(s=>s.Kind=="pay").Sum(s=>s.Amount);
+        public int Invoiced=>Steps.Where(s=>s.Kind=="invoice").Sum(Counted);
+        private int Counted(SaleStep bill)=>Steps.Any(x=>x.Kind=="void"&&x.Parent==bill.Id)?0:bill.Units;
+        public StockMove Receipt(SaleStep note,string id,string doc,int units)
+        {
+            var move=Origin(note);
+            return move with {From="-",To=move.From,Reference=AdvanceKey(id,true),Document=doc,Quantity=units};
+        }
+        public long Outstanding=>Steps.Where(s=>s.Kind=="invoice").Sum(Remaining);
+        public long Advance=>Steps.Where(s=>s.Kind=="advance").Sum(s=>s.Amount)
+            -Steps.Where(s=>s.Kind is "apply" or "release").Sum(s=>s.Amount);
+        public int Creditable(SaleStep invoice)=>invoice.Units-Steps.Where(x=>x.Parent==invoice.Id&&
+            (x.Kind is "credit" or "void")).Sum(x=>x.Units);
+        public long Gross(int units,int rate)
+        {
+            long net=checked(Price*units);
+            return checked(net+(net*rate+5000)/10000);
+        }
+        // Reverse the original rounded total, even for many one-unit notes.
+        public long CreditAmount(SaleStep invoice,int units)
+        {
+            int left=Creditable(invoice);
+            return units>0&&units<=left?Gross(left,invoice.Rate)-Gross(left-units,invoice.Rate):0;
+        }
         public long Remaining(SaleStep source)=>source.Kind switch {
             "order"=>Quantity-Shipped,
-            "ship"=>source.Units-Steps.Where(x=>x.Parent==source.Id).Sum(x=>x.Units),
-            "invoice"=>source.Amount-Steps.Where(x=>x.Parent==source.Id).Sum(x=>x.Amount),
+            "ship"=>source.Units-Steps.Where(x=>x.Parent==source.Id).Sum(Counted),
+            "credit"=>source.Units-Steps.Where(x=>x.Parent==source.Id).Sum(x=>x.Units),
+            "invoice"=>source.Amount-Steps.Where(x=>x.Parent==source.Id).Sum(x=>x.Kind=="refund"?-x.Amount:x.Amount),
+            "advance"=>Advance,
             _=>0};
+        public StockMove Origin(SaleStep note)
+        {
+            var invoice=Steps.Single(x=>x.Id==note.Parent);
+            return Steps.Single(x=>x.Id==invoice.Parent).Issue!;
+        }
+    }
+
+    private static IReadOnlyList<Line> AdjustSale(DispatchBook book,SaleStep e,SaleStep parent,long left)
+    {
+        if(e.Kind=="return"&&parent.Kind=="credit"&&e.Units>0&&e.Units<=left&&e.Issue is {} receipt)
+        {
+            var outbound=book.Origin(parent);
+            ValidateStockMove(receipt);
+            if(outbound.Serial=="-"&&receipt==(outbound with {From="-",To=outbound.From,Reference=AdvanceKey(e.Id,true),
+                Document=e.Document,Quantity=e.Units})&&e.Amount>0)
+                return [new("9192",e.Amount,0),new("9193",0,e.Amount)];
+        }
+        if(e.Issue!=null)throw new InvalidOperationException("Neveljavna vrnitev na LOT.");
+        if(parent.Kind=="invoice"&&(e.Kind is "credit" or "void")&&e.Units>0&&
+            e.Amount>0&&e.Amount==book.CreditAmount(parent,e.Units)&&
+            (e.Kind=="credit"?StockToken(e.Document,"SYN-CN-"):
+              StockToken(e.Document,"SYN-VOID-")&&e.Units==parent.Units&&!book.Steps.Any(x=>x.Parent==parent.Id)))
+        {
+            long net=checked(book.Price*e.Units);
+            var lines=new List<Line>{new("9105",net,0),new("9104",0,e.Amount)};
+            if(e.Amount>net)lines.Add(new("9106",e.Amount-net,0));
+            return lines;
+        }
+        if(e.Units==0&&e.Amount>0)
+        {
+            if(e.Kind=="refund"&&parent.Kind=="invoice"&&e.Amount<=-left&&StockToken(e.Document,"SYN-REF-"))
+                return [new("9104",e.Amount,0),new("9108",0,e.Amount)];
+            bool receive=e.Kind=="advance"&&parent.Kind=="order"&&book.Steps.Length==1&&
+                e.Amount<=book.Gross(book.Quantity,e.Rate)&&StockToken(e.Document,"SYN-ADV-");
+            bool apply=e.Kind=="apply"&&parent.Kind=="invoice"&&e.Amount<=left&&StockToken(e.Document,"SYN-USE-");
+            bool release=e.Kind=="release"&&parent.Kind=="advance"&&StockToken(e.Document,"SYN-REL-");
+            if(receive||((apply||release)&&e.Amount<=book.Advance))
+            {
+                long Net(long gross)=>checked((gross*10000+(10000+e.Rate)/2)/(10000+e.Rate));
+                long net=receive?Net(e.Amount):Net(book.Advance)-Net(book.Advance-e.Amount);
+                long vat=e.Amount-net;
+                var lines=new List<Line>{receive?new("9108",e.Amount,0):new(apply?"9104":"9108",0,e.Amount)};
+                if(net>0)lines.Add(receive?new("9109",0,net):new("9109",net,0));
+                if(vat>0)lines.Add(receive?new("9106",0,vat):new("9106",vat,0));
+                return lines;
+            }
+        }
+        throw new InvalidOperationException("Neveljavna povezava, količina ali znesek.");
     }
 
     private static IReadOnlyList<Line> SalesLines(DispatchBook book,SaleStep e)
@@ -43,6 +114,7 @@ internal sealed partial class EncryptedLedgerStore
             ValidateStockMove(move);
             return []; // AppendValued books the inventory issue and expense.
         }
+        if(e.Kind=="return")return AdjustSale(book,e,parent,left);
         if(e.Issue!=null)throw new InvalidOperationException("Neveljavna dobava.");
         if(e.Kind=="invoice"&&parent.Kind=="ship"&&e.Units>0&&e.Units<=left&&StockToken(e.Document,"SYN-INV-"))
         {
@@ -55,7 +127,7 @@ internal sealed partial class EncryptedLedgerStore
         }
         if(e.Kind=="pay"&&parent.Kind=="invoice"&&e.Units==0&&e.Amount>0&&e.Amount<=left&&StockToken(e.Document,"SYN-PAY-"))
             return SettlementEntries(e.Amount);
-        throw new InvalidOperationException("Nepovezana ali presežena dobava, račun ali plačilo.");
+        return AdjustSale(book,e,parent,left);
     }
 
     private static List<SaleStep> FlowEvents(SqliteConnection db,SqliteTransaction? tx,string company)
@@ -91,7 +163,8 @@ internal sealed partial class EncryptedLedgerStore
             {
                 var lines=SalesLines(book,e);
                 if(lines.Count>0)VerifyPurchaseJournal(db,session,company,e.Id,e.Journal,lines);
-                if(e.Issue!=null&&(!stock.TryGetValue(e.Id,out var saved)||saved.Move!=e.Issue||saved.Journal!=e.Journal))
+                if(e.Issue!=null&&(!stock.TryGetValue(e.Issue.Reference,out var saved)||saved.Move!=e.Issue||
+                    (e.Kind=="return"?checked(saved.UnitCents*e.Units)!=e.Amount:saved.Journal!=e.Journal)))
                     throw new InvalidDataException("Povezava dobavnice in izdaje se ne ujema.");
                 book=book with {Steps=[..book.Steps,e]};
             }
@@ -139,6 +212,7 @@ internal sealed partial class EncryptedLedgerStore
             {
                 var unit=Production(db,tx,company).Stock.First(x=>Key(x.Move)==Key(move)).UnitCents;
                 CheckPurchaseReceiptReservation(db,company,move,unit,tx);
+                if(e.Kind=="return"&&checked(unit*e.Units)!=e.Amount)throw new InvalidOperationException("Napačna vrednost LOT.");
                 e=e with {Journal=AppendValued(db,tx,session,company,move,unit,now).Journal};
             }
             if(lines.Count>0)

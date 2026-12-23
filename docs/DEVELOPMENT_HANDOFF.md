@@ -1,5 +1,9 @@
 # FinAI persistent development handoff
-Updated: 2026-12-21
+Updated: 2026-12-23
+
+## SP04.14–16 · #411 · native Windows 0.1.16
+
+Izhodišče #447 in #448 v main. [Postopki in meje](SP04_16.md). Kandidat za sintetični preizkus nadgradnje in obnove. Formalno 9/20. AG ločeno UVD RC06. Brez gostovanja.
 
 ## SP06.1–2 · Codex · #427 · feature/sp061-field-controls
 
