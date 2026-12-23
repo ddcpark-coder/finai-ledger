@@ -73,14 +73,15 @@ final class SyntheticCommercialDocumentChain
         $this->denyUnless(array_is_list($items) && count($items)>=1 && count($items)<=100);
         $net=$tax=0;$lines=[];
         foreach ($items as $i=>$item) {
-            $this->denyUnless(is_array($item) && count($item)===3 &&
+            $this->denyUnless(is_array($item) &&
+                (count($item)===3 || (count($item)===4 && ($item['unit']??null)==='m²')) &&
                 is_int($item['quantity']??null) && $item['quantity']>=1 && $item['quantity']<=10000 &&
                 is_int($item['unitCents']??null) && $item['unitCents']>=1 && $item['unitCents']<=100000000 &&
                 in_array($item['taxPermille']??null,[0,95,220],true));
             $n=$item['quantity']*$item['unitCents'];$t=intdiv($n*$item['taxPermille']+500,1000);
             $net+=$n;$tax+=$t;
             $lines[]=['line_no'=>$i+1,'description'=>'Synthetic commercial line','quantity'=>$item['quantity'],
-                'unit'=>'kos','unit_price'=>$this->money($item['unitCents']),'discount_percent'=>0,
+                'unit'=>$item['unit']??'kos','unit_price'=>$this->money($item['unitCents']),'discount_percent'=>0,
                 'tax_rate'=>$this->money($item['taxPermille']*10),'net_amount'=>$this->money($n),
                 'tax_amount'=>$this->money($t),'gross_amount'=>$this->money($n+$t)];
         }
@@ -236,7 +237,7 @@ final class SyntheticCommercialDocumentChain
         $items=[];
         foreach ($lines as $i=>$line) {
             $this->denyUnless((int)$line->line_no===$i+1 && $line->description==='Synthetic commercial line' &&
-                $line->unit==='kos' && ($line->product_id??null)===null && ($line->tax_code_id??null)===null);
+                ($line->unit==='kos' || ($kind!=='purchase_order' && $line->unit==='m²')) && ($line->product_id??null)===null && ($line->tax_code_id??null)===null);
             $q=(float)($kind==='purchase_order'?$line->ordered_quantity:$line->quantity);
             $this->denyUnless($q>=1 && $q<=10000 && $q===floor($q));
             if ($kind==='delivery_note') continue;
@@ -244,7 +245,7 @@ final class SyntheticCommercialDocumentChain
             $this->denyUnless(abs($u-round($u))<0.00001 && abs($r-round($r))<0.00001 &&
                 (float)($line->discount_percent??0)===0.0 && (float)($line->fulfilled_quantity??0)===0.0 &&
                 (float)($line->received_quantity??0)===0.0);
-            $items[]=['quantity'=>(int)$q,'unitCents'=>(int)round($u),'taxPermille'=>(int)round($r)];
+            $items[]=['quantity'=>(int)$q,'unitCents'=>(int)round($u),'taxPermille'=>(int)round($r)]+($line->unit==='kos'?[]:['unit'=>$line->unit]);
         }
         if ($kind==='delivery_note') {
             $this->denyUnless($row->recipient_name===null && $row->recipient_email===null && $row->delivery_address===null &&
@@ -309,7 +310,8 @@ final class SyntheticCommercialDocumentChain
             if ($q>0) $items[]=array_replace($parentItems[$i],['quantity'=>$q]);
         }
         $this->denyUnless(count($items)>0 && count($items)===count($lines));
-        foreach ($lines as $i=>$line) $this->denyUnless((float)$line->quantity===(float)$items[$i]['quantity']);
+        foreach ($lines as $i=>$line) $this->denyUnless((float)$line->quantity===(float)$items[$i]['quantity']
+            && $line->unit===($items[$i]['unit']??'kos'));
         return [$items,$allocation,$partial];
     }
 
@@ -522,7 +524,7 @@ final class SyntheticCommercialDocumentChain
             };
             $totals=null;
             if ($kind==='delivery_note') {
-                $items=$lines->map(fn($line)=>['quantity'=>(int)$line->quantity])->all();
+                $items=$lines->map(fn($line)=>['quantity'=>(int)$line->quantity]+($line->unit==='kos'?[]:['unit'=>$line->unit]))->all();
             } else [$totals]=$this->compute($items);
             return ['companyId'=>$company,'kind'=>$kind,'documentId'=>$id,'syntheticOnly'=>true,
                 'number'=>$row->number,'status'=>$state,'partnerId'=>(int)$row->partner_id,'sourceId'=>$sourceId,
@@ -596,6 +598,7 @@ final class SyntheticCommercialDocumentChain
     {
         foreach ($lines as $line) {
             if ($kind==='purchase_order') {
+                $this->denyUnless($line['unit']==='kos');
                 $line['ordered_quantity']=$line['quantity'];unset($line['quantity'],$line['discount_percent']);
             }
             if ($kind==='delivery_note') $line=array_intersect_key($line,array_flip(['line_no','description','quantity','unit']));
@@ -730,11 +733,13 @@ final class SyntheticCommercialDocumentChain
 
     private function evidenceDocument(int $company,int $delivery): array
     {
-        $source=$this->handoffLocked($company,$delivery);
+        $source=$this->handoffLocked($company,$delivery,true);
+        $units=array_map(fn($i)=>$i['unit']??'kos',$source['items']);
         $note=DB::table('delivery_notes')->where('company_id',$company)->where('id',$delivery)->first();
         return ['companyId'=>$company,'deliveryId'=>$delivery,'number'=>$note->number,
             'salesOrderId'=>$source['salesOrderId'],'date'=>$source['deliveryDate'],
-            'quantities'=>array_column($source['items'],'quantity'),'sourceFingerprint'=>$source['sourceFingerprint']];
+            'quantities'=>array_column($source['items'],'quantity'),'sourceFingerprint'=>$source['sourceFingerprint']]
+            +(in_array('m²',$units,true)?['units'=>$units]:[]);
     }
 
     private function screenEvidenceLocked(int $company,int $delivery,array $document): ?array
@@ -807,6 +812,7 @@ final class SyntheticCommercialDocumentChain
                 $items=$source['items'];$fingerprint=$source['sourceFingerprint'];
             }
             $this->denyUnless(array_is_list($items) && count($items)>=1 && count($items)<=100);
+            $this->denyUnless(array_column($items,'unit')===[]);
             $proof=['companyId'=>$company,'kind'=>$kind,'documentId'=>$id,'items'=>$items,
                 'sourceFingerprint'=>$fingerprint,'syntheticOnly'=>true];
             if ($kind==='purchase_order' && ($mrp=$this->mrpProof($company,$kind,$row,$items))!==null)
@@ -864,13 +870,14 @@ final class SyntheticCommercialDocumentChain
         return $this->transaction($company,$actor,[$permission],fn()=>$this->handoffLocked($company,$delivery));
     }
 
-    private function handoffLocked(int $company,int $delivery): array
+    private function handoffLocked(int $company,int $delivery,bool $fieldReview=false): array
     {
             [$note,$noteLines]=$this->source($company,'delivery_note',$delivery,'synthetic_released','released');
             $this->verifyDerived($company,'delivery_note',$note,$noteLines,[]);
             [$order,,$items]=$this->source($company,'sales_order',(int)$note->sales_order_id,'synthetic_released','released');
             [$quote]=$this->source($company,'quote',(int)$order->quote_id,'synthetic_accepted','customer_acceptance_simulated');
             [$items,,$partial]=$this->deliveryItems($company,$note,$noteLines,$order,$items);
+            if (!$fieldReview) $this->denyUnless(array_column($items,'unit')===[]);
             [$totals]=$this->compute($items);
             $parts=[$note,$noteLines,$order,$quote];
             $crm=$this->crmQuoteProof($company,'quote',$quote);

@@ -26,3 +26,14 @@ test("unsigned synthetic PDF supports multiple pages and refuses tampered eviden
  assert.ok(pdf.getKeywords().includes(proof.evidenceSha256));
  await assert.rejects(buildScreenEvidencePdf({...proof,evidenceSha256:"b".repeat(64)},doc));
 });
+test("mixed delivery preserves PHP evidence digest and ordered units across screen and PDF",async()=>{
+ const document={...doc,quantities:[2,5],units:["kos","m²"]};
+ const data={...meta,document};
+ const evidenceSha256=createHash("sha256").update(JSON.stringify(data).replaceAll("²","\\u00b2")).digest("hex");
+ const evidence={...data,evidenceSha256};
+ assert.equal(await verifyScreenEvidence(evidence,document),true);
+ assert.equal(await verifyScreenEvidence(evidence,{...document,units:["m²","kos"]}),false);
+ for(const units of [["kos"],["kos","kg"],["kos","kos"]])assert.equal(validDocument({...document,units},3,42),false);
+ const pdf=await PDFDocument.load(await buildScreenEvidencePdf(evidence,document));
+ assert.equal(pdf.getPageCount(),1);
+});

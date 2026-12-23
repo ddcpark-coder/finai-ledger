@@ -112,7 +112,7 @@ test("reviewed event links only after matching tenant, revision, document, OCR, 
  const sample={...env,companyId:2,documentId:"SYNTH-DOB-2026-B001"};
  const record={companyId:2,documentId:sample.documentId,envelope:sample,state:"acknowledged",expectedVersion:0,
   serverVersion:1,clientEventId:"1069a8cb-93c6-4a6f-8a8c-5fb138f7a801"};
- const review={companyId:2,documentId:sample.documentId,quantities:[1],reviewed:true};
+ const review={companyId:2,documentId:sample.documentId,quantities:[1],units:["kos"],reviewed:true};
  const binding={company_id:2,document_id:sample.documentId,client_event_id:record.clientEventId,version:1,
   payload_sha256:createHash("sha256").update(JSON.stringify(sample)).digest("hex"),delivery_id:8,delivery_number:"SYN-DN-2",
   source_fingerprint:"b".repeat(64),quantities:[1],posted:false,qualified:false,demo_only:true,real_sync_enabled:false};
@@ -137,7 +137,7 @@ test("reviewed event links only after matching tenant, revision, document, OCR, 
   await assert.rejects(client.linkDelivery(2,{...record,...change},review,()=>true));
  await assert.rejects(client.linkDelivery(2,record,{...review,quantities:[1,5]},()=>true));
  assert.equal(await client.linkDelivery(2,record,review,()=>false),null);
- for(alterView of [{version:3},{quantities:[2]},{payload_sha256:"0".repeat(64)}])
+ for(alterView of [{units:["m²"]},{version:3},{quantities:[2]},{payload_sha256:"0".repeat(64)}])
   await assert.rejects(client.linkDelivery(2,record,review,()=>true));
  assert.equal(posts,0);
  alterView={};
@@ -174,4 +174,32 @@ test("field module settings require a matching company, allowed IDs, dependency 
  assert.equal(calls.at(-1).headers["X-XSRF-TOKEN"],"csrf");
  await assert.rejects(client.fieldModules(2,{version:5,enabled:[]}));
  state.company_id=1;await assert.rejects(client.fieldModules(2));
+});
+
+test("mixed receipt binds ordered units and requires explicit approval after storage",async()=>{
+ const record={companyId:1,documentId:env.documentId,envelope:env,state:"acknowledged",expectedVersion:0,
+  serverVersion:1,clientEventId:"1069a8cb-93c6-4a6f-8a8c-5fb138f7a801"};
+ const review={companyId:1,documentId:env.documentId,quantities:[2,5],units:["kos","m²"],reviewed:true};
+ const binding={company_id:1,document_id:env.documentId,client_event_id:record.clientEventId,version:1,
+  payload_sha256:createHash("sha256").update(JSON.stringify(env)).digest("hex"),delivery_id:9,delivery_number:"SYN-DN-1",
+  source_fingerprint:"c".repeat(64),quantities:[2,5],posted:false,qualified:false,demo_only:true,real_sync_enabled:false};
+ let posts=0,units=["m²","kos"];
+ const client=createSyntheticSyncClient({origin,base,cookie:()=>"XSRF-TOKEN=ok",fetcher:async(url,init)=>{
+  if(url.endsWith("csrf-cookie"))return {ok:true};
+  const write=init.method==="POST";
+  if(write){
+   posts++;
+   assert.deepEqual(JSON.parse(init.body).units,review.units);
+  }
+  return {ok:true,json:async()=>({data:{...binding,units,review_only:!write,delivery_linked:write,already_linked:false}})};
+ }});
+ const link=confirmed=>client.linkDelivery(1,record,review,()=>confirmed);
+ await assert.rejects(link(true));
+ units=undefined;
+ await assert.rejects(link(true));
+ units=review.units;
+ assert.equal(await link(false),null);
+ assert.equal(posts,0);
+ assert.equal((await link(true)).posted,false);
+ assert.equal(posts,1);
 });

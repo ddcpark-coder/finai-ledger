@@ -9,6 +9,7 @@ test("fixed scan recognition and explicit review for all demo tenants",()=>{
   assert.deepEqual(proposal.quantities,values);
   assert.equal(approveQuantities(proposal,id,true).reviewed,true);
   assert.equal(proposal.reviewed,undefined);
+  assert.throws(()=>approveQuantities({...proposal,units:["m²","kos"]},id,true));
   assert.throws(()=>approveQuantities(proposal,id,false));
   assert.throws(()=>approveQuantities(proposal,id%3+1,true));
   assert.throws(()=>approveQuantities({...proposal,quantities:[99]},id,true));

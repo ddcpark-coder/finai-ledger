@@ -107,6 +107,16 @@ final class SyntheticReceiptSyncTest extends TestCase
 
     public function test_reviewed_mobile_event_requires_licensed_chain_and_links_once(): void
     {
+        $this->exerciseFieldLink(false);
+    }
+
+    public function test_reviewed_mixed_units_preserve_line_identity(): void
+    {
+        $this->exerciseFieldLink(true);
+    }
+
+    private function exerciseFieldLink(bool $mixed): void
+    {
         foreach ([
             '2026_11_01_000002_create_accounting_core_tables.php',
             '2026_11_02_000003_create_partners_tables.php',
@@ -127,14 +137,15 @@ final class SyntheticReceiptSyncTest extends TestCase
         config()->set('finai.synthetic_receipt_sync_enabled',true);
         config()->set('finai.synthetic_commercial_chain_enabled',true);
         config()->set('finai.synthetic_field_licenses',['B04','B11','B05','D03']);
-        $this->company('Synthetic mixed units');
+        if (!$mixed) $this->company('Synthetic mixed units');
+        $doc=$mixed?'SYNTH-DOB-2026-0048':'SYNTH-DOB-2026-B001';
         $a=$this->company('Synthetic field B');
         $user=$this->member($a,'FieldOperator');
         $c=(int)$a->id;$u=(int)$user->id;
-        $uri=$this->uri($a,'SYNTH-DOB-2026-B001');$link=$uri.'/delivery';
+        $uri=$this->uri($a,$doc);$link=$uri.'/delivery';
         $settings="/api/companies/$c/demo/field-modules";
         $this->actingAs($user,'web')->withSession(['active_company_id'=>$c]);
-        $this->postJson($uri,$this->payload(2,'SYNTH-DOB-2026-B001'))->assertOk();
+        $this->postJson($uri,$this->payload($c,$doc))->assertOk();
         $this->getJson($link)->assertForbidden();
         $this->getJson($settings)->assertForbidden();
         $role=DB::table('company_user')->where('company_id',$c)->where('user_id',$u)->value('role_id');
@@ -157,7 +168,10 @@ final class SyntheticReceiptSyncTest extends TestCase
         $partner=DB::table('partners')->insertGetId(['company_id'=>$c,'name'=>'Synthetic issued invoice partner']);
         $chain=app(\App\Application\Documents\SyntheticCommercialDocumentChain::class);
         $date='2026-12-01';
-        $draft=$chain->createDraft($c,$u,'quote',$partner,'20262001',$date,$date,[
+        $draft=$chain->createDraft($c,$u,'quote',$partner,$mixed?'20261001':'20262001',$date,$date,$mixed?[
+            ['quantity'=>2,'unitCents'=>1100,'taxPermille'=>220],
+            ['quantity'=>5,'unitCents'=>333,'taxPermille'=>95,'unit'=>'m²'],
+        ]:[
             ['quantity'=>1,'unitCents'=>1100,'taxPermille'=>220],
         ]);
         foreach (['quote','sales_order','delivery_note'] as $kind) {
@@ -169,9 +183,13 @@ final class SyntheticReceiptSyncTest extends TestCase
         $review=$this->getJson($link)->assertOk()->assertJsonPath('data.review_only',true)
             ->assertJsonPath('data.delivery_id',$draft['documentId'])->json('data');
         $body=array_intersect_key($review,array_flip(['company_id','document_id','version','client_event_id',
-            'payload_sha256','delivery_id','delivery_number','source_fingerprint','quantities']));
+            'payload_sha256','delivery_id','delivery_number','source_fingerprint','quantities','units']));
         $this->postJson($link,$body)->assertStatus(422);
         $body['confirmed']=true;
+        if ($mixed) {
+            $this->assertSame(['kos','m²'],$body['units']);
+            $this->postJson($link,['units'=>['m²','kos']]+$body)->assertStatus(409);
+        }
         foreach (['quantities'=>[5,2],'version'=>2,'payload_sha256'=>str_repeat('a',64),'delivery_id'=>999,
             'source_fingerprint'=>str_repeat('0',64)] as $key=>$value)
             $this->postJson($link,[$key=>$value]+$body)->assertStatus(409);
@@ -179,7 +197,7 @@ final class SyntheticReceiptSyncTest extends TestCase
         $this->withSession(['active_company_id'=>$c])->postJson($link,$body)->assertOk()
             ->assertJsonPath('data.already_linked',false)->assertJsonPath('data.posted',false);
         $this->postJson($link,$body)->assertOk()->assertJsonPath('data.already_linked',true);
-        $this->postJson($uri,$this->payload(2,'SYNTH-DOB-2026-B001',1,'1069a8cb-93c6-4a6f-8a8c-5fb138f7a802'))->assertOk();
+        $this->postJson($uri,$this->payload($c,$doc,1,'1069a8cb-93c6-4a6f-8a8c-5fb138f7a802'))->assertOk();
         $this->postJson($link,$body)->assertStatus(409);
         $this->postJson($settings,['enabled'=>[],'version'=>1])->assertOk();
         $this->getJson($link)->assertForbidden();

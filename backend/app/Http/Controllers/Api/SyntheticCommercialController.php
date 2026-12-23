@@ -76,7 +76,8 @@ final class SyntheticCommercialController
             'snapshot'=>$create?['prohibited']:['required','string','regex:/^[a-f0-9]{64}$/D'],
             'date'=>['required','date_format:Y-m-d'],'until'=>['required','date_format:Y-m-d'],
             'items'=>['required','array','min:1','max:100'],
-            'items.*'=>['required','array:quantity,unitCents,taxPermille'],
+            'items.*'=>['required','array:quantity,unitCents,taxPermille,unit'],
+            'items.*.unit'=>['sometimes','string','in:kos,m²'],
             'items.*.quantity'=>['required','integer','min:1','max:10000'],
             'items.*.unitCents'=>['required','integer','min:1','max:100000000'],
             'items.*.taxPermille'=>['required','integer','in:0,95,220'],
@@ -86,7 +87,7 @@ final class SyntheticCommercialController
     {
         abort_unless(array_is_list($input['items']),422);
         return array_map(fn($i)=>['quantity'=>(int)$i['quantity'],'unitCents'=>(int)$i['unitCents'],
-            'taxPermille'=>(int)$i['taxPermille']],$input['items']);
+            'taxPermille'=>(int)$i['taxPermille']]+(($i['unit']??'kos')==='m²'?['unit'=>'m²']:[]),$input['items']);
     }
     public function store(Request $request,int $companyId,string $kind,SyntheticCommercialDocumentChain $s): JsonResponse
     {

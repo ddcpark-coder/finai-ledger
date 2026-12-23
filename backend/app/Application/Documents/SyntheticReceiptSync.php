@@ -40,7 +40,7 @@ final class SyntheticReceiptSync
     // Only the unit-compatible fixed QA references may be linked. Never infer identity
     // from quantities alone. A storage ACK cannot invoke this action.
     private const SAMPLES = [
-        // Company 1 also uses square metres. This chain only accepts pieces.
+        1 => ['SYN-Q-20261001', [2,5]],
         2 => ['SYN-Q-20262001', [1]],
         3 => ['SYN-Q-20263001', [2]],
     ];
@@ -68,7 +68,9 @@ final class SyntheticReceiptSync
             try {
                 $note=app(SyntheticCommercialDocumentChain::class)->screenEvidence($company,$actor,$delivery)['document'];
             } catch (\DomainException) { abort(409); }
-            abort_unless($note['quantities']===$quantities,409);
+            $units=$company===1?['kos','m²']:array_fill(0,count($quantities),'kos');
+            abort_unless($note['quantities']===$quantities &&
+                ($note['units']??array_fill(0,count($quantities),'kos'))===$units,409);
             $row=DB::table('synthetic_receipt_sync_events')->where('company_id',$company)
                 ->where('user_id',$actor)->where('document_id',$document)->orderByDesc('version')->lockForUpdate()->first();
             abort_unless($row,409);
@@ -80,6 +82,7 @@ final class SyntheticReceiptSync
             $binding=['company_id'=>$company,'document_id'=>$document,'client_event_id'=>$row->client_event_id,
                 'version'=>(int)$row->version,'payload_sha256'=>$row->payload_sha256,'delivery_id'=>$delivery,
                 'delivery_number'=>$note['number'],'source_fingerprint'=>$note['sourceFingerprint'],'quantities'=>$quantities];
+            if ($company===1) $binding['units']=$units;
             $flags=['demo_only'=>true,'real_sync_enabled'=>false,'posted'=>false,'qualified'=>false];
             if ($input===null) return $binding+$flags+['review_only'=>true];
             abort_unless(($input['confirmed']??null)===true && count($input)===count($binding)+1,422);
