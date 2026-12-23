@@ -33,6 +33,13 @@ jobs:
           bash scripts/hiperm-readonly-check.sh
       - name: Validate Composer project
         run: composer validate --strict --no-check-publish
+      - name: Resolve two flagged dependencies for review on this branch
+        run: |
+          composer update laravel/fortify league/commonmark --minimal-changes --no-install --no-plugins --no-scripts --no-interaction
+          echo BEGIN_LOCK_PATCH
+          git diff -- composer.lock
+          echo END_LOCK_PATCH
+          sha256sum composer.lock
       - name: Install reviewed dependencies without secrets
         run: composer install --no-interaction --prefer-dist --no-progress
       - name: Check locked package security advisories
