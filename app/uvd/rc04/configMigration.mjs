@@ -2,9 +2,26 @@
 // Rejects invalid SemVer strings, downgrades, and unsupported major/minor jumps.
 // Preserves LayoutNode, design tokens, and backward compatibility with RC01–RC05 profiles.
 
-import { compareSemVer, parseSemVer } from "./adapterSdk.mjs";
+import { compareSemVer, FORBIDDEN_BUSINESS_PROPS, parseSemVer } from "./adapterSdk.mjs";
 
 export const LATEST_CONFIG_VERSION = "4.3.0";
+const FORBIDDEN_KEY_SET = new Set(FORBIDDEN_BUSINESS_PROPS.map((p) => p.toLowerCase()));
+
+function stripForbiddenKeys(value, stripped, path = "$") {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    return value.map((item, idx) => stripForbiddenKeys(item, stripped, `${path}[${idx}]`));
+  }
+  const clean = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (FORBIDDEN_KEY_SET.has(k.toLowerCase())) {
+      stripped.push(`${path}.${k}`);
+      continue;
+    }
+    clean[k] = stripForbiddenKeys(v, stripped, `${path}.${k}`);
+  }
+  return clean;
+}
 
 export function migrateConfig(config, targetVersion = LATEST_CONFIG_VERSION) {
   if (!config || typeof config !== "object" || Array.isArray(config)) {
@@ -20,8 +37,9 @@ export function migrateConfig(config, targetVersion = LATEST_CONFIG_VERSION) {
     return { ok: false, reason: "DOWNGRADE_NOT_ALLOWED", from: sourceStr, to: targetVersion };
   }
 
-  const copy = JSON.parse(JSON.stringify(config));
-  const steps = [];
+  const strippedKeys = [];
+  const copy = stripForbiddenKeys(JSON.parse(JSON.stringify(config)), strippedKeys);
+  const steps = strippedKeys.length > 0 ? [`sanitized: odstranjeni prepovedani ključi (${strippedKeys.join(", ")})`] : [];
   let ver = `${parsedSource.major}.${parsedSource.minor}.${parsedSource.patch}`;
 
   if (parsedSource.major !== 4 || parsedTarget.major !== 4) {

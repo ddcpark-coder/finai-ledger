@@ -141,37 +141,92 @@ internal sealed class MainWindow : Form
             ["win.layout.root"] = layout,
         };
         var runtimeId = EIntegrator.Desktop.Uvd.RuntimeIdentityProvider.ResolveCurrent();
-        void ApplyForIdentity(EIntegrator.Desktop.Uvd.ResolvedRuntimeIdentity id)
+        var defaultBackColor = BackColor;
+        var defaultForeColor = ForeColor;
+        var defaultStatusText = status.Text;
+        var activeSessionEpoch = 0;
+        FileSystemWatcher? activeWatcher = null;
+
+        void ResetToSafeDefaults()
         {
-            if (IsDisposed) return;
-            UvdRuntimeApplier.ApplySafe(this, brand, status, registeredControls, id.TenantId, id.UserId, authenticated: id.Authenticated);
+            BackColor = defaultBackColor;
+            ForeColor = defaultForeColor;
+            status.Text = defaultStatusText;
         }
-        ApplyForIdentity(runtimeId);
-        EIntegrator.Desktop.Uvd.RuntimeIdentityProvider.SessionChanged += updated =>
+
+        void ApplyForIdentity(EIntegrator.Desktop.Uvd.ResolvedRuntimeIdentity id, int expectedEpoch)
         {
-            if (IsDisposed || !IsHandleCreated) return;
-            BeginInvoke(() => ApplyForIdentity(updated));
-        };
-        try
-        {
-            var watchDir = UvdRuntimeApplier.GetWatchDirectory(runtimeId.TenantId, runtimeId.UserId);
-            Directory.CreateDirectory(watchDir);
-            var watcher = new FileSystemWatcher(watchDir, "*.json")
+            if (IsDisposed || expectedEpoch != activeSessionEpoch) return;
+            if (!id.Authenticated)
             {
-                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.CreationTime,
-                EnableRaisingEvents = true,
-            };
-            void Reload()
-            {
-                if (IsDisposed || !IsHandleCreated) return;
-                BeginInvoke(() => ApplyForIdentity(EIntegrator.Desktop.Uvd.RuntimeIdentityProvider.ResolveCurrent()));
+                ResetToSafeDefaults();
+                return;
             }
-            watcher.Changed += (_, _) => Reload();
-            watcher.Created += (_, _) => Reload();
-            watcher.Renamed += (_, _) => Reload();
-            FormClosed += (_, _) => watcher.Dispose();
+            UvdRuntimeApplier.ApplySafe(
+                this,
+                brand,
+                status,
+                registeredControls,
+                id.TenantId,
+                id.UserId,
+                verifySystemAuthority: doc =>
+                    string.Equals(doc.Mode, "B", StringComparison.Ordinal) &&
+                    string.Equals(doc.TenantId, id.TenantId, StringComparison.Ordinal) &&
+                    string.Equals(doc.PublisherPermission, "uvd.publish", StringComparison.Ordinal) &&
+                    string.Equals(doc.SourceKind, "trusted-system-distribution", StringComparison.Ordinal) &&
+                    !string.IsNullOrWhiteSpace(doc.PublishedBy),
+                authenticated: id.Authenticated);
         }
-        catch { /* Non-fatal: manual restart fallback still works. */ }
+
+        void RebindWatcher(EIntegrator.Desktop.Uvd.ResolvedRuntimeIdentity id, int epoch)
+        {
+            activeWatcher?.Dispose();
+            activeWatcher = null;
+            if (!id.Authenticated || IsDisposed) return;
+            try
+            {
+                var watchDir = UvdRuntimeApplier.GetWatchDirectory(id.TenantId, id.UserId);
+                Directory.CreateDirectory(watchDir);
+                var watcher = new FileSystemWatcher(watchDir, "*.json")
+                {
+                    NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.CreationTime,
+                    EnableRaisingEvents = true,
+                };
+                void Reload()
+                {
+                    if (IsDisposed || !IsHandleCreated || epoch != activeSessionEpoch) return;
+                    BeginInvoke(() => ApplyForIdentity(EIntegrator.Desktop.Uvd.RuntimeIdentityProvider.ResolveCurrent(), epoch));
+                }
+                watcher.Changed += (_, _) => Reload();
+                watcher.Created += (_, _) => Reload();
+                watcher.Renamed += (_, _) => Reload();
+                activeWatcher = watcher;
+            }
+            catch { /* Non-fatal: manual restart fallback still works. */ }
+        }
+
+        void HandleSessionChanged(EIntegrator.Desktop.Uvd.ResolvedRuntimeIdentity updated)
+        {
+            var nextEpoch = System.Threading.Interlocked.Increment(ref activeSessionEpoch);
+            if (IsDisposed || !IsHandleCreated) return;
+            BeginInvoke(() =>
+            {
+                if (IsDisposed || nextEpoch != activeSessionEpoch) return;
+                ResetToSafeDefaults();
+                ApplyForIdentity(updated, nextEpoch);
+                RebindWatcher(updated, nextEpoch);
+            });
+        }
+
+        ApplyForIdentity(runtimeId, activeSessionEpoch);
+        RebindWatcher(runtimeId, activeSessionEpoch);
+        EIntegrator.Desktop.Uvd.RuntimeIdentityProvider.SessionChanged += HandleSessionChanged;
+        FormClosed += (_, _) =>
+        {
+            EIntegrator.Desktop.Uvd.RuntimeIdentityProvider.SessionChanged -= HandleSessionChanged;
+            activeWatcher?.Dispose();
+            activeWatcher = null;
+        };
         Shown += async (_, _) => await InitializeAsync();
     }
 

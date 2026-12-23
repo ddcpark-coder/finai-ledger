@@ -30,10 +30,12 @@
   "agents": {
     "active": [
       "ChatGPT",
-      "OpenAI Codex"
+      "OpenAI Codex",
+      "Google Antigravity",
+      "Gemini"
     ],
     "inactive": [
-      "Google Antigravity"
+      "DeepSeek"
     ],
     "retired": [
       "Jules"

@@ -9,8 +9,13 @@ const SLOT_ATTR_RE = /data-uvd-slot=["']([a-zA-Z0-9._-]+)["']/g;
 const SCREEN_ATTR_RE = /data-uvd-screen=["']([a-zA-Z0-9._-]+)["']/g;
 const PROP_NAME_RE = /([a-zA-Z_][a-zA-Z0-9_]*)/g;
 
+function stripComments(src) {
+  return src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+}
+
 export function analyzeReactSource(sourceText, { platform = "WEB", filePath = "Component.jsx" } = {}) {
-  const src = String(sourceText ?? "");
+  const raw = String(sourceText ?? "");
+  const src = stripComments(raw);
   const components = [];
   const slots = new Set();
   const screens = new Set();
