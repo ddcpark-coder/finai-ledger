@@ -1,6 +1,12 @@
 # FinAI persistent development handoff
 Updated: 2026-12-23
 
+## SP06 · #411 in #427 · preverjeni izdaji
+
+[Skupni paket in kontrolne vsote](SP06_QA.md). #461 Windows 0.1.16 je opravil 6/6 preverjanj, #462 splet in teren 11/11. Pri Windows je napis 0114_TO_0115 v dnevniku zastarel. Pogoj preverja dejanski različici 0.1.15 in 0.1.16 ter SHA256 izvornega programa. #462 je posodobil tri odvisnosti, revizija Composer brez opozoril. Mešane enote so podprte na ponudbi, naročilu, dobavnici, dokazilu in PDF. Finančni prenos m² in samodejno knjiženje sta izključena. Fizična naprava, serijska vračila in neodvisni prevzem ostajajo odprti. Formalno 9/20.
+
+Preverjanje 51309521325 za #462 iz izvajalca ni doseglo spletne oznake in API. Aktivna izdaja ni preverjena. Objavi WEB in API sta bili preskočeni. Pred namestitvijo ponovno preveri namensko okolje, obnovo in HTTPS.
+
 ## SP04.14–16 · #411 · native Windows 0.1.16
 
 Izhodišče #447 in #448 v main. [Postopki in meje](SP04_16.md). Kandidat za sintetični preizkus nadgradnje in obnove. Formalno 9/20. AG ločeno UVD RC06. Brez gostovanja.
