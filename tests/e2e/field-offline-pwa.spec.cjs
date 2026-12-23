@@ -28,6 +28,8 @@ test("field app shell works without network after first visit and isolates synth
  await page.getByLabel("Podjetje").selectOption("3");
  await expect(page.getByText("SYNTH-DOB-2026-C001")).toBeVisible();
  await expect(page.getByRole("button",{name:"Shrani šifrirano"})).toBeDisabled();
+ await company.selectOption("1");
+ await expect(page.getByText("SYNTH-DOB-2026-0048")).toBeVisible();
  const review=page.locator("details").filter({hasText:"Preveri količine s prepoznavo"});
  await review.locator("summary").click();
  const guide=page.locator("details").filter({hasText:"FinAI Academy · pomoč pri dobavi"});
