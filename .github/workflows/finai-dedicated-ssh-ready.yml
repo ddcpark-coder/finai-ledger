@@ -2,10 +2,10 @@ name: FinAI dedicated SSH readiness
 
 on:
   pull_request:
-    paths: ['.github/workflows/finai-dedicated-ssh-ready.yml']
+    paths: ['.github/workflows/finai-dedicated-ssh-ready.yml', 'ops/finai-release-readiness.py']
   push:
     branches: [main]
-    paths: ['.github/workflows/finai-dedicated-ssh-ready.yml']
+    paths: ['.github/workflows/finai-dedicated-ssh-ready.yml', 'ops/finai-release-readiness.py']
   workflow_dispatch:
 
 permissions:

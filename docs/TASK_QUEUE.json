@@ -88,5 +88,15 @@
       ],
       "next": "Final only: menu separators, hover and active/inactive states, typography, icons, spacing, light/dark themes, dashboard and cross-platform consistency."
     }
-  ]
+  ],
+  "cycle_II": {
+    "base": "fcf53465c3a715b7250a64f6fde6b4376f811f48",
+    "issues": [
+      411,
+      427
+    ],
+    "candidate": "CYCLE_II.md",
+    "status": "pending_ci",
+    "hosting": false
+  }
 }

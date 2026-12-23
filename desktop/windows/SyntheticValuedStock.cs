@@ -44,7 +44,7 @@ internal sealed partial class EncryptedLedgerStore
 
     private static ValuedSnapshot ReplayValued(IReadOnlyList<ValuedMove> moves)
     {
-        var physical=ReplayStock(moves.Select(x=>x.Move));
+        var physical=ReplayStock(moves.Select(x=>x.Move),valued:true);
         var costs=new Dictionary<CostKey,long>();
         var docs=new HashSet<string>(StringComparer.Ordinal);
         foreach(var v in moves)
@@ -151,11 +151,14 @@ internal sealed partial class EncryptedLedgerStore
     }
 
     private ValuedMove AppendValued(SqliteConnection db,SqliteTransaction tx,Session session,string company,
-        StockMove move,long unit,string now,string? workId=null)
+        StockMove move,long unit,string now,string? workId=null,bool salesReturn=false)
     {
         // Work postings validate the entire batch after updating their reservation,
         // before commit. Ordinary issues, transfers and returns check here.
         var book=Production(db,tx,company);
+        // Only RecordDispatch can admit a previously issued serial, after credit validation.
+        if(!salesReturn&&move.From=="-"&&move.Serial!="-"&&book.Stock.Any(v=>v.Move.Serial==move.Serial))
+            throw new InvalidOperationException("Serijska številka zahteva izvorni dobropis.");
         if(workId==null)CheckCommittedStock(book,new ValuedMove(move,unit,"-","",""));
         if(move.From=="-"&&book.Jobs.Values.Any(j=>j.Reserved&&!j.Closed&&j.Plan.Job.Id!=workId&&
             (Key(j.Plan.Job.Product)==Key(move)||move.Serial!="-"&&move.Serial==j.Plan.Job.Product.Serial)))

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """NEXT36: public FinAI deployment visibility and GitHub flag report.
 
-Read-only. Only HTTPS GET to two fixed e-integrator.si endpoints.
+Read-only. Only HTTPS GET to three fixed e-integrator.si endpoints.
 No remote auth, local file reads, SSH, DNS changes, databases or writes.
 This report DOES NOT approve deployment; it makes skipped jobs actionable.
 """
@@ -10,12 +10,15 @@ import json
 import os
 import re
 import ssl
+import socket
+import http.client
 import sys
 import urllib.error
 import urllib.request
 
 APP_MARKER_URL = "https://app.e-integrator.si/finai-build.json"
 API_HEALTH_URL = "https://api.e-integrator.si/up"
+API_ROUTE_URL = "https://api.e-integrator.si/api/health"
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
 
 
@@ -26,7 +29,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def retrieve(url, timeout=8):
     """No redirect following: the original host must answer directly."""
-    if url not in (APP_MARKER_URL, API_HEALTH_URL):
+    if url not in (APP_MARKER_URL, API_HEALTH_URL, API_ROUTE_URL):
         raise ValueError("FinAI endpoint is not allowlisted")
     opener = urllib.request.build_opener(
         urllib.request.HTTPSHandler(context=ssl.create_default_context()),
@@ -41,11 +44,10 @@ def retrieve(url, timeout=8):
         with opener.open(request, timeout=timeout) as response:
             if response.status != 200:
                 return response.status, b""
-            return response.status, response.read(4097)
+            return response.status, response.read(16385)
     except urllib.error.HTTPError as error:
         return error.code, b""
-    except (urllib.error.URLError, TimeoutError, OSError):
-        return None, b""
+
 
 
 def interpret(expected, flags, fetch=retrieve):
@@ -54,7 +56,11 @@ def interpret(expected, flags, fetch=retrieve):
         raise ValueError("Expected commit must be a full 40-character Git SHA")
 
     def enabled(name, literal):
-        return "YES" if flags.get(name) == literal else "NO"
+        value = flags.get(name) or ""
+        # GitHub expression string comparison ignores case. SSH identity is exact.
+        if name == "FINAI_DEPLOY_SSH_USER":
+            return "YES" if value == literal else "NO"
+        return "YES" if value.isascii() and value.lower() == literal.lower() else "NO"
 
     report = {
         "expected_commit": expected,
@@ -70,38 +76,42 @@ def interpret(expected, flags, fetch=retrieve):
         "api_up": "UNREACHABLE",
         "deploy_authorized": "NO",
     }
-    try:
-        status, body = fetch(APP_MARKER_URL)
-        if status == 200 and len(body) <= 4096:
-            try:
-                marker = json.loads(body)
-                valid = (
-                    isinstance(marker, dict) and
-                    set(marker) == {"application", "commit"} and
-                    marker["application"] == "finai-ledger" and
-                    isinstance(marker["commit"], str) and
-                    bool(COMMIT.fullmatch(marker["commit"]))
-                )
-            except (ValueError, UnicodeDecodeError, TypeError):
-                valid = False
-            if valid:
-                report["app_commit"] = marker["commit"]
-                report["app_marker"] = "MATCH" if marker["commit"] == expected else "STALE"
-            else:
-                report["app_marker"] = "INVALID"
-        elif status is not None:
-            report["app_marker"] = f"HTTP_{status}"
-    except (OSError, ValueError, TimeoutError, urllib.error.URLError):
-        pass
-
-    try:
-        status, _ = fetch(API_HEALTH_URL)
-        if status == 200:
-            report["api_up"] = "HTTP_200_UNAUTHENTICATED"
-        elif status is not None:
-            report["api_up"] = f"HTTP_{status}"
-    except (OSError, ValueError, TimeoutError, urllib.error.URLError):
-        pass
+    for key, url in (("app_marker", APP_MARKER_URL), ("api_up", API_HEALTH_URL),
+                     ("api_health", API_ROUTE_URL)):
+        try:
+            status, body = fetch(url)
+        except (OSError, urllib.error.URLError, http.client.HTTPException, ValueError) as error:
+            reason = getattr(error, "reason", error)
+            report[key] = next((name for cls, name in (
+                (socket.gaierror, "DNS_ERROR"), (ssl.SSLError, "TLS_ERROR"),
+                (TimeoutError, "TIMEOUT"), (ConnectionRefusedError, "CONNECTION_REFUSED"),
+                (http.client.HTTPException, "HTTP_PROTOCOL_ERROR"),
+            ) if isinstance(reason, cls)), "NETWORK_ERROR")
+            continue
+        if status != 200:
+            report[key] = (f"REDIRECT_{status}" if status in (301, 302, 303, 307, 308)
+                           else f"HTTP_{status}" if status else "UNREACHABLE")
+            continue
+        report[key] = "INVALID"
+        if key == "api_up":
+            if len(body) <= 16384 and (body.strip() == b"OK" or b"Application up" in body):
+                report[key] = "HTTP_200_UNAUTHENTICATED"
+            continue
+        if len(body) > 4096:
+            continue
+        try:
+            data = json.loads(body)
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        if key == "api_health":
+            if data.get("status") in ("ok", "healthy", "up"):
+                report[key] = "HTTP_200_UNAUTHENTICATED"
+        elif (set(data) == {"application", "commit"} and data["application"] == "finai-ledger"
+              and isinstance(data["commit"], str) and COMMIT.fullmatch(data["commit"])):
+            report["app_commit"] = data["commit"]
+            report[key] = "MATCH" if data["commit"] == expected else "STALE"
     return report
 
 
@@ -112,6 +122,7 @@ def summary(report):
         ("Live app marker", "app_marker"),
         ("Live app SHA", "app_commit"),
         ("Laravel public health endpoint", "api_up"),
+        ("Optional /api/health (not /api/readiness)", "api_health"),
         ("Stage enabled", "stage_switch"),
         ("Dedicated server readiness enabled", "server_ready_switch"),
         ("SSH user is dedicated FinAI account", "ssh_user_is_dedicated"),
@@ -128,7 +139,7 @@ def summary(report):
         "|---|---|",
         *[f"| {label} | {report[key]} |" for label, key in labels],
         "",
-        "Status YES denotes only the presence of the named GitHub variable, "
+        "Status YES denotes only the expected value of the named GitHub variable, "
         "not a validation of filesystem ownership, key permissions, backup "
         "restore, release integrity on the server, or the actual docroot mapping.",
         "A public API health response is only an unauthenticated reachability signal.",

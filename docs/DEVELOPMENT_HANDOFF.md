@@ -1,6 +1,10 @@
 # FinAI persistent development handoff
 Updated: 2026-12-23
 
+## Cycle II · Work · #411 / #427
+
+[Navodila](CYCLE_II.md). Kandidat 0.1.17, serijska vračila, več avansov, OCR in diagnostika. QA v teku. Formalno 9/20. Brez namestitve.
+
 ## SP06 · #411 in #427 · preverjeni izdaji
 
 [Skupni paket in kontrolne vsote](SP06_QA.md). #461 Windows 0.1.16 je opravil 6/6 preverjanj, #462 splet in teren 11/11. Pri Windows je napis 0114_TO_0115 v dnevniku zastarel. Pogoj preverja dejanski različici 0.1.15 in 0.1.16 ter SHA256 izvornega programa. #462 je posodobil tri odvisnosti, revizija Composer brez opozoril. Mešane enote so podprte na ponudbi, naročilu, dobavnici, dokazilu in PDF. Finančni prenos m² in samodejno knjiženje sta izključena. Fizična naprava, serijska vračila in neodvisni prevzem ostajajo odprti. Formalno 9/20.

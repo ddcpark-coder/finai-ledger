@@ -23,3 +23,16 @@ test("reject malformed and blank scans, tolerate one stray pixel",()=>{
  rows[0]="1"+rows[0].slice(1);
  assert.equal(readQuantity(rows),5);
 });
+
+import {reviewedQuantity} from "../app/documents/demoQuantityReview.mjs";
+test("review converts area exactly and cannot change signed quantities",()=>{
+ const proposal=proposeQuantities(1);
+ assert.equal(reviewedQuantity("0,0123","m²","m²"),reviewedQuantity("123","cm²","m²"));
+ for(const input of ["1.00001","-1","1e4","",0])assert.throws(()=>reviewedQuantity(input,"m²","m²"));
+ assert.throws(()=>reviewedQuantity("1.2","kos","kos"));
+ assert.throws(()=>reviewedQuantity("1","kos","m²"));
+ proposal.quantities[1]=reviewedQuantity("49999","cm²","m²");
+ assert.throws(()=>approveQuantities(proposal,1,true));
+ proposal.quantities[1]=reviewedQuantity("50000","cm²","m²");
+ assert.equal(approveQuantities(proposal,1,true).reviewed,true);
+});

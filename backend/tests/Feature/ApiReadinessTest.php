@@ -9,6 +9,13 @@ use Tests\TestCase;
  */
 final class ApiReadinessTest extends TestCase
 {
+    public function test_health_is_only_liveness_even_when_database_probe_is_disabled(): void
+    {
+        config(['finai.api_readiness_enabled' => false]);
+        $result = $this->getJson('/api/health')->assertOk()->assertExactJson(['status' => 'ok']);
+        $this->assertStringContainsString('no-store', (string) $result->headers->get('Cache-Control'));
+    }
+
     public function test_readiness_is_disabled_by_default_and_no_details_are_exposed(): void
     {
         config(['finai.api_readiness_enabled' => false]);

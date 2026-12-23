@@ -595,7 +595,7 @@ internal sealed class SyntheticOrdersDialog : Form
             var cents=new NumericUpDown {Width=170,Minimum=1,Maximum=4000000000m,Value=1};
             var entry=new FlowLayoutPanel {AutoSize=true};
             var operation=new ComboBox {Width=265,DropDownStyle=ComboBoxStyle.DropDownList};
-            operation.Items.AddRange(["Osnovni korak","Prejmi avans","Porabi avans","Vrni avans","Dobropis","Storno računa","Vrni preplačilo","Prevzemi vrnjeno blago"]);
+            operation.Items.AddRange(["Osnovni korak","Prejmi avans","Porabi avans (FIFO)","Vrni avans","Dobropis","Storno računa","Vrni preplačilo","Prevzemi vrnjeno blago"]);
             operation.SelectedIndex=0;
             entry.Controls.AddRange([Labeled("Postopek",operation),Labeled("Količina",count),Labeled("Znesek v centih",cents)]);
             var summary=new Label {Width=715,Height=62};
@@ -621,13 +621,13 @@ internal sealed class SyntheticOrdersDialog : Form
                     amount=(long)cents.Value;
                     bool invoice=selected?.Kind=="invoice";
                     bool valid=kind switch {
-                        "advance"=>selected?.Kind=="order"&&book.Steps.Length==1&&amount<=book.Gross(book.Quantity,selected.Rate),
+                        "advance"=>selected?.Kind=="order"&&book.AcceptsDeposit(amount,selected.Rate),
                         "apply"=>invoice&&amount<=available&&amount<=book.Advance,
-                        "release"=>selected?.Kind=="advance"&&amount<=book.Advance,
+                        "release"=>selected?.Kind=="advance"&&amount<=available,
                         "refund"=>invoice&&amount<=-available,
                         "credit"=>invoice&&units<=book.Creditable(selected!),
                         "void"=>invoice&&!book.Steps.Any(x=>x.Parent==selected!.Id),
-                        "return"=>selected?.Kind=="credit"&&units<=available&&book.Origin(selected).Serial=="-",
+                        "return"=>selected?.Kind=="credit"&&units<=available,
                         _=>false};
                     if(valid)amount=kind switch {
                         "credit"=>book.CreditAmount(selected!,units),"void"=>selected!.Amount,
@@ -635,7 +635,7 @@ internal sealed class SyntheticOrdersDialog : Form
                     apply.Enabled=valid;
                     apply.Text="Potrdi · "+operation.Text;
                     summary.Text=valid?$"{selected!.Document} · {operation.Text} · {amount/100m:N2} EUR. Samo lokalna evidenca. Dobropis ne spremeni zaloge.":
-                        "Preveri izvor, razpoložljivi znesek in količino. Vračilo blaga zahteva dobropis za LOT brez serijske številke.";
+                        "Preveri izvor, razpoložljivi znesek in količino. Vračilo blaga zahteva dobropis za izvirni LOT in serijo.";
                     return;
                 }
                 var take=(int)count.Value;

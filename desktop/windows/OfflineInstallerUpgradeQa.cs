@@ -703,6 +703,10 @@ internal static class OfflineInstallerUpgradeQa
             saleOrder with {Id=Id(),Kind=kind,Document="SYN-"+prefix+"-QA",Parent=parent,Amount=amount,Units=units};
         var deposit=store.RecordDispatch(admin,plant,Change("advance","ADV",saleOrder.Id,1830));
         store.RecordDispatch(admin,plant,Change("release","REL",deposit.Id,610));
+        var secondAdvance=store.RecordDispatch(admin,plant,Change("advance","ADV-B",saleOrder.Id,611));
+        if(!Reject(()=>store.RecordDispatch(admin,plant,Change("release","REL-X",secondAdvance.Id,612)))||
+           !Reject(()=>store.RecordDispatch(admin,plant,Change("advance","ADV-X",saleOrder.Id,27454))))return false;
+        store.RecordDispatch(admin,plant,Change("release","REL-B",deposit.Id,611));
         var shipB=Ship(phaseB,2,"B");
         var delivery=store.RecordDispatch(admin,plant,shipB);
         if(store.RecordDispatch(admin,plant,shipB)!=delivery||
@@ -734,6 +738,23 @@ internal static class OfflineInstallerUpgradeQa
         if(!Reject(()=>store.RecordDispatch(admin,plant,back with {Amount=1749})))return false;
         var returnedLot=store.RecordDispatch(admin,plant,back);
         if(store.RecordDispatch(admin,plant,back)!=returnedLot)return false;
+        var serialCompany=store.CreateCompany(admin,"SYNTHETIC-SERIAL");
+        var sn=order.Receipt with {Reference=Id(),Quantity=1,Serial="SYN-SN-RET"};
+        store.PostValuedStock(admin,serialCompany,sn,1250);
+        string serialDraft=store.SaveSyntheticOrderDraft(admin,serialCompany,Id(),sn.Sku,1,7501);
+        EncryptedLedgerStore.SaleStep SaveSerial(EncryptedLedgerStore.SaleStep e)=>
+            store.RecordDispatch(admin,serialCompany,e with {Draft=serialDraft});
+        var so=SaveSerial(saleOrder with {Id=Id(),Parent=serialDraft,Units=1});
+        var outbound=sn with {Reference=Id(),Document="SYN-DOC-SN-OUT",From=sn.To,To="-"};
+        var sent=SaveSerial(so with {Id=outbound.Reference,Parent=so.Id,Kind="ship",Document=outbound.Document,Issue=outbound});
+        var billed=SaveSerial(Bill(sent.Id,"SN"));
+        var credited=SaveSerial(Change("credit","CN-SN",billed.Id,9151,1));
+        var incoming=Change("return","DOC-SN",credited.Id,1250,1);
+        var original=store.ReadDispatch(admin,serialCompany,serialDraft).Receipt(credited,incoming.Id,incoming.Document,1);
+        if(!Reject(()=>store.PostValuedStock(admin,serialCompany,original,1250))||
+           !Reject(()=>SaveSerial(incoming with {Issue=original with {Serial="SYN-SN-WRONG"}})))return false;
+        SaveSerial(incoming with {Issue=original});
+        if(!Reject(()=>SaveSerial(incoming with {Id=Id(),Document="SYN-DOC-AGAIN",Issue=original with {Document="SYN-DOC-AGAIN"}})))return false;
         var rounding=new EncryptedLedgerStore.DispatchBook(saleId,saleOrder.Customer,2,2,[]);
         var small=invoiceB with {Units=2,Amount=5};
         if(rounding.CreditAmount(small,1)!=3||rounding.CreditAmount(small,2)!=5)return false;
@@ -771,7 +792,10 @@ internal static class OfflineInstallerUpgradeQa
         var recovered=restored.Authenticate(login,phrase);
         var recoveredAdmin=restored.Authenticate(Admin,Password);
         return recovered is not null && recoveredAdmin is not null && restored.VerifyRecoveryIntegrity() &&
-           Verify(restored,recovered)&&VerifyGroup(restored,recoveredAdmin)&&VerifyPlant(restored,recoveredAdmin)&&restored.ReadClosedThrough(recoveredAdmin,other)==month&&
+           Verify(restored,recovered)&&VerifyGroup(restored,recoveredAdmin)&&VerifyPlant(restored,recoveredAdmin)&&
+           restored.ReadDispatch(recoveredAdmin,serialCompany,serialDraft).Outstanding==0&&
+           restored.ReadValuedStock(recoveredAdmin,serialCompany).Balances.Single() is {ValueCents:1250,Stock.Serial:"SYN-SN-RET"}&&
+           restored.ReadTrialBalance(recoveredAdmin,serialCompany).Balanced&&restored.ReadClosedThrough(recoveredAdmin,other)==month&&
            restored.ReadPurchases(recoveredAdmin,other).Single(x=>x.Order.Id==open.Id).Outstanding==15250;
     }
 

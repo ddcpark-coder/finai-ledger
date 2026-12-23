@@ -52,3 +52,18 @@ export function quantityPixels(rgba){
  if(hi-lo<100)throw new Error("Premalo kontrasta za prepoznavo.");
  return Array.from({length:24},(_,y)=>gray.slice(y*48,y*48+48).map(x=>x<(lo+hi)/2?"1":"0").join(""));
 }
+
+// Compare in integer square centimetres. The signed document remains immutable.
+export function reviewedQuantity(input,unit,target){
+ const value=String(input);
+ if(unit==="kos"&&target==="kos"&&/^[1-9]\d{0,2}$/.test(value))return Number(value);
+ if(target==="m²"){
+  if(unit==="cm²"&&/^[1-9]\d{0,6}$/.test(value))return Number(value)/10000;
+  if(unit==="m²"&&/^(0|[1-9]\d{0,2})([.,]\d{1,4})?$/.test(value)){
+   const [whole,part=""]=value.split(/[.,]/);
+   const area=Number(whole)*10000+Number(part.padEnd(4,"0"));
+   if(area>0)return area/10000;
+  }
+ }
+ throw new Error("Preveri enoto in pozitivno količino. Pri m² so dovoljena največ štiri decimalna mesta.");
+}
