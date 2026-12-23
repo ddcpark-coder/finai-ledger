@@ -218,6 +218,7 @@ final class SyntheticReceiptSyncTest extends TestCase
                     ?:DB::table('permissions')->insertGetId(['key'=>$permission,'name'=>'QA '.$permission]);
                 DB::table('permission_role')->insert(['role_id'=>$checkerRole,'permission_id'=>$pid]);
             }
+            $this->flushSession();
             $this->actingAs($checker,'web')->withSession(['active_company_id'=>$c]);
             $this->getJson($journalUrl)->assertStatus(409);
             $year=DB::table('fiscal_years')->insertGetId(['company_id'=>$c,'year'=>2026,'status'=>'open',
@@ -247,6 +248,7 @@ final class SyntheticReceiptSyncTest extends TestCase
             $this->assertDatabaseHas('journal_entries',['journal_id'=>$jid,'line_no'=>2,'credit'=>11]);
             $this->assertDatabaseHas('journal_entries',['journal_id'=>$jid,'line_no'=>3,'credit'=>2.42]);
             $this->assertDatabaseHas('audit_logs',['event_type'=>'synthetic_receipt.invoice_posted','actor_user_id'=>$checker->id]);
+            $this->flushSession();
             $this->actingAs($user,'web')->withSession(['active_company_id'=>$c]);
         }
         $this->postJson($uri,$this->payload($c,$doc,1,'1069a8cb-93c6-4a6f-8a8c-5fb138f7a802'))->assertOk();
