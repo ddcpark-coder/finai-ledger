@@ -585,7 +585,7 @@ internal sealed class SyntheticOrdersDialog : Form
             foreach(var e in book.Steps)
             {
                 var source=book.Steps.FirstOrDefault(x=>x.Id==e.Parent)?.Document??"osnutek";
-                string open=e.Kind is "invoice" or "advance"?$"odprto {book.Remaining(e)/100m:N2} EUR":e.Kind=="pay"?"":$"preostanek {book.Remaining(e)} kos";
+                string open=e.Kind is "invoice" or "advance"?$"odprto {book.Remaining(e)/100m:N2} EUR":e.Kind=="bank"?"usklajeno":e.Kind=="pay"?"":$"preostanek {book.Remaining(e)} kos";
                 history.Items.Add($"{source} → {e.Document} · {e.Units} kos · {e.Amount/100m:N2} EUR · {open} · {e.Issue?.Lot} {e.Issue?.Serial}");
             }
             var lotsList=new ComboBox {Width=650,DropDownStyle=ComboBoxStyle.DropDownList,AccessibleName="Prosti LOT in serija"};
@@ -595,7 +595,11 @@ internal sealed class SyntheticOrdersDialog : Form
             var cents=new NumericUpDown {Width=170,Minimum=1,Maximum=4000000000m,Value=1};
             var entry=new FlowLayoutPanel {AutoSize=true};
             var operation=new ComboBox {Width=265,DropDownStyle=ComboBoxStyle.DropDownList};
-            operation.Items.AddRange(["Osnovni korak","Prejmi avans","Porabi avans","Vrni avans","Dobropis","Storno računa","Vrni preplačilo","Prevzemi vrnjeno blago"]);
+            operation.Items.AddRange(["Osnovni korak","Prejmi avans","Porabi avans (FIFO)","Vrni avans","Dobropis","Storno računa","Vrni preplačilo","Prevzemi vrnjeno blago","Uskladi priliv","Uskladi odliv"]);
+            var bankLine=new NumericUpDown {Width=165,Minimum=1,Maximum=999999999999m,Value=1};
+            var bankField=Labeled("ID vrstice izpiska QA",bankLine);
+            bankField.Visible=false;
+            header.Controls.Add(bankField);
             operation.SelectedIndex=0;
             entry.Controls.AddRange([Labeled("Postopek",operation),Labeled("Količina",count),Labeled("Znesek v centih",cents)]);
             var summary=new Label {Width=715,Height=62};
@@ -611,31 +615,39 @@ internal sealed class SyntheticOrdersDialog : Form
                 selected=history.SelectedIndex<0?null:book.Steps[history.SelectedIndex];
                 kind=selected?.Kind switch {null=>"order","order"=>"ship","ship"=>"invoice","invoice"=>"pay",_=>""};
                 long available=selected==null?book.Quantity:book.Remaining(selected);
+                bankField.Visible=operation.SelectedIndex is 8 or 9;
                 if(operation.SelectedIndex>0)
                 {
-                    kind=operation.SelectedIndex switch {1=>"advance",2=>"apply",3=>"release",4=>"credit",5=>"void",6=>"refund",_=>"return"};
+                    kind=operation.SelectedIndex switch {1=>"advance",2=>"apply",3=>"release",4=>"credit",5=>"void",6=>"refund",7=>"return",_=>"bank"};
                     count.Enabled=kind is "credit" or "return";
-                    cents.Enabled=kind is "advance" or "apply" or "release" or "refund";
+                    cents.Enabled=kind is "advance" or "apply" or "release" or "refund" or "bank";
                     lotsList.Enabled=false;
                     int units=(int)count.Value;
                     amount=(long)cents.Value;
                     bool invoice=selected?.Kind=="invoice";
                     bool valid=kind switch {
-                        "advance"=>selected?.Kind=="order"&&book.Steps.Length==1&&amount<=book.Gross(book.Quantity,selected.Rate),
+                        "bank"=>selected!=null&&book.CanMatch(selected,amount,operation.SelectedIndex==8),
+                        "advance"=>selected?.Kind=="order"&&book.AcceptsDeposit(amount,selected.Rate),
                         "apply"=>invoice&&amount<=available&&amount<=book.Advance,
-                        "release"=>selected?.Kind=="advance"&&amount<=book.Advance,
+                        "release"=>selected?.Kind=="advance"&&amount<=available,
                         "refund"=>invoice&&amount<=-available,
                         "credit"=>invoice&&units<=book.Creditable(selected!),
                         "void"=>invoice&&!book.Steps.Any(x=>x.Parent==selected!.Id),
-                        "return"=>selected?.Kind=="credit"&&units<=available&&book.Origin(selected).Serial=="-",
+                        "return"=>selected?.Kind=="credit"&&units<=available,
                         _=>false};
                     if(valid)amount=kind switch {
                         "credit"=>book.CreditAmount(selected!,units),"void"=>selected!.Amount,
                         "return"=>checked(units*valued.Moves.Single(x=>x.Move==book.Origin(selected!)).UnitCents),_=>amount};
                     apply.Enabled=valid;
                     apply.Text="Potrdi · "+operation.Text;
+                    if(kind=="bank")
+                    {
+                        summary.Text=valid?$"{selected!.Document} · {amount/100m:N2} EUR. Povezava z izpiskom QA brez ponovnega knjiženja.":
+                            "Izberi še neusklajeno plačilo ali avans za priliv, vračilo za odliv. Vpiši točen znesek in enolični ID vrstice izpiska.";
+                        return;
+                    }
                     summary.Text=valid?$"{selected!.Document} · {operation.Text} · {amount/100m:N2} EUR. Samo lokalna evidenca. Dobropis ne spremeni zaloge.":
-                        "Preveri izvor, razpoložljivi znesek in količino. Vračilo blaga zahteva dobropis za LOT brez serijske številke.";
+                        "Preveri izvor, razpoložljivi znesek in količino. Vračilo blaga zahteva dobropis za izvirni LOT in serijo.";
                     return;
                 }
                 var take=(int)count.Value;
@@ -661,10 +673,10 @@ internal sealed class SyntheticOrdersDialog : Form
             if(ShowProtectedDialog(box)!=DialogResult.OK)return;
             Check();
             var key=Guid.NewGuid();
-            var prefix=kind switch {"order"=>"SYN-SO-","ship"=>"SYN-DOC-","invoice"=>"SYN-INV-","pay"=>"SYN-PAY-",
+            var prefix=kind switch {"bank"=>"SYN-BANK-","order"=>"SYN-SO-","ship"=>"SYN-DOC-","invoice"=>"SYN-INV-","pay"=>"SYN-PAY-",
                 "credit"=>"SYN-CN-","void"=>"SYN-VOID-","refund"=>"SYN-REF-","return"=>"SYN-DOC-",
                 "advance"=>"SYN-ADV-","apply"=>"SYN-USE-","release"=>"SYN-REL-",_=>throw new InvalidOperationException()};
-            var number=prefix+key.ToString("N").ToUpperInvariant();
+            var number=prefix+(kind=="bank"?((long)bankLine.Value).ToString("D12",System.Globalization.CultureInfo.InvariantCulture):key.ToString("N").ToUpperInvariant());
             int qty=kind switch {"order"=>book.Quantity,"void"=>selected!.Units,
                 "ship" or "invoice" or "credit" or "return"=>(int)count.Value,_=>0};
             EncryptedLedgerStore.StockMove? issue=null;

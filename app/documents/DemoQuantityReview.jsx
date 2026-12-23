@@ -2,13 +2,14 @@
 import {useState,useRef,useEffect} from "react";
 import {deliverySample} from "./demoDeliveryProof.mjs";
 import {scans} from "./demoQuantityScans.mjs";
-import {proposeQuantities,approveQuantities,readQuantity,quantityPixels} from "./demoQuantityReview.mjs";
+import {proposeQuantities,approveQuantities,readQuantity,quantityPixels,reviewedQuantity} from "./demoQuantityReview.mjs";
 
 export default function DemoQuantityReview({companyId,onReview=()=>{},busy=false}){
  const [proposal,setProposal]=useState(null);
  const [message,setMessage]=useState("");
  const doc=deliverySample(companyId);
  const [images,setImages]=useState(()=>scans[companyId]);
+ const [entries,setEntries]=useState([]);
  const [failed,setFailed]=useState(null);
  const [capturing,setCapturing]=useState(false);
  const mounted=useRef(false);
@@ -28,18 +29,21 @@ export default function DemoQuantityReview({companyId,onReview=()=>{},busy=false
    const ctx=canvas.getContext("2d");ctx.drawImage(bitmap,0,0,48,24);
    const rows=quantityPixels(ctx.getImageData(0,0,48,24).data);
    const qty=readQuantity(rows);
-   if(qty!==doc.lines[index].quantity)throw new Error("Količina odstopa od dobavnice. Slika ni sprejeta.");
+   const differs=qty!==doc.lines[index].quantity;
    setFailed(null);setImages(old=>old.map((v,i)=>i===index?rows:v));
-   setMessage("Slika preverjena. Ponovno preberi in potrdi vse količine.");
+   setMessage(differs?"Odstopanje od dobavnice. Preglej izvirnik in popravi samo napako prepoznave.":"Slika preverjena. Ponovno preberi in potrdi vse količine.");
   }catch(error){if(mounted.current){setFailed(index);setMessage("Zajem zavrnjen. "+error.message)}}
   finally{bitmap?.close();if(mounted.current)setCapturing(false)}
  }
  function review(approve){
   try{
-   const next=approve?approveQuantities(proposal,companyId,true):{...proposeQuantities(companyId),quantities:images.map(readQuantity)};
+   const next=approve?approveQuantities({...proposal,quantities:entries.map((entry,i)=>
+     reviewedQuantity(entry.value,entry.unit,doc.lines[i].unit))},companyId,true)
+     :{...proposeQuantities(companyId),quantities:images.map(readQuantity)};
+   if(!approve)setEntries(next.quantities.map((value,i)=>({value:String(value),unit:doc.lines[i].unit})));
    setProposal(next);onReview(approve?next:null);
    setMessage(approve?"Količine potrjene za ta pogled. Brez knjiženja.":"Primerjaj vsako sliko s predlogom in dobavnico.");
-  }catch(error){clear();setMessage(error.message)}
+  }catch(error){onReview(null);setMessage(error.message)}
  }
  return <details>
   <summary>Preveri količine s prepoznavo številk (OCR)</summary>
@@ -54,6 +58,15 @@ export default function DemoQuantityReview({companyId,onReview=()=>{},busy=false
     <input type="file" accept="image/png,image/jpeg,image/webp" capture="environment" disabled={busy||capturing||(failed!==null&&failed!==index)}
      onChange={event=>{const file=event.target.files?.[0];event.target.value="";capture(file,index)}}/>
    </label>
+   {proposal&&!proposal.reviewed&&<><label>Preverjena količina {index+1}
+    <input inputMode="decimal" maxLength={8} disabled={busy||capturing} value={entries[index].value}
+     onChange={e=>setEntries(entries.map((v,i)=>i===index?{...v,value:e.target.value}:v))}/>
+    </label>
+    {doc.lines[index].unit==="m²"&&<select aria-label={"Enota za pregled "+(index+1)}
+      disabled={busy||capturing} value={entries[index].unit}
+      onChange={e=>setEntries(entries.map((v,i)=>i===index?{value:"",unit:e.target.value}:v))}>
+      <option>m²</option><option>cm²</option></select>}
+   </>}
    {proposal&&<span>{proposal.reviewed?"Potrjeno":"Predlog"} · {proposal.quantities[index]} {doc.lines[index].unit}</span>}
   </div>)}
   <p role="status">{message}</p>

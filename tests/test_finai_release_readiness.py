@@ -60,7 +60,7 @@ class PublicReadinessTests(unittest.TestCase):
         self.assertEqual(report["api_up"], "HTTP_404")
         self.assertEqual(report["stage_switch"], "NO")
         self.assertEqual(report["server_ready_switch"], "NO")
-        self.assertEqual(observed, [web.APP_MARKER_URL, web.API_HEALTH_URL])
+        self.assertEqual(observed, [web.APP_MARKER_URL, web.API_HEALTH_URL, web.API_ROUTE_URL])
 
     def test_redirect_and_invalid_data_are_not_accepted_as_live_release(self):
         for blob in (
@@ -72,19 +72,35 @@ class PublicReadinessTests(unittest.TestCase):
             result = web.interpret(COMMIT, {}, fetch=lambda u: (200, blob))
             self.assertEqual(result["app_marker"], "INVALID")
         report = web.interpret(COMMIT, {}, fetch=lambda u: (302, b""))
-        self.assertEqual(report["app_marker"], "HTTP_302")
-        self.assertEqual(report["api_up"], "HTTP_302")
+        self.assertEqual(report["app_marker"], "REDIRECT_302")
+        self.assertEqual(report["api_up"], "REDIRECT_302")
         with self.assertRaises(ValueError):
             web.retrieve("https://other.example.test")
         with self.assertRaises(ValueError):
             web.interpret("bad", {}, fetch=lambda _: (200, b""))
 
+    def test_diagnostics_and_case_do_not_change_permissions(self):
+        for error, label in [(web.socket.gaierror(), "DNS_ERROR"), (web.ssl.SSLError(), "TLS_ERROR"),
+                             (ConnectionRefusedError(), "CONNECTION_REFUSED")]:
+            def fail(url):
+                raise web.urllib.error.URLError(error)
+            r = web.interpret(COMMIT, {"FINAI_AUTO_PUBLISH_ENABLED": "TRUE",
+                                       "FINAI_DEPLOY_SSH_USER": "EINTEG86"}, fail)
+            self.assertEqual([r[k] for k in ("app_marker", "api_up", "api_health")], [label]*3)
+            self.assertEqual(r["auto_publish_switch"], "YES")
+            self.assertEqual(r["ssh_user_is_dedicated"], "NO")
+            self.assertEqual(r["deploy_authorized"], "NO")
+        for code, result in [(401, "HTTP_401"), (403, "HTTP_403"), (200, "INVALID")]:
+            r = web.interpret(COMMIT, {}, lambda _: (code, b"<html>Login</html>"))
+            self.assertEqual(r["api_health"], result)
+            self.assertEqual(r["api_up"], result)
+
     def test_timeout_stays_non_authorizing(self):
         def fail(_url):
             raise TimeoutError("read-only endpoint unreachable")
         report = web.interpret(COMMIT, {}, fetch=fail)
-        self.assertEqual(report["app_marker"], "UNREACHABLE")
-        self.assertEqual(report["api_up"], "UNREACHABLE")
+        self.assertEqual(report["app_marker"], "TIMEOUT")
+        self.assertEqual(report["api_up"], "TIMEOUT")
         self.assertEqual(report["deploy_authorized"], "NO")
 
 

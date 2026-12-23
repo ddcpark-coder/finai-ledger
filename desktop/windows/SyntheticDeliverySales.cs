@@ -17,8 +17,35 @@ internal sealed partial class EncryptedLedgerStore
         public StockMove Receipt(SaleStep note,string id,string doc,int units)
         {
             var move=Origin(note);
-            return move with {From="-",To=move.From,Reference=AdvanceKey(id,true),Document=doc,Quantity=units};
+            return move with {From="-",To=move.From,Reference=ReturnKey(move,id),Document=doc,Quantity=units};
         }
+        // Each advance retains its own rounded tax basis. Apply oldest first.
+        public Dictionary<string,long> Deposits()
+        {
+            var amounts=new Dictionary<string,long>();
+            foreach(var step in Steps)
+            {
+                if(step.Kind=="advance")amounts.Add(step.Id,step.Amount);
+                if(step.Kind=="release")amounts[step.Parent]-=step.Amount;
+                if(step.Kind=="apply")
+                {
+                    long due=step.Amount;
+                    foreach(var payment in amounts.Keys.ToArray())
+                    {
+                        long used=Math.Min(due,amounts[payment]);
+                        amounts[payment]-=used;
+                        due-=used;
+                        if(due==0)break;
+                    }
+                    if(due!=0)throw new InvalidDataException("Neusklajen avans.");
+                }
+            }
+            return amounts;
+        }
+        public bool AcceptsDeposit(long amount,int rate)=>amount>0&&Shipped==0&&amount<=Gross(Quantity,rate)-Advance;
+        public bool CanMatch(SaleStep source,long amount,bool incoming)=>
+            (incoming?source.Kind is "pay" or "advance":source.Kind is "refund" or "release")&&
+            amount==source.Amount&&!Steps.Any(x=>x.Kind=="bank"&&x.Parent==source.Id);
         public long Outstanding=>Steps.Where(s=>s.Kind=="invoice").Sum(Remaining);
         public long Advance=>Steps.Where(s=>s.Kind=="advance").Sum(s=>s.Amount)
             -Steps.Where(s=>s.Kind is "apply" or "release").Sum(s=>s.Amount);
@@ -40,7 +67,7 @@ internal sealed partial class EncryptedLedgerStore
             "ship"=>source.Units-Steps.Where(x=>x.Parent==source.Id).Sum(Counted),
             "credit"=>source.Units-Steps.Where(x=>x.Parent==source.Id).Sum(x=>x.Units),
             "invoice"=>source.Amount-Steps.Where(x=>x.Parent==source.Id).Sum(x=>x.Kind=="refund"?-x.Amount:x.Amount),
-            "advance"=>Advance,
+            "advance"=>Deposits()[source.Id],
             _=>0};
         public StockMove Origin(SaleStep note)
         {
@@ -49,13 +76,16 @@ internal sealed partial class EncryptedLedgerStore
         }
     }
 
+    private static string ReturnKey(StockMove outbound,string noteId)=>
+        AdvanceKey(outbound.Serial=="-"?noteId:outbound.Reference,true);
+
     private static IReadOnlyList<Line> AdjustSale(DispatchBook book,SaleStep e,SaleStep parent,long left)
     {
         if(e.Kind=="return"&&parent.Kind=="credit"&&e.Units>0&&e.Units<=left&&e.Issue is {} receipt)
         {
             var outbound=book.Origin(parent);
             ValidateStockMove(receipt);
-            if(outbound.Serial=="-"&&receipt==(outbound with {From="-",To=outbound.From,Reference=AdvanceKey(e.Id,true),
+            if(receipt==(outbound with {From="-",To=outbound.From,Reference=ReturnKey(outbound,e.Id),
                 Document=e.Document,Quantity=e.Units})&&e.Amount>0)
                 return [new("9192",e.Amount,0),new("9193",0,e.Amount)];
         }
@@ -74,14 +104,29 @@ internal sealed partial class EncryptedLedgerStore
         {
             if(e.Kind=="refund"&&parent.Kind=="invoice"&&e.Amount<=-left&&StockToken(e.Document,"SYN-REF-"))
                 return [new("9104",e.Amount,0),new("9108",0,e.Amount)];
-            bool receive=e.Kind=="advance"&&parent.Kind=="order"&&book.Steps.Length==1&&
-                e.Amount<=book.Gross(book.Quantity,e.Rate)&&StockToken(e.Document,"SYN-ADV-");
+            bool receive=e.Kind=="advance"&&parent.Kind=="order"&&book.AcceptsDeposit(e.Amount,e.Rate)&&StockToken(e.Document,"SYN-ADV-");
             bool apply=e.Kind=="apply"&&parent.Kind=="invoice"&&e.Amount<=left&&StockToken(e.Document,"SYN-USE-");
-            bool release=e.Kind=="release"&&parent.Kind=="advance"&&StockToken(e.Document,"SYN-REL-");
+            bool release=e.Kind=="release"&&parent.Kind=="advance"&&e.Amount<=left&&StockToken(e.Document,"SYN-REL-");
             if(receive||((apply||release)&&e.Amount<=book.Advance))
             {
                 long Net(long gross)=>checked((gross*10000+(10000+e.Rate)/2)/(10000+e.Rate));
-                long net=receive?Net(e.Amount):Net(book.Advance)-Net(book.Advance-e.Amount);
+                long net=Net(e.Amount);
+                if(release)net=Net(left)-Net(left-e.Amount);
+                if(apply)
+                {
+                    var balances=book.Deposits();
+                    long due=e.Amount;
+                    net=0;
+                    foreach(var payment in book.Steps.Where(x=>x.Kind=="advance"))
+                    {
+                        long balance=balances[payment.Id];
+                        long used=Math.Min(balance,due);
+                        net+=Net(balance)-Net(balance-used);
+                        due-=used;
+                        if(due==0)break;
+                    }
+                    if(due!=0)throw new InvalidOperationException("Neusklajena poraba avansa.");
+                }
                 long vat=e.Amount-net;
                 var lines=new List<Line>{receive?new("9108",e.Amount,0):new(apply?"9104":"9108",0,e.Amount)};
                 if(net>0)lines.Add(receive?new("9109",0,net):new("9109",net,0));
@@ -114,6 +159,13 @@ internal sealed partial class EncryptedLedgerStore
             ValidateStockMove(move);
             return []; // AppendValued books the inventory issue and expense.
         }
+        // Evidence against an existing journal only. One company-wide statement line,
+        // one settlement. Never create a second cash posting from reconciliation.
+        if(e.Kind=="bank"&&e.Issue==null&&e.Journal=="-"&&e.Units==0&&
+           e.Document.StartsWith("SYN-BANK-",StringComparison.Ordinal)&&e.Document.Length==21&&
+           e.Document[9..].All(char.IsAsciiDigit)&&e.Document[9..]!="000000000000"&&
+           book.CanMatch(parent,e.Amount,parent.Kind is "pay" or "advance"))
+            return [];
         if(e.Kind=="return")return AdjustSale(book,e,parent,left);
         if(e.Issue!=null)throw new InvalidOperationException("Neveljavna dobava.");
         if(e.Kind=="invoice"&&parent.Kind=="ship"&&e.Units>0&&e.Units<=left&&StockToken(e.Document,"SYN-INV-"))
@@ -213,7 +265,7 @@ internal sealed partial class EncryptedLedgerStore
                 var unit=Production(db,tx,company).Stock.First(x=>Key(x.Move)==Key(move)).UnitCents;
                 CheckPurchaseReceiptReservation(db,company,move,unit,tx);
                 if(e.Kind=="return"&&checked(unit*e.Units)!=e.Amount)throw new InvalidOperationException("Napačna vrednost LOT.");
-                e=e with {Journal=AppendValued(db,tx,session,company,move,unit,now).Journal};
+                e=e with {Journal=AppendValued(db,tx,session,company,move,unit,now,salesReturn:e.Kind=="return").Journal};
             }
             if(lines.Count>0)
             {

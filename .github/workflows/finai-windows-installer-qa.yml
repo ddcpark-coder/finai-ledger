@@ -109,17 +109,17 @@ jobs:
           }
           $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash
           Write-Output "FINAI_UNSIGNED_SYNTHETIC_INSTALLER_SHA256=$hash"
-          "$hash  $($installer.Name)" | Set-Content dist/installer/finai-0.1.16.sha256 -Encoding ascii
+          "$hash  $($installer.Name)" | Set-Content dist/installer/finai-0.1.17.sha256 -Encoding ascii
           Write-Output 'FINAI_WINDOWS_OFFLINE_QA_INSTALLER=PASS'
 
-      - name: Retrieve exact previous 0.1.15 QA installer
+      - name: Retrieve exact previous 0.1.16 QA installer
         id: previous-artifact
         uses: actions/download-artifact@v4
         continue-on-error: true
         with:
           github-token: ${{ github.token }}
-          run-id: 50759173530
-          name: finai-0.1.15-win-x64-offline-qa-unsigned
+          run-id: 51308233203
+          name: finai-0.1.16-win-x64-offline-qa-unsigned
           path: previous-artifact
 
       # Artifact retention is seven days. Rebuild the pinned prior source if
@@ -127,11 +127,11 @@ jobs:
       - uses: actions/checkout@v4
         if: steps.previous-artifact.outcome != 'success'
         with:
-          ref: 43b744f427c3404d7bc02cc934e3e600ef789ce8
+          ref: 3a4c3feb3fbcbaee905c32ffd79e3318f54101da
           path: previous-source
           persist-credentials: false
 
-      - name: Rebuild pinned 0.1.15 baseline only if old artifact unavailable
+      - name: Rebuild pinned 0.1.16 baseline only if old artifact unavailable
         if: steps.previous-artifact.outcome != 'success'
         shell: pwsh
         run: |
@@ -157,7 +157,7 @@ jobs:
             Write-Output 'FINAI_BASELINE_REBUILT_FROM_PINNED_SOURCE=PASS'
           } finally { Pop-Location }
 
-      - name: Upgrade installed 0.1.15 to 0.1.16 and verify encrypted vault and return
+      - name: Upgrade installed 0.1.16 to 0.1.17 and verify encrypted vault and return
         shell: pwsh
         run: |
           if ($env:GITHUB_ACTIONS -ne 'true' -or $env:CI -ne 'true' -or
@@ -170,7 +170,7 @@ jobs:
           $args = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $target + '"'))
           if ('${{ steps.previous-artifact.outcome }}' -eq 'success') {
             $old = (Resolve-Path 'previous-artifact/e-integrator-desktop-offline-setup-win-x64-unsigned.exe').Path
-            if ((Get-FileHash $old -Algorithm SHA256).Hash -ne '11C6EBEDCEB283C04DF1D672171B30045B009D8381D6AD177587E722E6D0320F') { throw 'Previous installer digest mismatch' }
+            if ((Get-FileHash $old -Algorithm SHA256).Hash -ne '582668AC0E6FE393E57FB730B810705838B2558A6996783A67AFEDD4D8F6BA17') { throw 'Previous installer digest mismatch' }
             Write-Output 'FINAI_PREVIOUS_EXACT_ARTIFACT=PASS'
           } else {
             $old = (Resolve-Path 'previous-source/dist/installer/e-integrator-desktop-offline-setup-win-x64-unsigned.exe').Path
@@ -183,15 +183,15 @@ jobs:
             throw 'Installed offline Windows app is incomplete'
           }
           $oldVersion = (Get-Item $installedExe).VersionInfo.FileVersion
-          if ($oldVersion -ne '0.1.15.0') { throw "Expected prior executable 0.1.15.0, got $oldVersion" }
+          if ($oldVersion -ne '0.1.16.0') { throw "Expected prior executable 0.1.16.0, got $oldVersion" }
           $oldExeHash = (Get-FileHash $installedExe -Algorithm SHA256).Hash
           $seed = Start-Process -FilePath $installedExe -ArgumentList '--qa-installer-seed' -Wait -PassThru
           if ($seed.ExitCode -ne 0) { throw "Synthetic encrypted upgrade fixture creation failed (category $($seed.ExitCode))" }
           $second = Start-Process -FilePath $installer -ArgumentList $args -Wait -PassThru
           if ($second.ExitCode -ne 0) { throw "Offline reinstall failed $($second.ExitCode)" }
           $newVersion = (Get-Item $installedExe).VersionInfo.FileVersion
-          if ($newVersion -ne '0.1.16.0' -or (Get-FileHash $installedExe -Algorithm SHA256).Hash -eq $oldExeHash) {
-            throw 'Upgrade did not replace previous executable with 0.1.16'
+          if ($newVersion -ne '0.1.17.0' -or (Get-FileHash $installedExe -Algorithm SHA256).Hash -eq $oldExeHash) {
+            throw 'Upgrade did not replace previous executable with 0.1.17'
           }
           $startup = Start-Process -FilePath $installedExe -ArgumentList '--qa-desktop-startup' -Wait -PassThru
           if ($startup.ExitCode -ne 0) { throw "Installed graphical startup QA failed ($($startup.ExitCode))" }
@@ -202,7 +202,7 @@ jobs:
           }
           Write-Output 'FINAI_PHASE_RESERVATION_WIP_RESTORE=PASS'
           Write-Output 'FINAI_PARTIAL_DISPATCH_INVOICE_RESTORE=PASS'
-          Write-Output 'FINAI_WINDOWS_VERSION_UPGRADE_0114_TO_0115=PASS'
+          Write-Output 'FINAI_WINDOWS_VERSION_UPGRADE_0116_TO_0117=PASS'
           Write-Output 'FINAI_WINDOWS_PAID_RETURN_AND_PORTABLE_RESTORE=PASS'
           Write-Output 'FINAI_WINDOWS_CREDIT_INVOICE_SETTLEMENT_RESTORE=PASS'
           Write-Output 'FINAI_WINDOWS_PARTIAL_CREDIT_AND_PERIOD_CLOSE_RESTORE=PASS'
@@ -219,9 +219,9 @@ jobs:
       - name: Store unsigned QA installer for internal review only
         uses: actions/upload-artifact@v4
         with:
-          name: finai-0.1.16-win-x64-offline-qa-unsigned
+          name: finai-0.1.17-win-x64-offline-qa-unsigned
           path: |
             dist/installer/e-integrator-desktop-offline-setup-win-x64-unsigned.exe
-            dist/installer/finai-0.1.16.sha256
+            dist/installer/finai-0.1.17.sha256
           retention-days: 7
           if-no-files-found: error

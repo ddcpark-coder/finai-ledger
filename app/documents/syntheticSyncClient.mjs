@@ -160,3 +160,13 @@ export function planSyntheticUpload({remoteVersion,ackVersion,localEnvelope,remo
   return {state:"already-synced",remoteVersion};
  return {state:"ready",expectedVersion:remoteVersion};
 }
+
+// Preview only. Removing an entitlement must also remove transitive dependents.
+export function retainLicensedModules(state,chosen){
+ let kept=chosen.filter(id=>state.licensed.includes(id));
+ while(true){
+  const next=kept.filter(id=>state.requires[id]?.every(dep=>kept.includes(dep)));
+  if(next.length===kept.length)return next;
+  kept=next;
+ }
+}

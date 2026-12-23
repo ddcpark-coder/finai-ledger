@@ -17,6 +17,11 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
+// Process liveness only. No DB assertion, version, environment or tenant data.
+Route::get('/health', static fn (): JsonResponse => response()
+    ->json(['status' => 'ok'])->header('Cache-Control', 'no-store'))
+    ->middleware('throttle:30,1');
+
 // Opt-in, limited, DB-only infrastructure probe; no identity or business data.
 Route::get('/readiness', ApiReadinessController::class)->middleware('throttle:30,1');
 

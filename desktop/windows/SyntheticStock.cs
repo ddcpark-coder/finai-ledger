@@ -44,19 +44,25 @@ internal sealed partial class EncryptedLedgerStore
         return m;
     }
 
-    private static StockSnapshot ReplayStock(IEnumerable<StockMove> history)
+    private static StockSnapshot ReplayStock(IEnumerable<StockMove> history,bool valued=false)
     {
         var balances=new Dictionary<StockKey,long>();
         var moves=new List<StockMove>();
         var references=new HashSet<string>(StringComparer.Ordinal);
         // Serial numbers remain reserved for the life of this synthetic ledger.
-        var serials=new HashSet<string>(StringComparer.Ordinal);
+        var serials=new Dictionary<string,StockMove>(StringComparer.Ordinal);
         foreach(var m in history)
         {
             ValidateStockMove(m);
             if(!references.Add(m.Reference))throw new InvalidOperationException("Duplicate stock reference");
-            if(m.From=="-" && m.Serial!="-" && !serials.Add(m.Serial))
-                throw new InvalidOperationException("Serial already received");
+            if(m.Serial!="-")
+            {
+                if(m.From=="-" && serials.TryGetValue(m.Serial,out var last) &&
+                    (!valued||last.To!="-"||Key(last)!=Key(m)||last.From!=m.To||
+                     m.Reference!=ReturnKey(last,last.Reference)))
+                    throw new InvalidOperationException("Serial already received");
+                serials[m.Serial]=m;
+            }
             if(m.From!="-")
             {
                 var source=new StockKey(m.Sku,m.Lot,m.Serial,m.From);

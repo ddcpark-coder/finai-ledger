@@ -696,5 +696,15 @@
       "formal_acceptance": "not_inferred",
       "agent": "OpenAI Codex / Work"
     }
-  ]
+  ],
+  "cycle_II": {
+    "base": "fcf53465c3a715b7250a64f6fde6b4376f811f48",
+    "issues": [
+      411,
+      427
+    ],
+    "candidate": "CYCLE_II.md",
+    "status": "pending_ci",
+    "hosting": false
+  }
 }

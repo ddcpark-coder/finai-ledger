@@ -203,3 +203,11 @@ test("mixed receipt binds ordered units and requires explicit approval after sto
  assert.equal((await link(true)).posted,false);
  assert.equal(posts,1);
 });
+
+import {retainLicensedModules} from "../app/documents/syntheticSyncClient.mjs";
+test("revoked entitlement removes dependent modules from preview only",()=>{
+ const state={licensed:["B04","B05","D03"],requires:{B04:[],B11:[],B05:["B04","B11"],D03:["B05"]}};
+ const original=["D03","B05","B04","B11"];
+ assert.deepEqual(retainLicensedModules(state,original),["B04"]);
+ assert.equal(original.length,4);
+});
