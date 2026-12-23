@@ -210,6 +210,9 @@ final class SyntheticReceiptSyncTest extends TestCase
             $service->issue($c,$id,$u,$bill['snapshot']);
             $journalUrl=$uri.'/invoices/'.$id.'/journal';
             $this->getJson($journalUrl)->assertStatus(409);
+            $grant('invoices.read');
+            $grant('ledger.post');
+            $this->getJson($journalUrl)->assertForbidden();
             $checker=$this->member($a,'IndependentReviewer',false);
             $checker->forceFill(['two_factor_confirmed_at'=>now()])->save();
             $checkerRole=DB::table('company_user')->where('company_id',$c)->where('user_id',$checker->id)->value('role_id');

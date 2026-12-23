@@ -159,6 +159,9 @@ final class BuildIssuedInvoiceJournal
 
             BalanceCalculator::assertBalanced($entries);
 
+            // Bulk insert must have identical columns for receivable, revenue and VAT.
+            $entries = array_map(static fn (array $entry): array =>
+                $entry + ['cost_center_id'=>null,'tax_code_id'=>null], $entries);
             DB::table('journal_entries')->insert($entries);
 
             $entryId = DB::table('journal_entries')
