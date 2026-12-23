@@ -18,7 +18,10 @@ export function validDocument(d,companyId,deliveryId){
  return d?.companyId===companyId&&d.deliveryId===deliveryId&&positive(companyId)&&positive(deliveryId)&&positive(d.salesOrderId)&&
   typeof d.number==="string"&&/^SYN-DN-[0-9]{1,16}$/.test(d.number)&&typeof d.date==="string"&&/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(d.date)&&
   Array.isArray(d.quantities)&&d.quantities.length>=1&&d.quantities.length<=100&&d.quantities.every(q=>positive(q)&&q<=10000)&&hashOK(d.sourceFingerprint)&&
-  Object.keys(d).length===7;
+  (Object.hasOwn(d,"units")
+    ?Object.keys(d).length===8&&Array.isArray(d.units)&&d.units.length===d.quantities.length&&
+      d.units.includes("m²")&&Array.from(d.units).every(unit=>unit==="kos"||unit==="m²")
+    :Object.keys(d).length===7);
 }
 export async function verifyScreenEvidence(e,d){
  if(!validDocument(d,d?.companyId,d?.deliveryId)||!e||e.format!=="finai-synthetic-screen-mark-v1"||
@@ -27,7 +30,7 @@ export async function verifyScreenEvidence(e,d){
   !validStrokes(e.strokes)||!hashOK(e.evidenceSha256)||Object.keys(e).length!==9||
   JSON.stringify(e.document)!==JSON.stringify(d)||!globalThis.crypto?.subtle)return false;
  const {evidenceSha256,...meta}=e;
- const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(meta)));
+ const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(meta).replaceAll("²","\\u00b2")));
  return Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,"0")).join("")===evidenceSha256;
 }
 export async function buildScreenEvidencePdf(e,d){
@@ -45,7 +48,7 @@ export async function buildScreenEvidencePdf(e,d){
   text(d.number+" | Narocilo ID "+d.salesOrderId+" | "+d.date,775);
   text("Testna evidenca; ne predstavlja dejanskega prevzema.",754);
   text("Postavka / kolicina",728,12,true);
-  d.quantities.slice(i*25,(i+1)*25).forEach((q,j)=>text(String(i*25+j+1)+"  /  "+q+" kos",706-j*18));
+  d.quantities.slice(i*25,(i+1)*25).forEach((q,j)=>text(String(i*25+j+1)+"  /  "+q+" "+(d.units?.[i*25+j]??"kos"),706-j*18));
   text("Narisani testni znak (ni podpis kupca):",230,10,true);
   p.drawRectangle({x:44,y:130,width:250,height:90,borderColor:rgb(.55,.6,.65),borderWidth:1});
   for(const stroke of e.strokes)for(let k=1;k<stroke.length;k++){

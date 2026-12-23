@@ -15,7 +15,8 @@ const dateOK=v=>typeof v==="string"&&/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(v);
 const hashOK=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
 const numberOK=(v,t)=>typeof v==="string"&&v.startsWith(t.prefix)&&/^[0-9]{1,16}$/.test(v.slice(t.prefix.length));
 const statuses={synthetic_draft:"Osnutek",synthetic_released:"Testno izdano",synthetic_accepted:"Sprejem simuliran",synthetic_cancelled:"Preklican"};
-const itemOK=i=>positive(i?.quantity)&&i.quantity<=10000&&positive(i.unitCents)&&i.unitCents<=100000000&&[0,95,220].includes(i.taxPermille);
+const unitOK=i=>i?.unit===undefined||i.unit==="kos"||i.unit==="m²";
+const itemOK=i=>unitOK(i)&&positive(i?.quantity)&&i.quantity<=10000&&positive(i.unitCents)&&i.unitCents<=100000000&&[0,95,220].includes(i.taxPermille);
 const money=v=>Number(v).toLocaleString("sl-SI",{minimumFractionDigits:2,maximumFractionDigits:2})+" EUR";
 const amountOK=v=>typeof v==="string"&&/^[0-9]{1,14}\.[0-9]{2}$/.test(v);
 const emptyItem=()=>({quantity:1,unitCents:10000,taxPermille:220});
@@ -66,7 +67,7 @@ export default function CommercialPilot({companyId,permissions}){
        (d.status==="synthetic_draft"?(!hashOK(d.snapshot)||typeof d.requiresApproval!=="boolean"):
          (d.snapshot!==null||d.requiresApproval!==null))||
        !Array.isArray(d.items)||d.items.length<1||d.items.length>100||
-       (t.kind==="delivery_note"?(d.totals!==null||!d.items.every(i=>positive(i.quantity)&&i.quantity<=10000)):
+       (t.kind==="delivery_note"?(d.totals!==null||!d.items.every(i=>unitOK(i)&&positive(i.quantity)&&i.quantity<=10000)):
         (!d.items.every(itemOK)||!d.totals||!["net_amount","tax_amount","gross_amount"].every(k=>amountOK(d.totals[k])))))
       throw Error("Invalid commercial detail");
     setDetail(d);setForm(null);setProgress(null);setInvoiceProgress(null);
@@ -203,6 +204,9 @@ export default function CommercialPilot({companyId,permissions}){
         {form.items.map((item,i)=><fieldset key={i} style={{minWidth:0,border:"1px solid currentColor",margin:"8px 0",borderRadius:8}}>
           <legend>Postavka {i+1}</legend>
           {["quantity","unitCents"].map(k=><label key={k}>{k==="quantity"?"Količina":"Cena enote v centih"}<input required type="number" min={1} step={1} max={k==="quantity"?10000:100000000} value={item[k]} onChange={e=>update("items",form.items.map((x,j)=>i===j?{...x,[k]:Number(e.target.value)}:x))}/></label>)}
+          {t.kind==="quote"&&<label>Merska enota<select value={item.unit??"kos"} onChange={e=>update("items",form.items.map((x,j)=>i===j?{...x,unit:e.target.value}:x))}>
+            <option value="kos">kos</option><option value="m²">m²</option>
+          </select></label>}
           <label>Testni DDV<select value={item.taxPermille} onChange={e=>update("items",form.items.map((x,j)=>i===j?{...x,taxPermille:Number(e.target.value)}:x))}><option value={0}>0 %</option><option value={95}>9,5 %</option><option value={220}>22 %</option></select></label>
           <button type="button" disabled={busy||form.items.length===1} onClick={()=>update("items",form.items.filter((_,j)=>j!==i))}>Odstrani postavko</button>
         </fieldset>)}
@@ -217,8 +221,9 @@ export default function CommercialPilot({companyId,permissions}){
       {detail.sourceId&&<p>Izvorni dokument #{detail.sourceId}</p>}
       {detail.replacesId&&<p>Nadomešča osnutek #{detail.replacesId}</p>}
       <div style={{overflowX:"auto"}}><table><thead><tr><th>Postavka</th><th>Količina</th>{detail.totals&&<><th>Cena/enoto</th><th>Testni DDV</th></>}</tr></thead><tbody>
-        {detail.items.map((item,i)=><tr key={i}><td>{i+1}</td><td>{item.quantity}</td>{detail.totals&&<><td>{money(item.unitCents/100)}</td><td>{item.taxPermille/10} %</td></>}</tr>)}
+        {detail.items.map((item,i)=><tr key={i}><td>{i+1}</td><td>{item.quantity} {item.unit??"kos"}</td>{detail.totals&&<><td>{money(item.unitCents/100)}</td><td>{item.taxPermille/10} %</td></>}</tr>)}
       </tbody></table></div>
+      {detail.items.some(x=>x.unit==="m²")&&<p>Pregled mešanih enot omogoča povezavo dokazila. Knjiženje v kosovno zalogo in pretvorba v račun sta za m² izključena.</p>}
       {detail.totals&&<p>Neto {money(detail.totals.net_amount)} · DDV {money(detail.totals.tax_amount)} · skupaj {money(detail.totals.gross_amount)}</p>}
       {detail.status==="synthetic_draft"&&<><p>{detail.requiresApproval?(detail.approvalRecorded?"Odobritev zabeležena.":"Zahtevana notranja odobritev."):"Neposredna izdaja brez dodatne odobritve."}</p>
         {view==="write"&&t.kind==="delivery_note"&&detail.partialAllocation&&has("orders.read")&&<div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button type="button" disabled={busy} onClick={revise}>Pripravi nadomestni osnutek</button><button type="button" disabled={busy} onClick={cancelDraft}>Potrdi preklic osnutka</button></div>}

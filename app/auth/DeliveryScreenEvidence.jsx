@@ -70,6 +70,7 @@ export default function DeliveryScreenEvidence({companyId,deliveryId}){
   <p>Samo sintetični preizkus. Ne vnašaj imena ali resničnega podpisa. To ni potrditev prevzema.</p>
   <button type="button" disabled={busy} onClick={load}>Osveži dokazilo</button>
   {document&&<><p>{document.number} · {document.date} · {document.quantities.length} postavk</p>
+   <ol>{document.quantities.map((q,i)=><li key={i}>{q} {document.units?.[i]??"kos"}</li>)}</ol>
    <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" role="img" aria-label="Testni znak na zaslonu"
     style={{width:"100%",height:150,background:"#fff",color:"#172e55",border:"1px solid #718096",borderRadius:6,touchAction:"none",display:"block"}}
     onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up}>
