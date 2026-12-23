@@ -24,12 +24,13 @@ export function readQuantity(rows){
 }
 export function proposeQuantities(companyId){
  const doc=deliverySample(companyId);
- return {companyId,documentId:doc.id,quantities:scans[companyId].map(readQuantity)};
+ return {companyId,documentId:doc.id,units:doc.lines.map(line=>line.unit),quantities:scans[companyId].map(readQuantity)};
 }
 export function approveQuantities(proposal,companyId,confirmed){
  const doc=deliverySample(companyId);
  const expected=proposeQuantities(companyId);
  if(confirmed!==true||proposal?.companyId!==companyId||proposal.documentId!==doc.id||
+    JSON.stringify(proposal.units)!==JSON.stringify(expected.units)||
     JSON.stringify(proposal.quantities)!==JSON.stringify(expected.quantities)||
     expected.quantities.length!==doc.lines.length||
     doc.lines.some((line,i)=>line.quantity!==expected.quantities[i]))

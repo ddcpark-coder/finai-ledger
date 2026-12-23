@@ -372,7 +372,7 @@ export default function FieldDemo(){
    setPassword("");
    const result=await createSyntheticSyncClient().linkDelivery(companyId,record,reviewed,async binding=>{
      if(!window.confirm("Podjetje "+companyId+" · "+binding.document_id+" → "+binding.delivery_number+
-       "\nKoličine: "+binding.quantities.join(", ")+" · različica "+binding.version+
+       "\nKoličine: "+binding.quantities.map((q,i)=>q+" "+reviewed.units[i]).join(", ")+" · različica "+binding.version+
        "\nDokazilo: "+signed.evidenceSha256+"\nPovežem pregledano dokazilo brez knjiženja?"))return false;
      const current=await readDemoOutbox(companyId);
      if(JSON.stringify(current)!==JSON.stringify(record))throw new Error("Vrsta se je med pregledom spremenila.");
@@ -556,8 +556,7 @@ export default function FieldDemo(){
     <button type="button" className="secondary" disabled={!syncEnabled||busy||!online||password.length<12||Boolean(queued)}
       onClick={retrieveEncrypted}>Ročno obnovi iz testnega API-ja</button>
    </div>
-   {syncEnabled&&companyId===1&&queued?.state===SYNC_STATE.acknowledged&&<p>Povezava ni na voljo za mešane enote kos in m². Šifrirana hramba ostaja na voljo.</p>}
-   {syncEnabled&&companyId!==1&&queued?.state===SYNC_STATE.acknowledged&&<div>
+   {syncEnabled&&queued?.state===SYNC_STATE.acknowledged&&<div>
     <p>Za povezavo z izdano QA dobavnico potrdi količine in vnesi geslo shranjenega dogodka. Potrebuješ omogočen terenski modul.</p>
     <button type="button" disabled={!reviewed||busy||!online||password.length<12} onClick={linkReviewed}>Preglej povezavo z izdano dobavnico</button>
    </div>}

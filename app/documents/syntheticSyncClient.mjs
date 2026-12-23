@@ -94,7 +94,8 @@ export function createSyntheticSyncClient({
   },
   async linkDelivery(companyId,record,review,confirm){
    const doc=deliverySample(companyId);
-   if(doc.lines.some(line=>line.unit!=="kos")||record?.state!=="acknowledged"||record.companyId!==companyId||record.documentId!==doc.id||
+   const units=doc.lines.map(line=>line.unit);
+   if(JSON.stringify(review?.units)!==JSON.stringify(units)||record?.state!=="acknowledged"||record.companyId!==companyId||record.documentId!==doc.id||
       record.envelope?.companyId!==companyId||record.envelope?.documentId!==doc.id||
       !Number.isSafeInteger(record.serverVersion)||record.serverVersion!==record.expectedVersion+1||
       !/^[0-9a-f-]{36}$/i.test(record.clientEventId)||review?.reviewed!==true||
@@ -103,10 +104,10 @@ export function createSyntheticSyncClient({
     throw new Error("Manjka potrjena količina ali potrdilo hrambe.");
    const path=urlFor(base,companyId)+"/delivery";
    const expected={company_id:companyId,document_id:doc.id,client_event_id:record.clientEventId,
-    version:record.serverVersion,quantities:[...review.quantities]};
+    version:record.serverVersion,quantities:[...review.quantities],...(units.includes("m²")?{units}:{})};
    const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(record.envelope)));
    expected.payload_sha256=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
-   const matches=data=>data.posted===false&&data.qualified===false&&
+   const matches=data=>JSON.stringify(data.units??units)===JSON.stringify(units)&&data.posted===false&&data.qualified===false&&
     Object.entries(expected).every(([k,v])=>JSON.stringify(data[k])===JSON.stringify(v));
    const preview=await request("GET",path);
    if(!matches(preview)||preview.review_only!==true||!Number.isSafeInteger(preview.delivery_id)||

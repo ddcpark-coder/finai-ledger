@@ -27,7 +27,7 @@ export function FieldGuide({companyId,queued,proof,reviewed,online,enabled}){
     <li>Na drugi napravi izberi isto podjetje. Preveri, da je vrsta prazna, vnesi frazo in uvozi paket.</li>
     <li>Preveri številko dokumenta in stanje vrste. Ohrani izvirnik, dokler obnove ne preveriš.</li>
    </ol>
-   <p>{companyId===1?"Prvi primer uporablja mešane enote. Samo lokalni pregled in hramba.":"Za povezavo potrebuješ potrjeno hrambo in eno izdano dobavnico z ustreznimi količinami."}</p>
+   <p>{companyId===1?"Za povezavo preveri 2 kos in 5 m² po vrstnem redu na izdani dobavnici. Potrditev ne knjiži.":"Za povezavo potrebuješ potrjeno hrambo in eno izdano dobavnico z ustreznimi količinami."}</p>
   </>}
   {level===2&&<p>Vsak dogodek ima UUID in pričakovano revizijo. Potrditev hrambe preveri tudi SHA256 ovojnice. Povezava z listino ponovno preveri različico in prstni odtis vira. Ta postopek ne knjiži računa in ne potrjuje pravne veljavnosti podpisa.</p>}
  </details>;
