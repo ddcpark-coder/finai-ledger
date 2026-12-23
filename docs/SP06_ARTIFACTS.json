@@ -1,0 +1,30 @@
+{
+  "web": {
+    "state": "built",
+    "commit": "85032faa7568b5f022a912703ac718c6bbd43bcd",
+    "run_id": "51308995181",
+    "artifact_id": "17652491042",
+    "zip_sha256": "b0049c286891259b6ed1356f8c84594334cf661ee989430c72f14817dd3dc6d0"
+  },
+  "api": {
+    "state": "built",
+    "commit": "85032faa7568b5f022a912703ac718c6bbd43bcd",
+    "run_id": "51308995241",
+    "artifact_id": "17650674910",
+    "zip_sha256": "131e9db31780126eef4ea9adee82862817706e80b7fc023cb37fc715195b701b"
+  },
+  "mobile": {
+    "state": "built",
+    "commit": "85032faa7568b5f022a912703ac718c6bbd43bcd",
+    "run_id": "51308995206",
+    "artifact_id": "17651554983",
+    "zip_sha256": "484899616179be2b226e7943e1a79a07fa3608a1e49bb732254e53ca0bee16fc"
+  },
+  "windows": {
+    "state": "built",
+    "commit": "3a4c3feb3fbcbaee905c32ffd79e3318f54101da",
+    "run_id": "51308233203",
+    "artifact_id": "17653231697",
+    "zip_sha256": "bf1246b1974b622c958be036966dd969105e2ce055df5e854558c4816f5bab01"
+  }
+}

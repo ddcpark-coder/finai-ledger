@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "as_of": "2026-12-21",
+  "as_of": "2026-12-23",
   "scope": "Imported historical evidence; not exhaustive. TEST_REGISTRY remains authoritative for run IDs.",
   "records": [
     {
@@ -662,13 +662,39 @@
       "status": "merged",
       "formal_acceptance": "not_inferred",
       "agent": "OpenAI Codex / ChatGPT integration"
+    },
+    {
+      "pr": 461,
+      "head": "3a4c3feb3fbcbaee905c32ffd79e3318f54101da",
+      "merge": "5987c6c87e8dcfc7745b5ba08ddcca6c67a91c1e",
+      "issue": 411,
+      "branch": "feature/sp0414-16-native-adjustments",
+      "scope": "Native Windows 0.1.16 sales corrections, GL and portable recovery",
+      "id": "DEV-PR-461",
+      "task_ids": [
+        "FIN-P13-P14"
+      ],
+      "evidence_ref": "TEST_REGISTRY.json#PR-461",
+      "status": "merged",
+      "formal_acceptance": "not_inferred",
+      "agent": "OpenAI Codex / Work"
+    },
+    {
+      "pr": 462,
+      "head": "85032faa7568b5f022a912703ac718c6bbd43bcd",
+      "merge": "4cac6c6b4be3f7c6beb1c7c05918ade75c6af63e",
+      "issue": 427,
+      "branch": "feature/sp05-unit-review",
+      "scope": "Synthetic mixed units, screen evidence, audited Composer dependencies",
+      "id": "DEV-PR-462",
+      "task_ids": [
+        "FIN-P15-P16",
+        "FIN-P17-P20"
+      ],
+      "evidence_ref": "TEST_REGISTRY.json#PR-462",
+      "status": "merged",
+      "formal_acceptance": "not_inferred",
+      "agent": "OpenAI Codex / Work"
     }
-  ],
-  "candidate_sp0414_16": {
-    "issue": 411,
-    "branch": "feature/sp0414-16-native-adjustments",
-    "status": "candidate",
-    "scope": "Native 0.1.16 sales corrections, VAT, advance, LOT, recovery QA",
-    "formal_acceptance": "not_inferred"
-  }
+  ]
 }

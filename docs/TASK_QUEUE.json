@@ -31,10 +31,10 @@
       ],
       "acceptance": "MASTER_PLAN_V4.md phase 3; native standalone encrypted business engine, exact totals, role isolation, clean offline install, wrong key and portable restore",
       "remaining": {
-        "P13": "0.1.15 verified partial valued dispatch, invoice and settlement. 0.1.16 adjustments candidate. Full CRM, DMS, adaptive layouts and permissions pending.",
-        "P14": "0.1.14 to 0.1.15 installer QA PASS. Physical clean offline, rollback and independent evidence pending."
+        "P13": "0.1.16 partial sales, void, credit, refund, advance, non-serial LOT return and GL recovery QA passed. Serial returns, wider CRM/DMS and parity pending.",
+        "P14": "0.1.15 to 0.1.16 exact installer upgrade and encrypted recovery on CI passed. Clean physical offline rollback and independent evidence open."
       },
-      "next": "Verify SP04.14–16 synthetic corrections, serial returns, clean offline device rollback and independent review.",
+      "next": "Serial return lifecycle, wider reconciliation and physical offline upgrade/rollback.",
       "id": "FIN-P13-P14",
       "subtask_ids": [
         "FIN-P13",
@@ -56,7 +56,7 @@
         "P15",
         "P16"
       ],
-      "next": "Correct mixed-unit commercial support, reviewed financial posting adapter, camera/device testing and conflict correction. No automatic posting from storage ACK.",
+      "next": "Reviewed posting after verified invoice, company rights, correct period and independent approval. Keep evidence separate. Device and conflict QA.",
       "issue": 427,
       "subtask_ids": [
         "FIN-P15",
@@ -64,7 +64,7 @@
       ],
       "remaining": {
         "P15": "Encrypted PWA and signature with synthetic digit capture control. Physical camera, Android, second browser, offline identity and role QA pending.",
-        "P16": "Explicit, authenticated and idempotent audit link to existing issued synthetic delivery notes for samples 2/3. Mixed units denied. Broader OCR, posting, revisions and multi-device QA pending."
+        "P16": "Three synthetic delivery samples, whole kos and m², OCR review and explicit evidence link. No posting from storage. Fractional units, financial posting, physical OCR and device identity pending."
       }
     },
     {

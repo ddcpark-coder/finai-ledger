@@ -1,0 +1,58 @@
+name: FinAI SP06 verified synthetic package collection
+on:
+  pull_request:
+    paths:
+      - docs/SP06_ARTIFACTS.json
+      - .github/workflows/finai-sp06-bundle.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  collect:
+    if: github.repository == 'ddcpark-coder/finai-ledger'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch immutable QA downloads by ID and verify run, commit and digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, subprocess
+          folder = pathlib.Path("qa")
+          folder.mkdir()
+          manifest = json.loads(pathlib.Path("docs/SP06_ARTIFACTS.json").read_text())
+          assert set(manifest) == {"api","web","mobile","windows"}
+          names = {"api":"finai-private-laravel-release", "web":"finai-isolated-static-release",
+                   "mobile":"finai-field-pwa-synthetic-qa","windows":"finai-0.1.16-win-x64-offline-qa-unsigned"}
+          for platform,item in manifest.items():
+              aid = int(item["artifact_id"])
+              base = "repos/ddcpark-coder/finai-ledger/actions/"
+              url = base + "artifacts/" + str(aid)
+              meta = json.loads(subprocess.check_output(["gh","api",url]))
+              run = json.loads(subprocess.check_output(["gh","api",base+"runs/"+str(int(item["run_id"]))]))
+              assert run["conclusion"]=="success" and run["head_sha"]==item["commit"]
+              assert meta["name"]==names[platform] and meta["id"]==aid and not meta["expired"]
+              assert meta["workflow_run"]["id"]==run["id"] and meta["digest"]=="sha256:"+item["zip_sha256"]
+              with (folder/(platform+".zip")).open("xb") as out:
+                  subprocess.run(["gh","api",url+"/zip"],stdout=out,check=True)
+          PY
+      - name: Stream-check ZIP bytes without installation or extraction
+        run: |
+          python3 ops/finai-master-release-report.py --evidence docs/SP06_ARTIFACTS.json --archives qa --output qa/pregled.html
+          cp docs/{SP06_ARTIFACTS.json,SP06_QA.md,SP04_16.md,SP05_3_FIELD_REVIEW.md,SP06_2_GUARDED_TRANSITION.md} qa/
+          cp ops/finai-master-release-report.py qa/
+          cd qa
+          sha256sum api.zip web.zip mobile.zip windows.zip > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finai-sp06-synthetic-qa-unsigned
+          path: qa/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
