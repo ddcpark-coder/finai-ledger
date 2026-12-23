@@ -31,10 +31,10 @@
       ],
       "acceptance": "MASTER_PLAN_V4.md phase 3; native standalone encrypted business engine, exact totals, role isolation, clean offline install, wrong key and portable restore",
       "remaining": {
-        "P13": "0.1.14 verified reserved material, phased consumption/output, WIP, early close, GL/supplier report. Native partial sales, wider CRM, DMS, adaptive layouts and permissions pending.",
-        "P14": "Exact 0.1.13 to 0.1.14 install and restore PASS. Physical clean offline, rollback and independent evidence pending."
+        "P13": "0.1.15 verified partial valued dispatch, invoice and settlement. 0.1.16 adjustments candidate. Full CRM, DMS, adaptive layouts and permissions pending.",
+        "P14": "0.1.14 to 0.1.15 installer QA PASS. Physical clean offline, rollback and independent evidence pending."
       },
-      "next": "Native source-linked partial sales and invoice chain, then clean offline Windows acceptance, rollback and independent review.",
+      "next": "Verify SP04.14–16 synthetic corrections, serial returns, clean offline device rollback and independent review.",
       "id": "FIN-P13-P14",
       "subtask_ids": [
         "FIN-P13",

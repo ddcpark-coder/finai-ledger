@@ -1,7 +1,7 @@
 ; FinAI e-integrator DESKTOP-01: unsigned offline QA installer.
 ; Never publish this as a production accounting release.
 #define AppName "e-integrator Desktop (preizkus)"
-#define AppVersion "0.1.15"
+#define AppVersion "0.1.16"
 #define AppExe "EIntegrator.Desktop.exe"
 
 [Setup]
