@@ -91,6 +91,10 @@ Route::middleware(['auth:web','verified',RequirePrivilegedTwoFactor::class,'thro
     Route::match(['get','post'],'/companies/{companyId}/demo/sync-receipts/{documentId}/delivery',
         [SyntheticReceiptSyncController::class,'delivery'])->whereNumber('companyId')->where('documentId','[A-Z0-9-]+');
 
+    Route::match(['get','post'],'/companies/{companyId}/demo/sync-receipts/{documentId}/invoices/{invoiceId}/journal',
+        [SyntheticReceiptSyncController::class,'fieldJournal'])->whereNumber('companyId')->whereNumber('invoiceId')
+        ->where('documentId','[A-Z0-9-]+');
+
     // Authenticated synthetic inbox only. No external callbacks.
     foreach (['report', 'posAttempt', 'posObserve', 'posReconcile', 'events', 'retry', 'receive', 'reserve', 'approve', 'reconcile', 'webhook', 'plan', 'savePlan', 'reviewPlan', 'purchase', 'issue', 'workDocument', 'startOrder', 'inspectOrder', 'finishOrder', 'order', 'traceSerial', 'partner','purchaseOrder','goodsReceipt','supplierReturn','procurement','ledger','archive','restoreCheck','documents','document','annotate','recovery','postLedger','trialBalance','finance','invoice','closePeriod','statement','openItems','statements','unifiedPreview','unifiedPost','unifiedClose','crmInvoice','shopPreview','shopReserve','shopApprove','shopReturn'] as $operation) {
         $path = '/companies/{companyId}/demo/sp01'.($operation === 'report' ? '' : '/'.$operation);

@@ -705,6 +705,7 @@
     ],
     "candidate": "CYCLE_II.md",
     "status": "pending_ci",
-    "hosting": false
+    "hosting": false,
+    "field_posting": "SP05_REVIEWED_JOURNAL.md"
   }
 }

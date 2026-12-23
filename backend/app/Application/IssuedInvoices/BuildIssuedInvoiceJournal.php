@@ -9,7 +9,32 @@ final class BuildIssuedInvoiceJournal
 {
     public function execute(int $invoiceId, int $userId, int $receivableAccountId, ?int $outputVatAccountId = null): int
     {
-        return DB::transaction(function () use ($invoiceId, $userId, $receivableAccountId, $outputVatAccountId) {
+        return $this->build($invoiceId,$userId,$receivableAccountId,$outputVatAccountId,null);
+    }
+
+    public function reviewedField(int $company,int $actor,string $document,int $invoiceId,?array $input): array
+    {
+        return DB::transaction(function () use ($company,$actor,$document,$invoiceId,$input) {
+            $review=app(ReviewedFieldPosting::class)->preview($company,$actor,$document,$invoiceId);
+            $flags=['demo_only'=>true,'real_sync_enabled'=>false];
+            if ($input===null) return $flags+['posted'=>false,'review'=>$review];
+            abort_unless(count($input)===2 && ($input['confirmed']??null)===true && is_string($input['snapshot']??null),422);
+            abort_unless(hash_equals($review['snapshot'],$input['snapshot']),409);
+            $a=$review['accounts'];
+            $journal=$this->build($invoiceId,$actor,$a['receivable']['id'],$a['vat']['id'],$a['revenue']['id']);
+            abort_unless(DB::table('journals')->where('id',$journal)->where('company_id',$company)
+                ->where('accounting_period_id',$review['period'])->where('status','draft')->exists(),409);
+            app(\App\Application\Accounting\PostJournal::class)->execute($journal,$actor);
+            DB::table('audit_logs')->insert(['company_id'=>$company,'actor_user_id'=>$actor,
+                'event_type'=>'synthetic_receipt.invoice_posted','entity_type'=>'issued_invoice','entity_id'=>(string)$invoiceId,
+                'metadata'=>json_encode($review+['journal'=>$journal],JSON_THROW_ON_ERROR),'created_at'=>now()]);
+            return $flags+['posted'=>true,'journal'=>$journal,'invoice'=>$invoiceId];
+        },1);
+    }
+
+    private function build(int $invoiceId,int $userId,int $receivableAccountId,?int $outputVatAccountId,?int $qaRevenue): int
+    {
+        return DB::transaction(function () use ($invoiceId, $userId, $receivableAccountId, $outputVatAccountId, $qaRevenue) {
             $invoice = DB::table('issued_invoices')->lockForUpdate()->find($invoiceId);
             if (! $invoice || ! in_array($invoice->status, ['issued', 'sent', 'partially_paid', 'paid'], true)) {
                 throw new \DomainException('Invoice must be issued before posting.');
@@ -72,12 +97,13 @@ final class BuildIssuedInvoiceJournal
 
             $lineNo = 2;
             foreach (DB::table('issued_invoice_lines')->where('issued_invoice_id', $invoiceId)->get() as $line) {
-                if (! $line->revenue_account_id) {
+                $revenueId=$line->revenue_account_id ?? $qaRevenue;
+                if (! $revenueId) {
                     throw new \DomainException('Revenue account missing on invoice line.');
                 }
 
                 $revenueAccount = DB::table('accounts')
-                    ->where('id', $line->revenue_account_id)
+                    ->where('id', $revenueId)
                     ->where('company_id', $invoice->company_id)
                     ->where('active', true)
                     ->where('postable', true)
@@ -90,7 +116,7 @@ final class BuildIssuedInvoiceJournal
                 $entries[] = [
                     'journal_id' => $journalId,
                     'line_no' => $lineNo++,
-                    'account_id' => $line->revenue_account_id,
+                    'account_id' => $revenueId,
                     'partner_id' => $invoice->partner_id,
                     'cost_center_id' => $line->cost_center_id,
                     'tax_code_id' => $line->tax_code_id,

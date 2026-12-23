@@ -41,6 +41,20 @@ final class SyntheticReceiptSyncController extends Controller
             $request->isMethod('post')?$request->all():null)])->header('Cache-Control','private, no-store');
     }
 
+    public function fieldJournal(Request $request,int $companyId,string $documentId,int $invoiceId,
+        \App\Application\IssuedInvoices\BuildIssuedInvoiceJournal $service): JsonResponse
+    {
+        $actor=$this->activeActor($request,$companyId);
+        abort_if(strlen($request->getContent())>1024,413);
+        try {
+            $result=$service->reviewedField($companyId,$actor,$documentId,$invoiceId,
+                $request->isMethod('post')?$request->all():null);
+        } catch (\DomainException) {
+            abort(409,'Posting review unavailable.');
+        }
+        return response()->json(['data'=>$result])->header('Cache-Control','private, no-store');
+    }
+
     public function show(Request $request, int $companyId, string $documentId,
         SyntheticReceiptSync $sync): JsonResponse
     {
