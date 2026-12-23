@@ -27,4 +27,8 @@
     <EmbeddedResource Include="../../tests/fixtures/r82-production-review.json" LogicalName="FinAI.QA.R82" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\uvd-shared\RuntimeIdentityProvider.cs" Link="Uvd\RuntimeIdentityProvider.cs" />
+  </ItemGroup>
+
 </Project>

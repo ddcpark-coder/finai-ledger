@@ -1,0 +1,74 @@
+name: FinAI UVD V4.1 RC07 Windows Studio Build
+on:
+  pull_request:
+    paths:
+      - "desktop/uvd-studio/**"
+      - "desktop/uvd-shared/**"
+      - "desktop/windows/UvdRuntimeApplier.cs"
+      - "desktop/windows/MainWindow.cs"
+      - "app/uvd/im/**"
+      - "app/uvd/implementation/**"
+      - ".github/workflows/uvd-sp04-windows-build.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-uvd-windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Build static web UI export (/uvd, /uvd/designer, /uvd/implementation, real FinAI)
+        run: |
+          npm install --no-audit --no-fund --package-lock=false
+          npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+      - name: Publish standalone FinAI.UvdStudio RC07 (win-x64, unsigned dev)
+        run: |
+          dotnet publish desktop/uvd-studio/FinAI.UvdStudio.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -o dist/uvd-studio
+          Copy-Item -Path out -Destination dist/uvd-studio/wwwroot -Recurse -Force
+      - name: Build RC07 STANDARD + FULL OFFLINE installers and SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc desktop/uvd-studio/UvdStudio-Standard.iss
+          New-Item -ItemType Directory -Force -Path buildtools | Out-Null
+          Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/?linkid=2124701" -OutFile "buildtools\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
+          & $iscc desktop/uvd-studio/UvdStudio-FullOffline.iss
+          $hashes = Get-FileHash dist/uvd-installer/*.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" }
+          $hashes | Out-File -FilePath dist/uvd-installer/SHA256SUMS.txt -Encoding ascii
+          Get-Content dist/uvd-installer/SHA256SUMS.txt
+      - name: Upload RC07 STANDARD unsigned installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: finai-uvd-studio-RC07-STANDARD-unsigned-win-x64
+          path: dist/uvd-installer/FinAI-UVD-Studio-RC07-STANDARD-win-x64-unsigned.exe
+          retention-days: 14
+      - name: Upload RC07 FULL OFFLINE unsigned installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: finai-uvd-studio-RC07-FULL-OFFLINE-unsigned-win-x64
+          path: dist/uvd-installer/FinAI-UVD-Studio-RC07-FULL-OFFLINE-win-x64-unsigned.exe
+          retention-days: 14
+      - name: Upload RC07 SHA256 manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: finai-uvd-studio-RC07-SHA256SUMS
+          path: dist/uvd-installer/SHA256SUMS.txt
+          retention-days: 14

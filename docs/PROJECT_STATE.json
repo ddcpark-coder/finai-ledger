@@ -31,13 +31,16 @@
     "active": [
       "ChatGPT",
       "OpenAI Codex",
-      "Google Antigravity"
+      "Google Antigravity",
+      "Gemini"
     ],
-    "inactive": [],
+    "inactive": [
+      "DeepSeek"
+    ],
     "retired": [
       "Jules"
     ],
-    "scope_note": "AG UVD and #459 independent modules. Work #461, #462, release evidence."
+    "scope_note": "AG temporarily leading Cycle III takeover (merged #464/#460, integrating UVD #458). Work quota exhausted; DeepSeek inactive."
   },
   "last_verified_api_source_merge": "4cac6c6b4be3f7c6beb1c7c05918ade75c6af63e"
 }
