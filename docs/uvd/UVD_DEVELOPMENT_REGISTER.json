@@ -1,0 +1,17 @@
+{
+  "version": "4.1",
+  "records": [
+    {
+      "date": "2026-12-21",
+      "package": "VD-SP01",
+      "status": "documentation_draft",
+      "implementation": "not_started",
+      "tests": [],
+      "blockers": [
+        "Exact dependency compatibility and direct/transitive license verification pending",
+        "Technical approval required before implementation"
+      ],
+      "hostWrites": false
+    }
+  ]
+}
