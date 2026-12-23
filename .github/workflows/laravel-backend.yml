@@ -35,7 +35,7 @@ jobs:
         run: composer validate --strict --no-check-publish
       - name: Resolve two flagged dependencies for review on this branch
         run: |
-          composer update laravel/fortify league/commonmark --minimal-changes --no-install --no-plugins --no-scripts --no-interaction
+          composer update laravel/fortify league/commonmark laravel/passkeys --with-dependencies --minimal-changes --no-install --no-plugins --no-scripts --no-interaction
           echo BEGIN_LOCK_PATCH
           git diff -- composer.lock
           echo END_LOCK_PATCH
