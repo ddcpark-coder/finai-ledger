@@ -1,6 +1,10 @@
 # FinAI persistent development handoff
 Updated: 2026-12-23
 
+## SP05 · pregledano knjiženje
+
+[Postopek in omejitve](SP05_REVIEWED_JOURNAL.md). #427, ločen pregled izdanega računa v pomnilniškem preizkusu. Brez javne aktivacije.
+
 ## Cycle II · Work · #411 / #427
 
 [Navodila](CYCLE_II.md). Kandidat 0.1.17, serijska vračila, več avansov, OCR in diagnostika. QA v teku. Formalno 9/20. Brez namestitve.

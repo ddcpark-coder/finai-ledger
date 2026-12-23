@@ -197,6 +197,63 @@ final class SyntheticReceiptSyncTest extends TestCase
         $this->withSession(['active_company_id'=>$c])->postJson($link,$body)->assertOk()
             ->assertJsonPath('data.already_linked',false)->assertJsonPath('data.posted',false);
         $this->postJson($link,$body)->assertOk()->assertJsonPath('data.already_linked',true);
+        if (!$mixed) {
+            config(['finai.synthetic_issued_invoice_policy_enabled'=>true]);
+            $grant('invoices.write');
+            $grant('invoices.approve');
+            DB::table('invoice_sequences')->insert(['company_id'=>$c,'key'=>'sales_invoice',
+                'year'=>2026,'prefix'=>'SYN-OUT-','next_number'=>1,'padding'=>4]);
+            $service=app(\App\Application\IssuedInvoices\SyntheticPolicyInvoiceIssue::class);
+            $bill=$service->createFromDelivery($c,$u,$draft['documentId'],'SYN-OUT-41',$date,'2026-12-30');
+            $id=$bill['invoiceId'];
+            if ($bill['requiresApproval']) $service->approve($c,$id,$u,$bill['snapshot']);
+            $service->issue($c,$id,$u,$bill['snapshot']);
+            $journalUrl=$uri.'/invoices/'.$id.'/journal';
+            $this->getJson($journalUrl)->assertStatus(409);
+            $grant('invoices.read');
+            $grant('ledger.post');
+            $this->getJson($journalUrl)->assertForbidden();
+            $checker=$this->member($a,'IndependentReviewer',false);
+            $checker->forceFill(['two_factor_confirmed_at'=>now()])->save();
+            $checkerRole=DB::table('company_user')->where('company_id',$c)->where('user_id',$checker->id)->value('role_id');
+            foreach (['invoices.read','ledger.post'] as $permission) {
+                $pid=DB::table('permissions')->where('key',$permission)->value('id')
+                    ?:DB::table('permissions')->insertGetId(['key'=>$permission,'name'=>'QA '.$permission]);
+                DB::table('permission_role')->insert(['role_id'=>$checkerRole,'permission_id'=>$pid]);
+            }
+            $this->flushSession();
+            $this->actingAs($checker,'web')->withSession(['active_company_id'=>$c]);
+            $this->getJson($journalUrl)->assertStatus(409);
+            $year=DB::table('fiscal_years')->insertGetId(['company_id'=>$c,'year'=>2026,'status'=>'open',
+                'starts_on'=>'2026-01-01','ends_on'=>'2026-12-31']);
+            $period=DB::table('accounting_periods')->insertGetId(['fiscal_year_id'=>$year,'period_no'=>12,
+                'status'=>'open','starts_on'=>$date,'ends_on'=>'2026-12-31']);
+            foreach (['9104','9105','9106'] as $code)
+                DB::table('accounts')->insert(['company_id'=>$c,'code'=>$code,'name'=>'Synthetic account '.$code,
+                    'type'=>'synthetic','active'=>true,'postable'=>true]);
+            $snapshot=$this->getJson($journalUrl)->assertOk()->assertJsonPath('data.posted',false)->json('data.review.snapshot');
+            $confirm=['snapshot'=>$snapshot,'confirmed'=>true];
+            $this->postJson($journalUrl,['snapshot'=>$snapshot])->assertStatus(422);
+            $this->postJson($journalUrl,['snapshot'=>str_repeat('0',64)]+$confirm)->assertStatus(409);
+            DB::table('accounting_periods')->where('id',$period)->update(['status'=>'closed']);
+            $this->postJson($journalUrl,$confirm)->assertStatus(409);
+            $this->assertDatabaseCount('journals',0);
+            $this->assertDatabaseCount('open_items',0);
+            DB::table('accounting_periods')->where('id',$period)->update(['status'=>'open']);
+            $jid=$this->postJson($journalUrl,$confirm)->assertOk()->assertJsonPath('data.posted',true)->json('data.journal');
+            $this->postJson($journalUrl,$confirm)->assertStatus(409);
+            $this->assertDatabaseCount('journals',1);
+            $this->assertDatabaseHas('journals',['id'=>$jid,'company_id'=>$c,'status'=>'posted','posted_by'=>$checker->id]);
+            $this->assertDatabaseHas('issued_invoices',['id'=>$id,'journal_id'=>$jid]);
+            $this->assertDatabaseCount('open_items',1);
+            $this->assertDatabaseHas('open_items',['company_id'=>$c,'open_amount'=>13.42,'status'=>'open']);
+            $this->assertDatabaseHas('journal_entries',['journal_id'=>$jid,'line_no'=>1,'debit'=>13.42]);
+            $this->assertDatabaseHas('journal_entries',['journal_id'=>$jid,'line_no'=>2,'credit'=>11]);
+            $this->assertDatabaseHas('journal_entries',['journal_id'=>$jid,'line_no'=>3,'credit'=>2.42]);
+            $this->assertDatabaseHas('audit_logs',['event_type'=>'synthetic_receipt.invoice_posted','actor_user_id'=>$checker->id]);
+            $this->flushSession();
+            $this->actingAs($user,'web')->withSession(['active_company_id'=>$c]);
+        }
         $this->postJson($uri,$this->payload($c,$doc,1,'1069a8cb-93c6-4a6f-8a8c-5fb138f7a802'))->assertOk();
         $this->postJson($link,$body)->assertStatus(409);
         $this->postJson($settings,['enabled'=>[],'version'=>1])->assertOk();

@@ -80,3 +80,33 @@ export function FieldModules({companyId,busy,online,perform}){
   <p role="status">{message}</p>
  </details>;
 }
+
+export function FieldJournal({companyId,busy,online,perform}){
+ const [id,setId]=useState("");
+ const [status,setStatus]=useState("");
+ function review(){
+  perform(async()=>{
+   setStatus("");
+   try{
+    const journal=await createSyntheticSyncClient().reviewJournal(companyId,Number(id),r=>
+     window.confirm([
+      "Potrditev testne knjižbe · podjetje "+r.company+" · pregledovalec "+r.actor,
+      r.document+" · dobavnica "+r.delivery+" · dokazilo v"+r.receipt_version,
+      "SHA256 "+r.receipt_digest,
+      "Račun "+r.number+" · obdobje "+r.period,
+      "Terjatev 9104 "+r.gross+" EUR · prihodek 9105 "+r.net+" EUR · DDV 9106 "+r.vat+" EUR",
+      "Potrjujem pregled in knjiženje v testno glavno knjigo?"
+     ].join("\n")));
+    setStatus(journal===null?"Pregled preklican.":"Testna temeljnica "+journal+" je knjižena.");
+   }catch(error){setStatus(error.message+" Pred ponovitvijo preveri dnevnik.")}
+  });
+ }
+ return <details className="card">
+  <summary>Pregled knjiženja · ločen preizkus</summary>
+  <p>Za drugega pregledovalca v pomnilniškem testnem okolju. Samo izdani računi v kosih s povezanim dokazilom. Brez samodejnega pošiljanja.</p>
+  <label>ID izdanega računa QA<input value={id} disabled={busy} inputMode="numeric" maxLength={12}
+    onChange={event=>{setId(event.target.value);setStatus("")}}/></label>
+  <button type="button" disabled={busy||!online||companyId===1||!/^[1-9]\d{0,11}$/.test(id)} onClick={review}>Preglej pred knjiženjem</button>
+  <p role="status">{companyId===1?"Mešane enote še niso podprte za knjiženje.":status}</p>
+ </details>;
+}

@@ -1,5 +1,5 @@
 "use client";
-import {FieldGuide,FieldModules} from "./FieldGuide";
+import {FieldGuide,FieldModules,FieldJournal} from "./FieldGuide";
 import PaidWork from "./PaidWork";
 import DemoQuantityReview from "../documents/DemoQuantityReview";
 import OfflinePurchaseReview from "../procurement/OfflinePurchaseReview";
@@ -565,6 +565,7 @@ export default function FieldDemo(){
    {syncMessage&&<p className="message" role="status">{syncMessage}</p>}
   </section>
   <FieldGuide key={"help-"+companyId+"-"+lockEpoch} companyId={companyId} queued={queued} proof={proof} reviewed={reviewed} online={online} enabled={syncEnabled}/>
+  {syncEnabled&&<FieldJournal key={"journal-"+companyId+"-"+lockEpoch} companyId={companyId} busy={busy} online={online} perform={perform}/>}
   {syncEnabled&&<FieldModules key={"modules-"+companyId+"-"+lockEpoch} companyId={companyId} online={online} busy={busy} perform={perform}/>}
   <section className="card" aria-label="Diagnostika mobilne naprave">
    <h2>5. Diagnostika mobilne naprave</h2>

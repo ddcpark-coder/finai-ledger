@@ -92,6 +92,32 @@ export function createSyntheticSyncClient({
     throw new Error("Strežnik ni potrdil pričakovanega izbora za to podjetje.");
    return response;
   },
+  async reviewJournal(companyId,invoice,confirm){
+   const doc=deliverySample(companyId);
+   if(!Number.isSafeInteger(invoice)||invoice<1||doc.lines.some(item=>item.unit!=="kos"))
+    throw new Error("Potreben je izdani testni račun v kosih.");
+   const path=urlFor(base,companyId)+"/invoices/"+invoice+"/journal";
+   const preview=await request("GET",path);
+   const r=preview.review;
+   const validHash=value=>typeof value==="string"&&/^[a-f0-9]{64}$/.test(value);
+   const cents=value=>{
+    if(!["string","number"].includes(typeof value)||!/^\d{1,12}(\.\d{1,2})?$/.test(String(value)))return NaN;
+    const [whole,part=""]=String(value).split(".");
+    return Number(whole)*100+Number(part.padEnd(2,"0"));
+   };
+   if(preview.posted!==false||r?.company!==companyId||r.document!==doc.id||r.invoice!==invoice||
+      !/^SYN-OUT-\d{1,12}$/.test(r.number)||r.currency!=="EUR"||
+      ![r.actor,r.period,r.delivery,r.receipt_version].every(v=>Number.isSafeInteger(v)&&v>0)||
+      ![r.snapshot,r.source,r.receipt_digest].every(validHash)||
+      cents(r.gross)<=0||cents(r.net)+cents(r.vat)!==cents(r.gross)||
+      r.accounts?.receivable?.code!=="9104"||r.accounts?.revenue?.code!=="9105"||r.accounts?.vat?.code!=="9106")
+     throw new Error("Predogled knjiženja se ne ujema z listino.");
+   if(typeof confirm!=="function"||await confirm(structuredClone(r))!==true)return null;
+   const posted=await request("POST",path,{snapshot:r.snapshot,confirmed:true});
+   if(posted.posted!==true||posted.invoice!==invoice||!Number.isSafeInteger(posted.journal)||posted.journal<=0)
+    throw new Error("Nejasna potrditev. Pred ponovitvijo preveri dnevnik.");
+   return posted.journal;
+  },
   async linkDelivery(companyId,record,review,confirm){
    const doc=deliverySample(companyId);
    const units=doc.lines.map(line=>line.unit);

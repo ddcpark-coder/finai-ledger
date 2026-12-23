@@ -211,3 +211,27 @@ test("revoked entitlement removes dependent modules from preview only",()=>{
  assert.deepEqual(retainLicensedModules(state,original),["B04"]);
  assert.equal(original.length,4);
 });
+
+test("a second reviewer must see a balanced tenant-bound snapshot before a single manual POST",async()=>{
+ const flags={demo_only:true,real_sync_enabled:false};
+ const review={company:2,actor:8,period:12,document:"SYNTH-DOB-2026-B001",invoice:41,number:"SYN-OUT-41",
+  delivery:5,receipt_version:1,source:"c".repeat(64),snapshot:"a".repeat(64),receipt_digest:"b".repeat(64),
+  gross:13.42,net:11,vat:2.42,currency:"EUR",accounts:{receivable:{code:"9104"},revenue:{code:"9105"},vat:{code:"9106"}}};
+ const posts=[];
+ const client=createSyntheticSyncClient({base,origin,cookie:()=>"XSRF-TOKEN=synthetic",fetcher:async(url,init)=>{
+  if(url.endsWith("/sanctum/csrf-cookie"))return {ok:true};
+  assert.ok(url.endsWith("/companies/2/demo/sync-receipts/SYNTH-DOB-2026-B001/invoices/41/journal"));
+  if(init.method==="POST")posts.push(JSON.parse(init.body));
+  return {ok:true,json:async()=>({data:init.method==="GET"?{...flags,review,posted:false}:{...flags,posted:true,journal:9,invoice:41}})};
+ }});
+ await assert.rejects(client.reviewJournal(1,41,()=>true));
+ assert.equal(await client.reviewJournal(2,41,()=>false),null);
+ review.company=3;
+ await assert.rejects(client.reviewJournal(2,41,()=>true));
+ review.company=2;review.vat=2.41;
+ await assert.rejects(client.reviewJournal(2,41,()=>true));
+ review.vat=2.42;
+ assert.equal(posts.length,0);
+ assert.equal(await client.reviewJournal(2,41,r=>r.number==="SYN-OUT-41"),9);
+ assert.deepEqual(posts,[{confirmed:true,snapshot:review.snapshot}]);
+});
