@@ -3,7 +3,7 @@
 // Does NOT bypass the authoritative ledger or auto-post without independent review.
 // Uses ledgerEntryGuard.mjs for final balanced posting checks, closed-period lock, and idempotency.
 
-import crypto from "node:crypto";
+import { sha256SyncHex } from "../lib/sha256Sync.mjs";
 
 const DEFAULT_ACCOUNTS = Object.freeze({
   bank: "1100",
@@ -72,7 +72,7 @@ export function createAutoPostingProposalQueue({ ledgerGuard, accounts = DEFAULT
             { accountCode: accounts.bank, debitCents: 0, creditCents: absCents },
           ];
 
-      const idempotencyKey = `bank-prop:${crypto.createHash("sha256").update(`${ctx.tenantId}:${reconciliationRow.fingerprint}:${reconciliationRow.itemId}`).digest("hex").slice(0, 24)}`;
+      const idempotencyKey = `bank-prop:${sha256SyncHex(`${ctx.tenantId}:${reconciliationRow.fingerprint}:${reconciliationRow.itemId}`).slice(0, 24)}`;
 
       const proposal = deepFreeze({
         proposalId: id,

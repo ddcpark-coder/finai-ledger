@@ -8,7 +8,7 @@
 //   - Mandatory signed delivery proof digest (SHA-256 hex) when linking delivery notes.
 //   - Deep-frozen immutable records and append-only audit trail.
 
-import crypto from "node:crypto";
+import { sha256SyncHex } from "../lib/sha256Sync.mjs";
 
 const SUPPORTED_UNITS = new Set(["kos", "m2", "kg", "l", "ura"]);
 
@@ -193,9 +193,7 @@ export function createMaterialTraceabilityLedger() {
       const updatedDn = deepFreeze({ ...dn, invoicedQtyMilli: dn.invoicedQtyMilli + invoicedQtyMilli });
       deliveryLinks.set(dnKey, updatedDn);
 
-      const linkHash = crypto.createHash("sha256")
-        .update(`${ctx.tenantId}:${invoiceId}:${dn.deliveryNoteId}:${dn.workOrderId}:${dn.signatureSha256}:${invoicedQtyMilli}`)
-        .digest("hex");
+      const linkHash = sha256SyncHex(`${ctx.tenantId}:${invoiceId}:${dn.deliveryNoteId}:${dn.workOrderId}:${dn.signatureSha256}:${invoicedQtyMilli}`);
 
       const link = deepFreeze({
         invoiceId: String(invoiceId).trim(),
