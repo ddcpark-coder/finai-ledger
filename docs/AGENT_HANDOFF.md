@@ -1,16 +1,12 @@
 # FinAI 4.0 — Unified Multi-Agent Handoff (`AGENT_HANDOFF.md`)
 
-**Datum posodobitve:** 2026-12-28 (Cycle IV — Autonomous Integrated Business Engine & Multiplatform Release)
+**Datum posodobitve:** 2026-12-28 (SP07 Consolidated Integrated Business Engine)
 **Glavni aktivni agent:** Google Antigravity
-**Neaktivni agenti:** DeepSeek (na čakanju), Jules (izključen iz novih nalog)
+**Krovna naloga:** GitHub Issue #476 (SP07 — organizacijski sklop, ne spreminja formalnega številčenja `P01–P20`)
+**Potrjeno izhodišče:** `origin/main` @ `c29baf125689368bde39fd440e4e72236c4bfd77`
 **Repozitorij:** `ddcpark-coder/finai-ledger`
 
-## 1. Aktualno stanje glavne veje (`main`)
-
-**`origin/main` SHA ob začetku Cycle IV:** **`1c1429f`** (po združitvi PR #472).
-**PKI varnostno obvestilo (Issue #469):** Potrjeno odpravljeno na `origin/main` (`spomky-labs/pki-framework: 1.6.5`).
-
-Združeni PR-ji (Cycle III + III.2 + IV prevzem):
+## 1. Združeni PR-ji na `main` (do `c29baf1`)
 
 | PR | Merge SHA | Vsebina |
 |---|---|---|
@@ -20,30 +16,21 @@ Združeni PR-ji (Cycle III + III.2 + IV prevzem):
 | **#468** | `cf10074` | Phase D: sintetični uvoz bančnih izpiskov, usklajevanje, CWE-1236 CSV in pregledani predlogi knjiženja |
 | **#471** | `026a42b` | Phase D.2: sledljivost materiala delovnih nalogov in povezovanje podpisanih dobavnic z računi |
 | **#465** | `7ec3d79` | SP05 neodvisno sintetično knjiženje pregledanih računov + PKI `1.6.5` (`#469`) |
-| **#472** | `1c1429f` | Cycle III.2 zaključna predaja (`AGENT_HANDOFF.md` & `PROJECT_STATE.json`) |
+| **#472** | `1c1429f` | Cycle III.2 zaključna predaja |
+| **#474** | `501b020` | Cycle IV: izomorfni SHA-256, `SyntheticStatementProposalsPanel` v `BankingWorkspace.jsx`, `MaterialTraceabilityPanel` v `ProjectsWorkspace.jsx`, zlati test |
+| **#475** | `c29baf1` | Uskladitev preverjenega stanja Cycle IV |
 
-## 2. Aktivna veja Cycle IV
+## 2. Izvedene funkcionalnosti SP07 (veja `feature/sp07-integrated-business-engine`)
 
-- **Veja:** `feature/cycle4-integrated-business-engine` (Issue **#473**)
-- **Izvedene funkcionalnosti:**
-  1. `app/lib/sha256Sync.mjs` — izomorfni FIPS 180-4 SHA-256 (brez `node:crypto`, deluje identično v brskalniku, PWA, WebView2 in Node.js).
-  2. `app/banking/syntheticBankReconciliation.mjs`, `app/banking/autoPostingProposals.mjs`, `app/projects/materialTraceabilityLink.mjs` — pretvorjeni na `sha256SyncHex` (100 % browser-safe).
-  3. `app/banking/SyntheticStatementProposalsPanel.jsx` — interaktivni panel v `BankingWorkspace.jsx` (sintetični uvoz, SHA-256 deduplikacija, usklajevanje, CWE-1236 varni CSV, predlogi knjiženja, dokazljiva zavrnitev samopotrjevanja in neodvisna potrditev).
-  4. `app/projects/MaterialTraceabilityPanel.jsx` — interaktivni panel v `ProjectsWorkspace.jsx` (`LOT → delovni nalog → podpisana dobavnica → izdani račun` s SHA-256 dokazom in stroškom materiala v centih).
-  5. `tests/business/cycle4-integrated-engine.test.mjs` — zlati integracijski test celotne verige (`13/13 PASS` skupaj z obstoječimi poslovnimi testi).
+1. **`docs/SP07_GAP_MATRIX.md`** — natančna matrika stanja (*DEMO / IMPL / INT / FORMAL*) po vseh modulih FinAI 4.0.
+2. **`app/partners/PartnerOpenItemsPanel.jsx`**, vgrajen v `app/partners/PartnerWorkspace.jsx` — starostna analiza odprtih postavk (`current`, `1–30`, `31–60`, `61–90`, `90+`), kontrola kreditnega limita, povezana veriga dokumentov (`quote → order → delivery → invoice`) in CWE-1236 varni CSV izvoz.
+3. **`app/documents/DmsArchiveGuardPanel.jsx`**, vgrajen v `app/documents/DocumentsWorkspace.jsx` — SHA-256 arhiviranje, blokada knjiženja pred OCR pregledom (`OCR_REVIEW_REQUIRED_BEFORE_POSTING`), ločitev dolžnosti (`SELF_APPROVAL_FORBIDDEN`), neodvisna odobritev in zaščita knjiženih dokumentov (`POSTED_DOCUMENT_IMMUTABLE`).
+4. **`tests/business/sp07-full-business-engine.test.mjs`** — konsolidirani E2E test celotnega prodajnega in nabavnega procesa (`Quote → Order → Delivery → Invoice → Partial/Full Payment` + `PO → Receipt → Bill → DMS/OCR → Payment` + bruto bilanca `1200=0, 2200=0, 1100=782.00 EUR` + kreditni limit + CWE-1236 CSV + zaklep obdobja + storno).
 
-## 3. Formalna presoja in odprte naloge (`#382`, `#411`, `#427`, `#43`, `#51`, `#214`)
+## 3. Formalni napredek in odprte blokade
 
-- **Formalni prevzem FinAI 4.0:** **9/20 paketov (45 %)** — zavestno **ni povišan** brez zunanjih in fizičnih dokazil.
-  - `#382` (SP03 P09–P12): notranji dokazi PASS; uradna EN 16931 validacija in neodvisni pregled dostopnosti ostajata odprta.
-  - `#411` (SP04 P13–P14): Windows `0.1.17` in poslovni moduli v `main`; fizični offline rollback in podpisovanje ostajata odprta.
-  - `#427` (SP05 P15–P16): PWA šifriranje, loopback sinhronizacija in `#465` pregledano knjiženje v `main`; fizična kamera, Android in drugi brskalnik ostajajo odprti.
-  - `#43` / `#51` (OFFLINE-02 / 02D): jedro in šifrirana obnovitev napredujeta v CI; produkcijski certifikati in fizični prenos med napravami ostajajo odprti.
-  - `#214` (izolirana API avtomatizacija): read-only status gate deluje (`einteg86`), `finai-no-host` ostaja nedotaknjen.
-
-## 4. Varnostne in operativne omejitve
-
-- **Brez posegov:** `laskot48` (read-only), `laskoteka.si`, STNG, DNS, SSL, SSH ključi, Vercel.
-- **UVD Mode C (GitHub write):** varno blokiran (`blocked_no_scoped_token`).
-- **Namestitveni paketi:** `FinAI Desktop 0.1.17` in `UVD Studio 4.5.0-rc07` (`STANDARD` / `FULL OFFLINE`) so **nepodpisani razvojni paketi**. Fizični Windows/Android QA ni bil izveden v Linux VM okolju.
-- **Podatki:** izključno sintetični.
+- **Formalni prevzem FinAI 4.0:** **9/20 paketov (45 %)** — zavestno **ni povišan** brez zunanjih/fizičnih dokazil.
+- **Odprti paketi:** `#382` (SP03 `P09–P12`), `#411` (SP04 `P13–P14` — fizični Windows offline rollback in podpisovanje), `#427` (SP05 `P15–P16` — fizična Android naprava, kamera, OCR), `#43`/`#51` (OFFLINE-02 / 02D), `#214` (izolirana API avtomatizacija).
+- **UVD Mode C:** varno blokiran (`blocked_no_scoped_token`).
+- **Varnostne meje:** nobenih sprememb `laskot48` (read-only), `laskoteka.si`, STNG, DNS, SSL, SSH ali Vercel. Oznaka `finai-no-host` ohranjena. Izključno sintetični podatki.
+- **Naslednji korak (SP08):** fizični Windows QA za `FinAI Desktop 0.1.17` in `UVD Studio 4.5.0-rc07` (`STANDARD` / `FULL OFFLINE`), podpisovanje namestitvenih paketov, fizični mobilni PWA QA (`#427`) ter `P17–P20`.
