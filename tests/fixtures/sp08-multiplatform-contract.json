@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "1.0.0",
+  "scope": "synthetic-only",
+  "platforms": ["web", "windows", "mobile_pwa"],
+  "tenantId": "demo-co-1",
+  "period": "2026-12",
+  "vatCases": [
+    { "direction": "output", "netCents": 100000, "vatRateKey": "22", "expectedVatCents": 22000, "expectedGrossCents": 122000 },
+    { "direction": "output", "netCents": 20000, "vatRateKey": "9.5", "expectedVatCents": 1900, "expectedGrossCents": 21900 },
+    { "direction": "output", "netCents": 10000, "vatRateKey": "5", "expectedVatCents": 500, "expectedGrossCents": 10500 },
+    { "direction": "input", "netCents": 50000, "vatRateKey": "22", "expectedVatCents": 11000, "expectedGrossCents": 61000 },
+    { "direction": "input", "netCents": 10000, "vatRateKey": "0", "expectedVatCents": 0, "expectedGrossCents": 10000 }
+  ],
+  "expectedVatSummary": {
+    "totalOutputNetCents": 130000,
+    "totalOutputVatCents": 24400,
+    "totalInputNetCents": 60000,
+    "totalInputVatCents": 11000,
+    "netVatPayableCents": 13400,
+    "position": "payable"
+  },
+  "bomMrpCase": {
+    "parentSku": "UNIT-PRO",
+    "subAssemblySku": "FRAME-SUB",
+    "demandQtyMilli": 3000,
+    "expectedGrossBoltMilli": 12000,
+    "expectedNetShortageBoltMilli": 7000,
+    "expectedEstimatedPurchaseCents": 1400
+  }
+}
