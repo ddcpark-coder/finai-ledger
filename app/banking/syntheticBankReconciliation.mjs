@@ -8,11 +8,11 @@
 //   - Full, partial, overpayment and unmatched classification with human-review flag.
 //   - CWE-1236 formula-safe CSV export.
 
-import crypto from "node:crypto";
+import { sha256SyncHex } from "../lib/sha256Sync.mjs";
 import { assertBankCompany, referenceKey, suggestBankMatches } from "./bankMatching.mjs";
 
 function sha256Hex(input) {
-  return crypto.createHash("sha256").update(String(input), "utf8").digest("hex");
+  return sha256SyncHex(input);
 }
 
 function deepFreeze(value, seen = new WeakSet()) {

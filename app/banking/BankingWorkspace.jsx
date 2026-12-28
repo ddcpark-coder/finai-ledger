@@ -5,6 +5,7 @@ import {useEffect,useMemo,useState} from "react";
 import {euro} from "../issued/demoInvoice.mjs";
 import FinanceControlDemo from "./FinanceControlDemo";
 import CashflowScenarioPanel from "./CashflowScenarioPanel";
+import SyntheticStatementProposalsPanel from "./SyntheticStatementProposalsPanel";
 import {confirmBankMatch,resetCompanyBankMatches,suggestBankMatches} from "./bankMatching.mjs";
 
 const txs=[
@@ -162,5 +163,6 @@ export default function BankingWorkspace({context,companyId}){
        <time dateTime={event.at}>{new Date(event.at).toLocaleString("sl-SI")}</time>
      </div>)}
    </article>
+  <SyntheticStatementProposalsPanel companyId={companyId} openItems={openItems}/>
  </section>;
 }

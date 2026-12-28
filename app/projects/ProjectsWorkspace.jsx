@@ -1,6 +1,7 @@
 "use client";
 import {useMemo,useState} from "react";
 import ProductionScheduleDemo from "./ProductionScheduleDemo";
+import MaterialTraceabilityPanel from "./MaterialTraceabilityPanel";
 import {createDemoProject,addDemoProjectTask,logDemoProjectTime,demoProjectFinance} from "./demoProjects.mjs";
 
 const projects=[
@@ -168,6 +169,7 @@ export default function ProjectsWorkspace({context,companyId=1,onNavigate}){
      {subView==="Računi"&&<div className="line"><span>IR-2026-0054 · projektni račun</span><b>Račun</b></div>}
      {subView==="Priloge"&&<p>V prikaznem naboru za projekt ni dodatnih prilog.</p>}
    </div></article>}
+  <MaterialTraceabilityPanel companyId={companyId}/>
 
  </section>
 }
