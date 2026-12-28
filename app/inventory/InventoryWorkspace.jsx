@@ -1,4 +1,5 @@
 "use client";
+import BomMrpPanel from "./BomMrpPanel";
 import {useMemo,useState} from "react";
 import SharedDemoBusinessPulse from "../next11/SharedDemoBusinessPulse";
 import {reserveDemoStock,transferDemoStock,adjustDemoStock} from "./demoInventoryActions.mjs";
@@ -138,5 +139,6 @@ export default function InventoryWorkspace({context,companyId=1}){
  }}>＋ Nova demo inventura</button></div><div style={{padding:12}}>{inventories.filter(x=>x.status===subView||subView==="V teku"&&x.status==="V teku").map(x=><div className="line" key={x.number}><span>{x.number} · {x.date}</span><b>{x.description}</b></div>)}</div></article>}
  {tab==="Rezervacije"&&<article className="icard"><div className="ihead"><h3>Rezervacije · {subView}</h3></div><div style={{padding:12}}>{records.filter(x=>x.res>0&&(subView!=="Pomanjkanje"||x.avail<x.min)&&(subView!=="Sproščene")).map(x=><div key={x.sku} className="line"><span>{x.name} · {x.wh}</span><b>{x.res} rezervirano</b></div>)}{subView==="Sproščene"&&<p>Trenutno ni evidentiranih sproščenih rezervacij v demonstracijskem naboru.</p>}</div></article>}
  {tab==="Opozorila"&&<article className="icard"><div className="ihead"><h3>Opozorila · {subView}</h3></div><div style={{padding:12}}>{subView==="Minimum"?records.filter(x=>x.avail<x.min).map(x=><div key={x.sku} className="line"><span>{x.name}</span><b className="warn">Na voljo {x.avail} / minimum {x.min}</b></div>):<p>V demonstracijskih podatkih za ta pregled ni odprtih opozoril.</p>}</div></article>}
+ <BomMrpPanel companyId={companyId}/>
  </section>
 }
