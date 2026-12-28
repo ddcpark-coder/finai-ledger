@@ -1,4 +1,5 @@
 "use client";
+import VatEvidencePanel from "./VatEvidencePanel";
 import {useMemo,useState} from "react";
 
 const rows=[
@@ -89,5 +90,6 @@ export default function VatWorkspace({context}){
        <p>Priprava in spremljanje oddaje potekata prek ločenega modula eDavki / FURS. Ta prikaz je demonstracijski; oddaja na FURS se tukaj ne izvede.</p>
      </div></article>}
    </div>
+  <VatEvidencePanel companyId={companyId}/>
  </section>
 }
