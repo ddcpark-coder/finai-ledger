@@ -1,6 +1,7 @@
 "use client";
 import AdaptivePaneGrid from "../components/AdaptivePaneGrid";
 import {createDemoPartner,updateDemoPartner} from "./demoPartners.mjs";
+import PartnerOpenItemsPanel from "./PartnerOpenItemsPanel";
 import {useEffect,useMemo,useState} from "react";
 
 const partners=[
@@ -122,5 +123,6 @@ export default function PartnerWorkspace({context,companyId=1}){
        {detail==="balance"&&<p role="status" style={{fontSize:11}}>Demo terjatve: {selected.balance}. Podrobnih postavk v glavni knjigi ni; to ni računovodski izpis.</p>}</div>
      </aside>}{list.length===0&&<aside className="partnerCard" style={{padding:14,color:"var(--muted)",fontSize:10}}>Za izbrani pogled ni podatkov. Izberi drug podmodul ali filter.</aside>}
    </AdaptivePaneGrid>
+   <PartnerOpenItemsPanel companyId={companyId}/>
  </section>
 }
