@@ -28,6 +28,22 @@ function canonicalPayloadString(payload) {
   return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalPayloadString(payload[k])}`).join(",")}}`;
 }
 
+function assertJsonPayload(value, ancestors = new Set()) {
+  if (value === null || typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) return;
+  if (typeof value !== "object" || ancestors.has(value)) throw new Error("INVALID_JSON_PAYLOAD");
+  const array = Array.isArray(value);
+  if (!array && Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) throw new Error("INVALID_JSON_PAYLOAD");
+  if (array && Object.keys(value).length !== value.length) throw new Error("INVALID_JSON_PAYLOAD");
+  ancestors.add(value);
+  for (const key of Reflect.ownKeys(value)) {
+    if (array && key === "length") continue;
+    const d = Object.getOwnPropertyDescriptor(value, key);
+    if (typeof key !== "string" || !d.enumerable || !Object.hasOwn(d, "value") || (array && (!/^(0|[1-9][0-9]*)$/.test(key) || Number(key) >= value.length))) throw new Error("INVALID_JSON_PAYLOAD");
+    assertJsonPayload(d.value, ancestors);
+  }
+  ancestors.delete(value);
+}
+
 export function createSyncEnvelope({ tenantId, eventId, platform, entityType, entityId, revision, idempotencyKey, payload, occurredAt }) {
   if (typeof tenantId !== "string" || !tenantId.trim()) throw new Error("TENANT_ID_REQUIRED");
   if (typeof eventId !== "string" || !eventId.trim()) throw new Error("EVENT_ID_REQUIRED");
@@ -37,6 +53,7 @@ export function createSyncEnvelope({ tenantId, eventId, platform, entityType, en
   if (!Number.isSafeInteger(revision) || revision < 1) throw new Error("INVALID_REVISION");
   if (typeof idempotencyKey !== "string" || !idempotencyKey.trim()) throw new Error("IDEMPOTENCY_KEY_REQUIRED");
 
+  assertJsonPayload(payload);
   const payloadSha256 = sha256SyncHex(canonicalPayloadString(payload));
   return deepFreeze({
     schemaVersion: SYNC_SCHEMA_VERSION,
@@ -54,18 +71,31 @@ export function createSyncEnvelope({ tenantId, eventId, platform, entityType, en
 }
 
 export function createOfflineSyncQueue({ maxRetries = 5, baseBackoffMs = 2000 } = {}) {
+  if (!Number.isSafeInteger(maxRetries) || maxRetries < 1 || maxRetries > 20 || !Number.isSafeInteger(baseBackoffMs) || baseBackoffMs < 1 || baseBackoffMs > 60000) throw new Error("INVALID_RETRY_POLICY");
   const events = new Map();
   const idempotency = new Set();
 
-  const k = (tenantId, eventId) => `${tenantId}:${eventId}`;
+  const k = (tenantId, eventId) => JSON.stringify([tenantId, eventId]);
 
   return Object.freeze({
     enqueue(envelope) {
       if (!envelope || envelope.schemaVersion !== SYNC_SCHEMA_VERSION) {
         return { ok: false, reason: "INVALID_SCHEMA_VERSION" };
       }
+      try {
+        assertJsonPayload(envelope);
+        const checked = createSyncEnvelope(envelope);
+        if (checked.payloadSha256 !== envelope.payloadSha256 ||
+            ["tenantId", "eventId", "entityType", "entityId", "idempotencyKey"].some(key => checked[key] !== envelope[key]) ||
+            typeof envelope.occurredAt !== "string" || !Number.isFinite(Date.parse(envelope.occurredAt))) {
+          return { ok: false, reason: "INVALID_ENVELOPE_INTEGRITY" };
+        }
+        envelope = checked;
+      } catch {
+        return { ok: false, reason: "INVALID_ENVELOPE_INTEGRITY" };
+      }
       const key = k(envelope.tenantId, envelope.eventId);
-      const idem = `${envelope.tenantId}:${envelope.idempotencyKey}`;
+      const idem = k(envelope.tenantId, envelope.idempotencyKey);
       if (events.has(key) || idempotency.has(idem)) {
         return { ok: false, reason: "DUPLICATE_EVENT_REJECTED" };
       }
@@ -132,6 +162,8 @@ export function createOfflineSyncQueue({ maxRetries = 5, baseBackoffMs = 2000 } 
       const key = k(tenantId, eventId);
       const item = events.get(key);
       if (!item) return { ok: false, reason: "EVENT_NOT_FOUND" };
+      if (!["sending", "failed_retryable"].includes(item.status)) return { ok: false, reason: `INVALID_STATE:${item.status}` };
+      if (!Number.isSafeInteger(serverRevision) || serverRevision < 1) return { ok: false, reason: "INVALID_SERVER_REVISION" };
       const next = deepFreeze({
         ...item,
         status: "conflict",
@@ -146,8 +178,9 @@ export function createOfflineSyncQueue({ maxRetries = 5, baseBackoffMs = 2000 } 
       const key = k(tenantId, eventId);
       const item = events.get(key);
       if (!item) return { ok: false, reason: "EVENT_NOT_FOUND" };
+      if (item.status !== "sending") return { ok: false, reason: `INVALID_STATE:${item.status}` };
       const exhausted = item.attempts >= maxRetries;
-      const nextRetryDelayMs = exhausted ? 0 : baseBackoffMs * (2 ** Math.max(0, item.attempts - 1));
+      const nextRetryDelayMs = exhausted ? 0 : Math.min(3600000, baseBackoffMs * (2 ** Math.max(0, item.attempts - 1)));
       const next = deepFreeze({
         ...item,
         status: exhausted ? "failed_terminal" : "failed_retryable",

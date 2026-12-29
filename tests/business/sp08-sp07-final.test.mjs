@@ -149,3 +149,30 @@ test("SP08 C01/C04: cross-platform offline sync enforces replay dedup, authentic
   // Tenant isolation.
   assert.equal(queue.listByTenant("other-co").length, 0);
 });
+
+
+test("SP08 hardened queue rejects malformed envelopes and preserves terminal state", () => {
+  const make = (tenantId, eventId, idempotencyKey) => createSyncEnvelope({
+    tenantId, eventId, idempotencyKey, platform: "web", entityType: "invoice",
+    entityId: "I1", revision: 1, payload: { cents: 100 }
+  });
+  const q = createOfflineSyncQueue({maxRetries: 1});
+  const a = make("a:b", "c", "d");
+  const b = make("a", "b:c", "b:d");
+  assert.equal(q.enqueue({...a, payload: { cents: 999 }}).reason, "INVALID_ENVELOPE_INTEGRITY");
+  assert.equal(q.enqueue({...a, revision: 0}).reason, "INVALID_ENVELOPE_INTEGRITY");
+  assert.equal(q.enqueue(a).ok, true);
+  assert.equal(q.enqueue(b).ok, true);
+  q.markSending(a);
+  assert.equal(q.verifyAndAcceptAck({...a, ack: {...a, authenticated: true}}).ok, true);
+  assert.equal(q.recordConflict({...a, serverRevision: 2}).ok, false);
+  assert.equal(q.recordTransientFailure(a).ok, false);
+  assert.equal(q.listByTenant(a.tenantId)[0].status, "acked");
+  q.markSending(b);
+  assert.equal(q.recordTransientFailure(b).item.status, "failed_terminal");
+  assert.equal(q.recordConflict({...b, serverRevision: 2}).ok, false);
+  assert.equal(q.markSending(b).ok, false);
+  assert.throws(() => createOfflineSyncQueue({maxRetries: Infinity}), /INVALID_RETRY_POLICY/);
+  assert.throws(() => createSyncEnvelope({...a, payload: { cents: NaN }}), /INVALID_JSON_PAYLOAD/);
+  assert.throws(() => createSyncEnvelope({...a, payload: new Array(2)}), /INVALID_JSON_PAYLOAD/);
+});

@@ -40,3 +40,7 @@
 - **Odprti paketi:** `#382` (`P09–P12`), `#411` (`P13–P14`), `#427` (`P15–P16`), `#43`/`#51` (OFFLINE-02 / 02D), `#214` (izolirani API).
 - **Varnostne meje:** nobenih posegov v `laskot48` (read-only), `laskoteka.si`, STNG, DNS, SSL, SSH ali Vercel; `finai-no-host` ohranjena; UVD Mode C ostaja `blocked_no_scoped_token`.
 - **Naslednji koraki:** fizični Windows QA (rollback, DPI, podpisovanje) in fizični Android/kamera QA (`#427`), povezava `bomMrpEngine.mjs` in `vatEvidenceLedger.mjs` v namenske poglede ter nadaljevanje `P17–P20`.
+
+
+## SP08.3A – 2026-12-29
+ChatGPT #482: strict JSON payload/envelope digest checks, collision-free composite keys, terminal-state guards and bounded retry policy; focused regression added. CI pending. ACK still trusts caller-provided authentication flag; trusted transport, authenticated tenant context and durable encrypted queue remain open. No formal acceptance or hosting change.
