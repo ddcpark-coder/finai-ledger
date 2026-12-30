@@ -9,7 +9,7 @@ const rows=[
  {id:"VAT-004",doc:"PR-2026-0187",partner:"Petrol d.d.",dir:"Vstopni",base:"262,30 €",tax:"57,70 €",deduct:"57,70 €",country:"SI",tag:"DDV-O"}
 ];
 
-export default function VatWorkspace({context}){
+export default function VatWorkspace({context,companyId}){
  const section=context?.level2??"Pregled";
  const subView=context?.level3??"Obdobje";
  const [query,setQuery]=useState("");
