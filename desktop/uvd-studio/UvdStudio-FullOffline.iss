@@ -1,7 +1,7 @@
 ; FinAI UVD V4.1 VD-SP04 — FULL OFFLINE unsigned development installer.
 ; Bundles MicrosoftEdgeWebView2RuntimeInstallerX64.exe for clean offline Windows devices.
-#define AppName "FinAI UVD Studio V4.1 RC07 (FULL OFFLINE - unsigned dev)"
-#define AppVersion "4.5.0-rc07"
+#define AppName "FinAI UVD Studio 4.5.0 RC08 (FULL OFFLINE - unsigned dev)"
+#define AppVersion "4.5.0-rc08"
 #define AppExe "FinAI.UvdStudio.exe"
 
 [Setup]
@@ -16,7 +16,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 DisableProgramGroupPage=yes
 OutputDir=..\..\dist\uvd-installer
-OutputBaseFilename=FinAI-UVD-Studio-RC07-FULL-OFFLINE-win-x64-unsigned
+OutputBaseFilename=FinAI-UVD-Studio-RC08-FULL-OFFLINE-win-x64-unsigned
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -49,3 +49,4 @@ begin
     'pv', Version) and (Version <> '') and (Version <> '0.0.0.0');
   Result := not (UserInstalled or MachineInstalled);
 end;
+

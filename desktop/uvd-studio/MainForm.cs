@@ -4,6 +4,10 @@
 // 3. Encrypted local config storage (DPAPI), version history, import/export, DPI & theme controls.
 
 using System.Drawing;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Security.Cryptography;
+using System.Text;
 using System.Windows.Forms;
 using EIntegrator.Desktop.Uvd;
 using Microsoft.Web.WebView2.Core;
@@ -26,8 +30,11 @@ public sealed class MainForm : Form
 
     private bool _darkTheme = true;
     private string _locale = "sl";
-    private int _currentRevision;
-    private string _activeProfileId = "prof-default";
+    private bool _refreshingProfiles;
+    private bool _compact;
+    private UvdProfileEntry? _activeProfile;
+    private Action<bool>? _applyNativePreset;
+    private string _activeProfileId = string.Empty;
 
     private readonly Panel _nativeCanvas = new() { Dock = DockStyle.Fill, BackColor = Color.FromArgb(13, 27, 43) };
     private readonly Label _sampleFormLabel = new() { Text = "Obrazec (demo)", AutoSize = false, ForeColor = Color.White };
@@ -37,25 +44,34 @@ public sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "FinAI Universal Visual Designer V4.2 RC04 (razvojna nepodpisana izdaja)";
+        Text = "FinAI Universal Visual Designer 4.5.0 RC08 (razvojna nepodpisana izdaja)";
         Width = 1280;
         Height = 820;
         MinimumSize = new Size(920, 620);
 
         var resolvedId = RuntimeIdentityProvider.ResolveCurrent();
+        // OS-local synthetic studio is independent from FinAI authorization.
+        // Never allow an environment-variable identity hint to select another catalog.
+        var tenantId = resolvedId.Authenticated ? resolvedId.TenantId : "local-uvd-workstation";
+        var userId = resolvedId.Authenticated ? resolvedId.UserId :
+            System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value
+                ?? throw new InvalidOperationException("Manjka lokalna identiteta Windows.");
         _identity = new UvdHostIdentity(
-            TenantId: resolvedId.TenantId,
-            UserId: resolvedId.UserId,
-            Role: "designer",
-            Permissions: new HashSet<string>(StringComparer.Ordinal) { "uvd.read", "uvd.customize", "uvd.publish" },
-            Verified: true);
+            TenantId: tenantId,
+            UserId: userId,
+            Role: resolvedId.Authenticated ? resolvedId.Role : "local-synthetic",
+            Permissions: new HashSet<string>(StringComparer.Ordinal) { "uvd.read", "uvd.customize" },
+            Verified: resolvedId.Authenticated);
 
+        string DraftKey(string key) => Convert.ToHexString(SHA256.HashData(
+            Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new[] { _identity.TenantId, _identity.UserId, key }))));
         _bridge = new UvdWebView2Bridge(
-            loadDraft: key => _store.LoadLatestValid(_identity.TenantId, key),
+            loadDraft: key => _store.LoadLatestValid("scoped", DraftKey(key)),
             saveDraft: (key, json) =>
             {
-                var res = _store.SaveRevision(_identity.TenantId, key, json, _currentRevision, _identity.UserId, "WebView2 save");
-                if (res.Ok) _currentRevision = res.Revision;
+                var scoped = DraftKey(key);
+                var revision = _store.GetHistory("scoped", scoped).LastOrDefault()?.Revision ?? 0;
+                var res = _store.SaveRevision("scoped", scoped, json, revision, _identity.UserId, "WebView2 save");
                 UpdateStatus(res.Ok ? $"Shranjeno (rev. {res.Revision}, DPAPI šifrirano)" : $"Napaka: {res.Error}");
             },
             identity: _identity);
@@ -71,127 +87,101 @@ public sealed class MainForm : Form
         Controls.Add(_tabs);
         Controls.Add(_statusStrip);
 
-        RefreshProfileCombo();
+        TryProfileAction(RefreshProfileCombo);
         UpdateDpiIndicator();
         DpiChanged += (_, _) => UpdateDpiIndicator();
         Load += async (_, _) => await InitializeOfflineWebViewAsync();
         ApplyTheme();
     }
 
+    private void TryProfileAction(Action action)
+    {
+        try { action(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or CryptographicException or JsonException or ArgumentException)
+        { UpdateStatus($"Profil ni spremenjen: {ex.Message}"); }
+    }
+
     private void BuildProfileManagerToolbar()
     {
         var bar = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden };
-        bar.Items.Add(new ToolStripLabel("Profil:"));
+        bar.Items.Add(new ToolStripLabel("Osebni profil:"));
         _profileCombo.SelectedIndexChanged += (_, _) =>
         {
-            if (_profileCombo.SelectedItem is ProfileComboItem item)
-                _activeProfileId = item.Id;
+            if (_refreshingProfiles || _profileCombo.SelectedItem is not ProfileComboItem item) return;
+            TryProfileAction(() =>
+            {
+                if (!_profileStore.SetActive(_identity.TenantId, _identity.UserId, item.Id))
+                    throw new InvalidOperationException("Profil ni dostopen.");
+                RefreshProfileCombo();
+                UpdateStatus($"Izbran in trajno shranjen profil: {_activeProfile?.Name}.");
+            });
         };
         bar.Items.Add(_profileCombo);
-        bar.Items.Add("Nov", null, (_, _) =>
+        var add = new ToolStripDropDownButton("Nov (predloga)");
+        // Seven native presentation presets. They do not create or alter business data.
+        var presets = new (string Name, string Theme, string Density)[]
         {
-            var created = _profileStore.CreateProfile(_identity.TenantId, _identity.UserId, $"Profil {DateTime.Now:HH:mm:ss}", "{\"schemaVersion\":\"4.1.0\",\"theme\":\"dark\",\"locale\":\"sl\"}");
-            _activeProfileId = created.Id;
+            ("Privzeti", "dark", "comfortable"),
+            ("Računovodstvo", "light", "compact"),
+            ("Vodstvo", "light", "comfortable"),
+            ("Komerciala", "dark", "comfortable"),
+            ("Proizvodnja", "dark", "compact"),
+            ("Minimalistični", "light", "compact"),
+            ("Napredni analitični", "dark", "comfortable"),
+        };
+        foreach (var preset in presets)
+            add.DropDownItems.Add(preset.Name, null, (_, _) => TryProfileAction(() =>
+            {
+                _profileStore.CreateProfile(_identity.TenantId, _identity.UserId, $"{preset.Name} {DateTime.Now:HH:mm:ss}",
+                    JsonSerializer.Serialize(new { schemaVersion = "4.1.0", template = preset.Name, theme = preset.Theme, locale = "sl", density = preset.Density }));
+                RefreshProfileCombo();
+                UpdateStatus($"Ustvarjen osebni profil: {_activeProfile?.Name}.");
+            }));
+        bar.Items.Add(add);
+        bar.Items.Add("Podvoji", null, (_, _) => TryProfileAction(() =>
+        {
+            if (_profileStore.DuplicateProfile(_identity.TenantId, _identity.UserId, _activeProfileId) is null)
+                throw new InvalidOperationException("Profil ni dostopen.");
             RefreshProfileCombo();
-            UpdateStatus($"Ustvarjen profil: {created.Name}");
-        });
-        bar.Items.Add("Podvoji", null, (_, _) =>
+        }));
+        bar.Items.Add("Privzeti", null, (_, _) => TryProfileAction(() =>
         {
-            var dup = _profileStore.DuplicateProfile(_identity.TenantId, _identity.UserId, _activeProfileId);
-            if (dup is not null)
-            {
-                _activeProfileId = dup.Id;
-                RefreshProfileCombo();
-                UpdateStatus($"Podvojen profil: {dup.Name}");
-            }
-        });
-        bar.Items.Add("Privzeti", null, (_, _) =>
+            if (_profileStore.SetDefault(_identity.TenantId, _identity.UserId, _activeProfileId)) RefreshProfileCombo();
+        }));
+        bar.Items.Add("Izbriši", null, (_, _) => TryProfileAction(() =>
         {
-            if (_profileStore.SetDefault(_identity.TenantId, _identity.UserId, _activeProfileId))
-            {
-                RefreshProfileCombo();
-                UpdateStatus("Privzeti profil nastavljen.");
-            }
-        });
-        bar.Items.Add("Izbriši", null, (_, _) =>
+            if (MessageBox.Show(this, "Izbrišem izbrani osebni profil in njegovo zgodovino?", "Izbris profila",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            if (!_profileStore.DeleteProfile(_identity.TenantId, _identity.UserId, _activeProfileId))
+                throw new InvalidOperationException("Zadnjega profila ni mogoče izbrisati ali profil ni dostopen.");
+            RefreshProfileCombo();
+        }));
+        var more = new ToolStripDropDownButton("Varnost in prenos");
+        more.DropDownItems.Add("Izvozi .uvdprofile", null, (_, _) => TryProfileAction(ExportProfile));
+        more.DropDownItems.Add("Uvozi .uvdprofile", null, (_, _) => TryProfileAction(ImportProfile));
+        more.DropDownItems.Add("Zgodovina / obnovi revizijo", null, (_, _) => TryProfileAction(RecoverProfile));
+        more.DropDownItems.Add("Aktiviraj v FinAI (A)", null, (_, _) => TryProfileAction(() =>
         {
-            if (_profileStore.DeleteProfile(_identity.TenantId, _identity.UserId, _activeProfileId))
-            {
-                _activeProfileId = _profileStore.GetActive(_identity.TenantId, _identity.UserId).Id;
-                RefreshProfileCombo();
-                UpdateStatus("Profil izbrisan.");
-            }
-            else
-            {
-                UpdateStatus("Zadnjega profila ni mogoče izbrisati.");
-            }
-        });
-        bar.Items.Add(new ToolStripSeparator());
-        bar.Items.Add("Izvozi .uvdprofile", null, (_, _) =>
-        {
-            using var dlg = new SaveFileDialog { Filter = "UVD Profile (*.uvdprofile)|*.uvdprofile", FileName = "finai-layout.uvdprofile" };
-            if (dlg.ShowDialog(this) != DialogResult.OK) return;
-            _profileStore.ExportProfileFile(_identity.TenantId, _activeProfileId, dlg.FileName);
-            UpdateStatus("Profil izvožen v .uvdprofile.");
-        });
-        bar.Items.Add("Uvozi .uvdprofile", null, (_, _) =>
-        {
-            using var dlg = new OpenFileDialog { Filter = "UVD Profile (*.uvdprofile;*.json)|*.uvdprofile;*.json" };
-            if (dlg.ShowDialog(this) != DialogResult.OK) return;
-            var res = _profileStore.ImportProfileFile(_identity.TenantId, _identity.UserId, dlg.FileName);
-            if (res.Ok && res.Entry is not null)
-            {
-                _activeProfileId = res.Entry.Id;
-                RefreshProfileCombo();
-                UpdateStatus($"Uvožen profil: {res.Entry.Name}");
-            }
-            else
-            {
-                UpdateStatus($"Uvoz zavrnjen: {res.Error}");
-            }
-        });
-        bar.Items.Add("Aktiviraj v FinAI (A)", null, (_, _) =>
-        {
+            // Standalone OS fallback cannot authorize FinAI activation.
+            var identity = RuntimeIdentityProvider.ResolveCurrent();
+            if (!_identity.Verified || !identity.Authenticated || identity.TenantId != _identity.TenantId || identity.UserId != _identity.UserId)
+                throw new InvalidOperationException("Aktivacija v FinAI zahteva preverjeno sejo. Lokalno urejanje deluje brez nje.");
             var active = _profileStore.GetActive(_identity.TenantId, _identity.UserId);
-            var res = ProfileToWinFormsConverter.WriteAtomic(
-                _identity.TenantId,
-                _identity.UserId,
-                "finai.windows.main_window",
-                active.Name,
-                active.PayloadJson,
-                _darkTheme ? "dark" : "light",
-                mode: "A");
-            UpdateStatus(res.Ok
-                ? $"Profil '{active.Name}' aktiviran v FinAI (A · {res.ControlCount} kontrol · SHA256 {res.Sha256[..10]}…)."
-                : $"Aktivacija zavrnjena: {res.Error}");
-        });
-        bar.Items.Add("Objavi sistemski (B)", null, (_, _) =>
+            var res = ProfileToWinFormsConverter.WriteAtomic(_identity.TenantId, _identity.UserId,
+                "finai.windows.main_window", active.Name, active.PayloadJson, _darkTheme ? "dark" : "light", mode: "A");
+            UpdateStatus(res.Ok ? $"Profil aktiviran (A · {res.ControlCount} kontrol)." : $"Aktivacija zavrnjena: {res.Error}");
+        }));
+        more.DropDownItems.Add(new ToolStripMenuItem("Objavi sistemski (B) — potreben zaupanja vreden podpis") { Enabled = false });
+        more.DropDownItems.Add(new ToolStripMenuItem("Način C — potreben namenski dostop") { Enabled = false });
+        more.DropDownItems.Add("Povrni aktivacijo FinAI (A)", null, (_, _) => TryProfileAction(() =>
         {
-            if (!_identity.Permissions.Contains("uvd.publish"))
-            {
-                UpdateStatus("Zavrnjeno: manjka dovoljenje uvd.publish.");
-                return;
-            }
-            var active = _profileStore.GetActive(_identity.TenantId, _identity.UserId);
-            var res = ProfileToWinFormsConverter.WriteAtomic(
-                _identity.TenantId,
-                _identity.UserId,
-                "finai.windows.main_window",
-                active.Name,
-                active.PayloadJson,
-                _darkTheme ? "dark" : "light",
-                mode: "B",
-                publisherRole: _identity.Role,
-                publisherPermissions: _identity.Permissions);
-            UpdateStatus(res.Ok
-                ? $"Sistemski profil '{active.Name}' objavljen (B · {res.ControlCount} kontrol · SHA256 {res.Sha256[..10]}…)."
-                : $"Objava zavrnjena: {res.Error}");
-        });
-        bar.Items.Add("Povrni (A)", null, (_, _) =>
-        {
+            var identity = RuntimeIdentityProvider.ResolveCurrent();
+            if (!_identity.Verified || !identity.Authenticated || identity.TenantId != _identity.TenantId || identity.UserId != _identity.UserId)
+                throw new InvalidOperationException("Povrnitev v FinAI zahteva preverjeno sejo.");
             var ok = ProfileToWinFormsConverter.RollbackLastValid(_identity.TenantId, _identity.UserId, "finai.windows.main_window", mode: "A");
             UpdateStatus(ok ? "Obnovljen zadnji veljavni osebni profil (A)." : "Ni predhodne varnostne kopije za povrnitev.");
-        });
+        }));
+        bar.Items.Add(more);
         Controls.Add(bar);
     }
 
@@ -202,33 +192,69 @@ public sealed class MainForm : Form
 
     private void RefreshProfileCombo()
     {
-        _profileCombo.Items.Clear();
+        var active = _profileStore.GetActive(_identity.TenantId, _identity.UserId);
         var list = _profileStore.ListProfiles(_identity.TenantId, _identity.UserId);
-        foreach (var p in list)
+        _refreshingProfiles = true;
+        try
         {
-            var label = $"{(p.IsDefault ? "★ " : "")}{p.Name} (rev.{p.Revision})";
-            var item = new ProfileComboItem(p.Id, label);
-            _profileCombo.Items.Add(item);
-            if (p.Id == _activeProfileId) _profileCombo.SelectedItem = item;
+            _profileCombo.Items.Clear();
+            _activeProfile = active;
+            _activeProfileId = active.Id;
+            foreach (var p in list)
+            {
+                var item = new ProfileComboItem(p.Id, $"{(p.IsDefault ? "★ " : "")}{p.Name} (rev.{p.Revision})");
+                _profileCombo.Items.Add(item);
+                if (p.Id == active.Id) _profileCombo.SelectedItem = item;
+            }
         }
-        if (_profileCombo.SelectedIndex < 0 && _profileCombo.Items.Count > 0)
-            _profileCombo.SelectedIndex = 0;
+        finally { _refreshingProfiles = false; }
+        using var doc = JsonDocument.Parse(active.PayloadJson);
+        var root = doc.RootElement;
+        string ReadSetting(string key, string fallback)
+        {
+            if (root.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String) return value.GetString()!;
+            if (root.TryGetProperty("layout", out var layout) && layout.ValueKind == JsonValueKind.Object &&
+                layout.TryGetProperty(key, out value) && value.ValueKind == JsonValueKind.String) return value.GetString()!;
+            return fallback;
+        }
+        _darkTheme = ReadSetting("theme", "dark") != "light";
+        _locale = ReadSetting("locale", "sl") == "en" ? "en" : "sl";
+        _compact = ReadSetting("density", "comfortable") == "compact";
+        ApplyTheme();
+        ApplyLocale();
+        _applyNativePreset?.Invoke(_compact);
+    }
+
+    private void SavePresentation(string name, string value)
+    {
+        TryProfileAction(() =>
+        {
+            var active = _activeProfile ?? throw new InvalidOperationException("Ni izbranega profila.");
+            var payload = JsonNode.Parse(active.PayloadJson)!.AsObject();
+            payload[name] = value;
+            if (payload["layout"] is JsonObject layout) layout[name] = value;
+            if (payload["deviceSettings"] is JsonObject settings && (name is "theme" or "locale")) settings[name] = value;
+            var res = _profileStore.SaveProfile(_identity.TenantId, _identity.UserId, active.Id, payload.ToJsonString(), active.Revision,
+                $"Sprememba videza: {name}");
+            RefreshProfileCombo();
+            UpdateStatus(res.Ok ? $"Videz shranjen (rev. {res.Entry!.Revision})." : $"Sprememba ni shranjena: {res.Error}.");
+        });
     }
 
     private void BuildMenuAndToolbar()
     {
         var menu = new MenuStrip();
         var fileMenu = new ToolStripMenuItem("Datoteka");
-        fileMenu.DropDownItems.Add("Uvozi JSON…", null, (_, _) => ImportConfig());
-        fileMenu.DropDownItems.Add("Izvozi JSON…", null, (_, _) => ExportConfig());
-        fileMenu.DropDownItems.Add("Obnovi zadnjo veljavno", null, (_, _) => RecoverLatest());
+        fileMenu.DropDownItems.Add("Uvozi profil…", null, (_, _) => TryProfileAction(ImportProfile));
+        fileMenu.DropDownItems.Add("Izvozi profil…", null, (_, _) => TryProfileAction(ExportProfile));
+        fileMenu.DropDownItems.Add("Zgodovina / obnovi revizijo", null, (_, _) => TryProfileAction(RecoverProfile));
         fileMenu.DropDownItems.Add(new ToolStripSeparator());
         fileMenu.DropDownItems.Add("Izhod", null, (_, _) => Close());
 
         var viewMenu = new ToolStripMenuItem("Pogled");
-        viewMenu.DropDownItems.Add("Preklopi temo (svetla/temna)", null, (_, _) => { _darkTheme = !_darkTheme; ApplyTheme(); });
-        viewMenu.DropDownItems.Add("Preklopi jezik (SL/EN)", null, (_, _) => ToggleLocale());
-
+        viewMenu.DropDownItems.Add("Preklopi temo (svetla/temna)", null, (_, _) => SavePresentation("theme", _darkTheme ? "light" : "dark"));
+        viewMenu.DropDownItems.Add("Preklopi jezik (SL/EN)", null, (_, _) => SavePresentation("locale", _locale == "sl" ? "en" : "sl"));
+        viewMenu.DropDownItems.Add("Preklopi gostoto", null, (_, _) => SavePresentation("density", _compact ? "comfortable" : "compact"));
         menu.Items.Add(fileMenu);
         menu.Items.Add(viewMenu);
         MainMenuStrip = menu;
@@ -275,13 +301,14 @@ public sealed class MainForm : Form
         }
 
         var toolbar = new ToolStrip();
-        toolbar.Items.Add("Široka postavitev", null, (_, _) => ApplyPreset(false));
-        toolbar.Items.Add("Kompaktna postavitev", null, (_, _) => ApplyPreset(true));
+        toolbar.Items.Add("Široka postavitev", null, (_, _) => SavePresentation("density", "comfortable"));
+        toolbar.Items.Add("Kompaktna postavitev", null, (_, _) => SavePresentation("density", "compact"));
         toolbar.Items.Add("Skrij/prikaži tabelo", null, (_, _) =>
         {
             adapter.TryApplyPlacement(new("invoiceTable", 20, 100, 760, 220, !_sampleTable.Visible), out _);
         });
 
+        _applyNativePreset = ApplyPreset;
         ApplyPreset(false);
         tab.Controls.Add(_nativeCanvas);
         tab.Controls.Add(toolbar);
@@ -318,35 +345,45 @@ public sealed class MainForm : Form
         }
     }
 
-    private void ImportConfig()
+    private void ImportProfile()
     {
-        using var dialog = new OpenFileDialog { Filter = "JSON (*.json)|*.json" };
+        using var dialog = new OpenFileDialog { Filter = "UVD Profile (*.uvdprofile;*.json)|*.uvdprofile;*.json" };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
-        var res = _store.ImportFromFile(_identity.TenantId, "default", dialog.FileName, _currentRevision, _identity.UserId);
-        if (res.Ok) _currentRevision = res.Revision;
-        UpdateStatus(res.Ok ? $"Uvoženo kot rev. {res.Revision}" : $"Uvoz zavrnjen: {res.Error}");
+        var res = _profileStore.ImportProfileFile(_identity.TenantId, _identity.UserId, dialog.FileName);
+        if (res.Ok) RefreshProfileCombo();
+        UpdateStatus(res.Ok ? "Profil uvožen kot nova osebna kopija." : $"Uvoz zavrnjen: {res.Error}");
     }
 
-    private void ExportConfig()
+    private void ExportProfile()
     {
-        using var dialog = new SaveFileDialog { Filter = "JSON (*.json)|*.json", FileName = "uvd-layout-export.json" };
+        using var dialog = new SaveFileDialog { Filter = "UVD Profile (*.uvdprofile)|*.uvdprofile", FileName = "finai-layout.uvdprofile" };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
-        var ok = _store.ExportToFile(_identity.TenantId, "default", dialog.FileName);
-        UpdateStatus(ok ? "Konfiguracija izvožena." : "Ni shranjene konfiguracije za izvoz.");
+        _profileStore.ExportProfileFile(_identity.TenantId, _identity.UserId, _activeProfileId, dialog.FileName);
+        UpdateStatus("Osebni profil izvožen.");
     }
 
-    private void RecoverLatest()
+    private void RecoverProfile()
     {
-        var json = _store.LoadLatestValid(_identity.TenantId, "default");
-        UpdateStatus(json is not null ? $"Obnovljena zadnja veljavna konfiguracija ({json.Length} znakov)." : "Ni zadnje veljavne konfiguracije.");
+        var p = _activeProfile ?? throw new InvalidOperationException("Ni izbranega profila.");
+        using var dialog = new Form { Text = "Obnovi revizijo profila", Width = 580, Height = 190, StartPosition = FormStartPosition.CenterParent };
+        var revisions = new ComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList };
+        foreach (var r in p.History.AsEnumerable().Reverse())
+            revisions.Items.Add(new ProfileComboItem(r.Revision.ToString(), $"Rev. {r.Revision} · {r.TimestampUtc} · {r.Note}"));
+        revisions.SelectedIndex = 0;
+        var button = new Button { Dock = DockStyle.Bottom, Text = "Obnovi kot novo revizijo", DialogResult = DialogResult.OK };
+        dialog.Controls.Add(revisions);
+        dialog.Controls.Add(button);
+        dialog.AcceptButton = button;
+        if (dialog.ShowDialog(this) != DialogResult.OK || revisions.SelectedItem is not ProfileComboItem selected) return;
+        var res = _profileStore.RestoreRevision(_identity.TenantId, _identity.UserId, p.Id, int.Parse(selected.Id), p.Revision);
+        RefreshProfileCombo();
+        UpdateStatus(res.Ok ? $"Profil obnovljen (nova rev. {res.Entry!.Revision})." : $"Obnova zavrnjena: {res.Error}");
     }
 
-    private void ToggleLocale()
+    private void ApplyLocale()
     {
-        _locale = _locale == "sl" ? "en" : "sl";
         _sampleFormLabel.Text = _locale == "en" ? "Form (demo)" : "Obrazec (demo)";
         _sampleActionBtn.Text = _locale == "en" ? "Event preserved" : "Dogodek ohranjen";
-        UpdateStatus(_locale == "en" ? "Language switched to EN" : "Jezik preklopljen na SL");
     }
 
     private void ApplyTheme()
@@ -363,3 +400,4 @@ public sealed class MainForm : Form
 
     private void UpdateStatus(string message) => _statusLabel.Text = message;
 }
+
