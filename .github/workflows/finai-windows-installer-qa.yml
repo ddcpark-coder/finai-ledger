@@ -91,7 +91,7 @@ jobs:
           }
           Write-Output 'FINAI_SIGNED_MICROSOFT_WEBVIEW2_OFFLINE_RUNTIME=PASS'
 
-      - name: Create unsigned synthetic QA installer using Inno Setup
+      - name: Create unsigned FULL OFFLINE and STANDARD installers from the same native build
         shell: pwsh
         run: |
           $pf86 = [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFilesX86)
@@ -115,66 +115,51 @@ jobs:
           }
           $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash
           Write-Output "FINAI_UNSIGNED_SYNTHETIC_INSTALLER_SHA256=$hash"
-          "$hash  $($installer.Name)" | Set-Content dist/installer/finai-0.1.17.sha256 -Encoding ascii
+          "$hash  $($installer.Name)" | Set-Content dist/installer/finai-0.1.18.sha256 -Encoding ascii
           @{
             schemaVersion = 2
             channel = 'synthetic_qa'
             target = 'windows_full_offline'
             architecture = 'win-x64'
-            version = '0.1.17'
-            minimumInstalledVersion = '0.1.16'
+            version = '0.1.18'
+            minimumInstalledVersion = '0.1.17'
             artifactSha256 = $hash.ToLowerInvariant()
             gitCommitSha = $env:GITHUB_SHA
             recoveryPointRequired = $true
           } | ConvertTo-Json -Compress | Set-Content dist/installer/rapidupdate-manifest.json -Encoding utf8NoBOM
           Write-Output 'FINAI_WINDOWS_OFFLINE_QA_INSTALLER=PASS'
+          & $compiler '/DStandardEdition=1' 'desktop/windows/FinAI.iss'
+          if ($LASTEXITCODE -ne 0) { throw 'STANDARD QA installer compilation failed' }
+          $standard = Get-Item 'dist/installer/e-integrator-desktop-standard-setup-win-x64-unsigned.exe'
+          if ($standard.Length -lt 20000000 -or $standard.Length -ge $installer.Length) {
+            throw 'Unexpected STANDARD package size'
+          }
+          $standardHash = (Get-FileHash $standard.FullName -Algorithm SHA256).Hash
+          Write-Output "FINAI_UNSIGNED_SYNTHETIC_STANDARD_SHA256=$standardHash"
+          "$standardHash  $($standard.Name)" | Set-Content dist/installer/finai-0.1.18-standard.sha256 -Encoding ascii
+          @{
+            schemaVersion = 2
+            channel = 'synthetic_qa'
+            target = 'windows_standard'
+            architecture = 'win-x64'
+            version = '0.1.18'
+            minimumInstalledVersion = '0.1.17'
+            artifactSha256 = $standardHash.ToLowerInvariant()
+            gitCommitSha = $env:GITHUB_SHA
+            recoveryPointRequired = $true
+          } | ConvertTo-Json -Compress | Set-Content dist/installer/rapidupdate-standard-manifest.json -Encoding utf8NoBOM
+          Write-Output 'FINAI_WINDOWS_STANDARD_QA_INSTALLER=PASS'
 
-      - name: Retrieve exact previous 0.1.16 QA installer
+      - name: Retrieve exact previous 0.1.17 QA installer
         id: previous-artifact
         uses: actions/download-artifact@v4
-        continue-on-error: true
         with:
           github-token: ${{ github.token }}
-          run-id: 51308233203
-          name: finai-0.1.16-win-x64-offline-qa-unsigned
+          run-id: 52716807830
+          name: finai-0.1.17-win-x64-offline-qa-unsigned
           path: previous-artifact
 
-      # Artifact retention is seven days. Rebuild the pinned prior source if
-      # expired, rather than silently testing the new executable twice.
-      - uses: actions/checkout@v4
-        if: steps.previous-artifact.outcome != 'success'
-        with:
-          ref: 3a4c3feb3fbcbaee905c32ffd79e3318f54101da
-          path: previous-source
-          persist-credentials: false
-
-      - name: Rebuild pinned 0.1.16 baseline only if old artifact unavailable
-        if: steps.previous-artifact.outcome != 'success'
-        shell: pwsh
-        run: |
-          $runtime = (Resolve-Path 'buildtools/MicrosoftEdgeWebView2RuntimeInstallerX64.exe').Path
-          Push-Location previous-source
-          try {
-            npm install --no-audit --no-fund --package-lock=false
-            if ($LASTEXITCODE -ne 0) { throw 'Baseline dependencies failed' }
-            npm run build
-            if ($LASTEXITCODE -ne 0) { throw 'Baseline static build failed' }
-            dotnet publish desktop/windows/EIntegrator.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishTrimmed=false -o dist/windows
-            if ($LASTEXITCODE -ne 0) { throw 'Baseline native build failed' }
-            New-Item -ItemType Directory -Force dist/windows/wwwroot,buildtools | Out-Null
-            Copy-Item out/* dist/windows/wwwroot -Recurse -Force
-            Copy-Item $runtime buildtools/MicrosoftEdgeWebView2RuntimeInstallerX64.exe
-            $compiler = @(
-              (Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFilesX86)) 'Inno Setup 6\ISCC.exe'),
-              (Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)) 'Inno Setup 6\ISCC.exe')
-            ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-            if (-not $compiler) { throw 'Baseline compiler missing' }
-            & $compiler 'desktop/windows/FinAI.iss'
-            if ($LASTEXITCODE -ne 0) { throw 'Baseline installer compilation failed' }
-            Write-Output 'FINAI_BASELINE_REBUILT_FROM_PINNED_SOURCE=PASS'
-          } finally { Pop-Location }
-
-      - name: Upgrade installed 0.1.16 to 0.1.17 and verify encrypted vault and return
+      - name: Upgrade installed 0.1.17 to 0.1.18 and verify encrypted vault and return
         shell: pwsh
         run: |
           if ($env:GITHUB_ACTIONS -ne 'true' -or $env:CI -ne 'true' -or
@@ -185,13 +170,10 @@ jobs:
           $target = Join-Path $env:RUNNER_TEMP 'finai-isolated-upgrade-installed'
           if (Test-Path $target) { throw 'Upgrade QA destination already exists' }
           $args = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $target + '"'))
-          if ('${{ steps.previous-artifact.outcome }}' -eq 'success') {
-            $old = (Resolve-Path 'previous-artifact/e-integrator-desktop-offline-setup-win-x64-unsigned.exe').Path
-            if ((Get-FileHash $old -Algorithm SHA256).Hash -ne '582668AC0E6FE393E57FB730B810705838B2558A6996783A67AFEDD4D8F6BA17') { throw 'Previous installer digest mismatch' }
-            Write-Output 'FINAI_PREVIOUS_EXACT_ARTIFACT=PASS'
-          } else {
-            $old = (Resolve-Path 'previous-source/dist/installer/e-integrator-desktop-offline-setup-win-x64-unsigned.exe').Path
-          }
+          # No source reconstruction or fallback to current executable.
+          $old = (Resolve-Path 'previous-artifact/e-integrator-desktop-offline-setup-win-x64-unsigned.exe').Path
+          if ((Get-FileHash $old -Algorithm SHA256).Hash -ne '20405D83B73ACFF44AA844CBBC02FCAFF1945F31015D2EAC3B45F22B32063364') { throw 'Previous installer digest mismatch' }
+          Write-Output 'FINAI_PREVIOUS_EXACT_ARTIFACT=PASS'
           $first = Start-Process -FilePath $old -ArgumentList $args -Wait -PassThru
           if ($first.ExitCode -ne 0) { throw "Offline QA setup failed $($first.ExitCode)" }
           $installedExe = Join-Path $target 'EIntegrator.Desktop.exe'
@@ -200,20 +182,25 @@ jobs:
             throw 'Installed offline Windows app is incomplete'
           }
           $oldVersion = (Get-Item $installedExe).VersionInfo.FileVersion
-          if ($oldVersion -ne '0.1.16.0') { throw "Expected prior executable 0.1.16.0, got $oldVersion" }
+          if ($oldVersion -ne '0.1.17.0') { throw "Expected prior executable 0.1.17.0, got $oldVersion" }
           $oldExeHash = (Get-FileHash $installedExe -Algorithm SHA256).Hash
           $seed = Start-Process -FilePath $installedExe -ArgumentList '--qa-installer-seed' -Wait -PassThru
           if ($seed.ExitCode -ne 0) { throw "Synthetic encrypted upgrade fixture creation failed (category $($seed.ExitCode))" }
           # Refuse the new installer unless the earlier encrypted recovery point
           # and the exact offline build artifact match the version-bound manifest.
-          $preflight = node ops/finai-rapidupdate-preflight.mjs 0.1.17 ($oldVersion -replace '\.0$','')
+          $preflight = node ops/finai-rapidupdate-preflight.mjs 0.1.18 ($oldVersion -replace '\.0$','')
           if ($LASTEXITCODE -ne 0 -or $preflight -notcontains 'FINAI_RAPIDUPDATE_UNSIGNED_DEV_PREFLIGHT=PASS') { throw 'RapidUpdate preflight failed; existing installation untouched' }
           Write-Output $preflight
+          # Before upgrading the installed 0.1.17, also validate the exact
+          # STANDARD artifact against the same recovery evidence and prior version.
+          $standardPreflight = node ops/finai-rapidupdate-preflight.mjs 0.1.18 ($oldVersion -replace '\.0$','') standard
+          if ($LASTEXITCODE -ne 0 -or $standardPreflight -notcontains 'FINAI_RAPIDUPDATE_UNSIGNED_DEV_PREFLIGHT=PASS') { throw 'STANDARD RapidUpdate preflight failed' }
+          Write-Output 'FINAI_RAPIDUPDATE_STANDARD_PREFLIGHT=PASS'
           $second = Start-Process -FilePath $installer -ArgumentList $args -Wait -PassThru
           if ($second.ExitCode -ne 0) { throw "Offline reinstall failed $($second.ExitCode)" }
           $newVersion = (Get-Item $installedExe).VersionInfo.FileVersion
-          if ($newVersion -ne '0.1.17.0' -or (Get-FileHash $installedExe -Algorithm SHA256).Hash -eq $oldExeHash) {
-            throw 'Upgrade did not replace previous executable with 0.1.17'
+          if ($newVersion -ne '0.1.18.0' -or (Get-FileHash $installedExe -Algorithm SHA256).Hash -eq $oldExeHash) {
+            throw 'Upgrade did not replace previous executable with 0.1.18'
           }
           $startup = Start-Process -FilePath $installedExe -ArgumentList '--qa-desktop-startup' -Wait -PassThru
           if ($startup.ExitCode -ne 0) { throw "Installed graphical startup QA failed ($($startup.ExitCode))" }
@@ -224,7 +211,7 @@ jobs:
           }
           Write-Output 'FINAI_PHASE_RESERVATION_WIP_RESTORE=PASS'
           Write-Output 'FINAI_PARTIAL_DISPATCH_INVOICE_RESTORE=PASS'
-          Write-Output 'FINAI_WINDOWS_VERSION_UPGRADE_0116_TO_0117=PASS'
+          Write-Output 'FINAI_WINDOWS_VERSION_UPGRADE_0117_TO_0118=PASS'
           Write-Output 'FINAI_WINDOWS_PAID_RETURN_AND_PORTABLE_RESTORE=PASS'
           Write-Output 'FINAI_WINDOWS_CREDIT_INVOICE_SETTLEMENT_RESTORE=PASS'
           Write-Output 'FINAI_WINDOWS_PARTIAL_CREDIT_AND_PERIOD_CLOSE_RESTORE=PASS'
@@ -238,13 +225,48 @@ jobs:
           Write-Output 'FINAI_WINDOWS_REINSTALL_ENCRYPTED_VAULT_PRESERVED=PASS'
           Write-Output 'FINAI_OFFLINE_REINSTALL_WITHOUT_DATA_RESET=PASS'
 
-      - name: Store unsigned QA installer for internal review only
+      - name: STANDARD same-version reinstall smoke with existing WebView2 runtime
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_ACTIONS -ne 'true' -or $env:CI -ne 'true' -or -not (Test-Path $env:RUNNER_TEMP)) {
+            throw 'Isolated GitHub Actions QA required'
+          }
+          $target = Join-Path $env:RUNNER_TEMP 'finai-isolated-upgrade-installed'
+          $exe = Join-Path $target 'EIntegrator.Desktop.exe'
+          $nativeHash = (Get-FileHash $exe -Algorithm SHA256).Hash
+          $installer = Get-Item 'dist/installer/e-integrator-desktop-standard-setup-win-x64-unsigned.exe'
+          $manifest = Get-Content 'dist/installer/rapidupdate-standard-manifest.json' -Raw | ConvertFrom-Json
+          if ((Get-FileHash $installer.FullName -Algorithm SHA256).Hash -ne $manifest.artifactSha256 -or $manifest.gitCommitSha -ne $env:GITHUB_SHA -or $manifest.target -ne 'windows_standard') {
+            throw 'STANDARD artifact changed after preflight'
+          }
+          $args = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $target + '"'))
+          $setup = Start-Process -FilePath $installer.FullName -ArgumentList $args -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "STANDARD setup failure $($setup.ExitCode)" }
+          if ((Get-Item $exe).VersionInfo.FileVersion -ne '0.1.18.0' -or (Get-FileHash $exe -Algorithm SHA256).Hash -ne $nativeHash -or -not (Test-Path (Join-Path $target 'wwwroot/offline/index.html'))) {
+            throw 'STANDARD install differs from verified FULL OFFLINE app'
+          }
+          $startup = Start-Process -FilePath $exe -ArgumentList '--qa-desktop-startup' -Wait -PassThru
+          if ($startup.ExitCode -ne 0) { throw "STANDARD startup QA failed ($($startup.ExitCode))" }
+          Write-Output 'FINAI_WINDOWS_STANDARD_REINSTALL_STARTUP=PASS'
+
+      - name: Store unsigned FULL OFFLINE QA installer for internal review only
         uses: actions/upload-artifact@v4
         with:
-          name: finai-0.1.17-win-x64-offline-qa-unsigned
+          name: finai-0.1.18-win-x64-offline-qa-unsigned
           path: |
             dist/installer/e-integrator-desktop-offline-setup-win-x64-unsigned.exe
-            dist/installer/finai-0.1.17.sha256
+            dist/installer/finai-0.1.18.sha256
             dist/installer/rapidupdate-manifest.json
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Store unsigned STANDARD QA installer for internal review only
+        uses: actions/upload-artifact@v4
+        with:
+          name: finai-0.1.18-win-x64-standard-qa-unsigned
+          path: |
+            dist/installer/e-integrator-desktop-standard-setup-win-x64-unsigned.exe
+            dist/installer/finai-0.1.18-standard.sha256
+            dist/installer/rapidupdate-standard-manifest.json
           retention-days: 7
           if-no-files-found: error

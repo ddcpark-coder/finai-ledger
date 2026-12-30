@@ -73,19 +73,23 @@ export async function verifyUpdatePreflight({
 }
 
 async function main() {
-  const [version, currentVersion] = process.argv.slice(2);
-  if (process.argv.length !== 4 || process.platform !== "win32" || process.env.CI !== "true"
+  const [version, currentVersion, edition = "full"] = process.argv.slice(2);
+  if (![4, 5].includes(process.argv.length) || !["full", "standard"].includes(edition) || process.platform !== "win32" || process.env.CI !== "true"
     || process.env.GITHUB_ACTIONS !== "true" || process.env.GITHUB_REPOSITORY !== "ddcpark-coder/finai-ledger"
     || !process.env.RUNNER_TEMP || !process.env.GITHUB_WORKSPACE)
     throw new Error("ISOLATED_SYNTHETIC_GITHUB_WINDOWS_QA_REQUIRED");
   const dir = join(process.env.GITHUB_WORKSPACE, "dist", "installer");
   const root = join(process.env.RUNNER_TEMP, "finai-synthetic-installer-upgrade-v1");
-  const manifest = JSON.parse(await readFile(await assertRegularFile(join(dir, "rapidupdate-manifest.json")), "utf8"));
+  const standard = edition === "standard";
+  const manifestName = standard ? "rapidupdate-standard-manifest.json" : "rapidupdate-manifest.json";
+  const artifactName = standard ? "e-integrator-desktop-standard-setup-win-x64-unsigned.exe"
+    : "e-integrator-desktop-offline-setup-win-x64-unsigned.exe";
+  const manifest = JSON.parse(await readFile(await assertRegularFile(join(dir, manifestName)), "utf8"));
   const expected = (await readFile(await assertRegularFile(join(root, "expected.txt")), "ascii")).trim().split(/\r?\n/);
   if (expected.length !== 5 || manifest.version !== version) throw new Error("INVALID_QA_EVIDENCE_OR_VERSION");
   const result = await verifyUpdatePreflight({
-    manifest, currentVersion, expectedTarget: "windows_full_offline", expectedArchitecture: "win-x64",
-    expectedCommit: process.env.GITHUB_SHA, artifactPath: join(dir, "e-integrator-desktop-offline-setup-win-x64-unsigned.exe"),
+    manifest, currentVersion, expectedTarget: standard ? "windows_standard" : "windows_full_offline", expectedArchitecture: "win-x64",
+    expectedCommit: process.env.GITHUB_SHA, artifactPath: join(dir, artifactName),
     recoveryPath: join(root, "recovery.finai"), expectedRecoveryHash: expected[3], allowUnsignedDev: true,
   });
   if (!result.allowed || result.signatureStatus !== "unsigned_dev_only")
