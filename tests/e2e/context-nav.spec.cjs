@@ -14,6 +14,27 @@ test("deep link opens a contextual VAT view and changes visible content",async({
   await expect(page.getByRole("heading",{name:/DDV evidence.*Izhodni DDV/})).toBeVisible();
 });
 
+test("VAT evidence follows the selected synthetic company without runtime errors",async({page})=>{
+  const errors=[];
+  page.on("pageerror",error=>errors.push(error.message));
+  await page.goto("/?module=vat&view=DDV+evidence&subview=Izhodni+DDV");
+  const panel=page.getByTestId("vat-evidence-panel");
+  await expect(panel).toBeVisible();
+  await expect(panel).toContainText(/Podjetje 1 · vključeno: 5/);
+  await expect(panel).toContainText(/134,00\s*€/);
+  const company=page.locator(".topbarMain select.companySwitch");
+  await expect(company).toBeVisible();
+  await company.selectOption("2");
+  await expect(panel).toContainText(/Podjetje 2 · vključeno: 1/);
+  await expect(panel).toContainText(/88,00\s*€/);
+  await expect(panel).not.toContainText(/134,00\s*€/);
+  await company.selectOption("1");
+  await expect(panel).toContainText(/Podjetje 1 · vključeno: 5/);
+  await expect(panel).toContainText(/134,00\s*€/);
+  await activeContext(page,"DDV in poročila","DDV evidence","Izhodni DDV");
+  expect(errors).toEqual([]);
+});
+
 test("second and third level changes create browser history entries",async({page})=>{
   await page.goto("/?module=vat&view=DDV+evidence&subview=Vstopni+DDV");
   await activeContext(page,"DDV in poročila","DDV evidence","Vstopni DDV");
