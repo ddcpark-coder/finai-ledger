@@ -53,7 +53,7 @@ internal sealed class SyntheticWindowsTransfer
         var db = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = cachePath, Mode = SqliteOpenMode.ReadWriteCreate,
-            Pooling = false
+            Pooling = false, DefaultTimeout = 5
         }.ToString());
         db.Open();
         using var cmd = db.CreateCommand();
@@ -178,16 +178,25 @@ internal sealed class SyntheticWindowsTransfer
     public SyntheticOfflineSyncOutbox.Snapshot Queue(string companyId, int expectedVersion) =>
         outbox.Enqueue(companyId, Guid.NewGuid().ToString("D"), expectedVersion);
 
-    public string Export(string companyId, string eventId, string phrase)
+    public string Export(string companyId, string eventId, string phrase) =>
+        ExportOrRead(companyId, eventId, phrase, createIfMissing: true);
+
+    // ACK verification must never generate a new local packet as a side effect.
+    internal string ReadCachedExport(string companyId, string eventId, string phrase) =>
+        ExportOrRead(companyId, eventId, phrase, createIfMissing: false);
+
+    private string ExportOrRead(string companyId, string eventId, string phrase, bool createIfMissing)
     {
         if (string.IsNullOrWhiteSpace(phrase) || phrase.Length is < 16 or > 128)
             throw new ArgumentException("A strong synthetic transfer phrase is required");
-        var item = outbox.List(companyId).SingleOrDefault(x => x.EventId == eventId)
-            ?? throw new InvalidDataException("No synthetic event in selected company");
-        if (item.State != "pending_local" || item.ObservedVersion is not null)
-            throw new InvalidDataException("Only pending synthetic events can export");
+        return outbox.WithPendingEvent(companyId, eventId,
+            item => ExportPending(item, phrase, createIfMissing));
+    }
+
+    private string ExportPending(SyntheticOfflineSyncOutbox.Snapshot item, string phrase, bool createIfMissing)
+    {
         using var db = Open();
-        using var tx = db.BeginTransaction();
+        using var tx = db.BeginTransaction(deferred: false);
         byte[]? stored;
         using (var select = db.CreateCommand())
         {
@@ -197,7 +206,7 @@ internal sealed class SyntheticWindowsTransfer
                 WHERE event_id=$event AND company_id=$company;
                 """;
             select.Parameters.AddWithValue("$event", item.EventId);
-            select.Parameters.AddWithValue("$company", companyId);
+            select.Parameters.AddWithValue("$company", item.CompanyId);
             stored = select.ExecuteScalar() as byte[];
         }
         if (stored is not null)
@@ -213,6 +222,8 @@ internal sealed class SyntheticWindowsTransfer
             }
             finally { CryptographicOperations.ZeroMemory(plaintext); }
         }
+        if (!createIfMissing)
+            throw new InvalidDataException("A previously exported synthetic packet is required");
         var encryptedPacket = Encrypt(item, phrase);
         Verify(encryptedPacket, item, phrase);
         var raw = Encoding.UTF8.GetBytes(encryptedPacket);
@@ -231,7 +242,7 @@ internal sealed class SyntheticWindowsTransfer
                 VALUES($event,$company,$packet);
                 """;
             insert.Parameters.AddWithValue("$event", item.EventId);
-            insert.Parameters.AddWithValue("$company", companyId);
+            insert.Parameters.AddWithValue("$company", item.CompanyId);
             insert.Parameters.AddWithValue("$packet", protectedPacket);
             insert.ExecuteNonQuery();
             tx.Commit();
@@ -258,7 +269,28 @@ internal sealed class SyntheticWindowsTransfer
             var transfer = new SyntheticWindowsTransfer(directory);
             var a = transfer.Queue("1", 2);
             var b = transfer.Queue("2", 5);
+            if (!Rejected(() => transfer.ReadCachedExport("1", a.EventId, phrase)))
+                return false;
             var first = transfer.Export("1", a.EventId, phrase);
+            if (transfer.ReadCachedExport("1", a.EventId, phrase) != first) return false;
+
+            // Export must use an indexed tenant/event lookup, not the first
+            // 100 display items. Force the event outside the display page.
+            for (int i = 0; i < 100; i++)
+                transfer.outbox.Enqueue("1", $"00000000-0000-0000-0000-{i:x12}", 0);
+            const string hiddenEvent = "ffffffff-ffff-ffff-ffff-ffffffffffff";
+            transfer.outbox.Enqueue("1", hiddenEvent, 1);
+            if (transfer.outbox.List("1").Count != 100 ||
+                transfer.outbox.List("1").Any(item => item.EventId == hiddenEvent))
+                return false;
+            var hiddenPacket = transfer.Export("1", hiddenEvent, phrase);
+            if (transfer.ReadCachedExport("1", hiddenEvent, phrase) != hiddenPacket ||
+                !Rejected(() => transfer.Export("2", hiddenEvent, phrase)))
+                return false;
+            transfer.outbox.CompareLocalVersion("1", hiddenEvent, 2);
+            if (!Rejected(() => transfer.Export("1", hiddenEvent, phrase)) ||
+                !Rejected(() => transfer.ReadCachedExport("1", hiddenEvent, phrase)))
+                return false;
             using (var doc = JsonDocument.Parse(first))
             {
                 var env = doc.RootElement.GetProperty("envelope");
