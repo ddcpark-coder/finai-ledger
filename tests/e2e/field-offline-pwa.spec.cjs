@@ -100,7 +100,8 @@ test("reviewed event and both sealed records survive IndexedDB reload",async({pa
  await p.route('**/*',r=>{
   const path=new URL(r.request().url()).pathname;
   if(path==='/synthetic-idb/')return r.fulfill({contentType:'text/html',body:'<title>FinAI IDB</title>'});
-  if(/^\/[a-zA-Z]+\.mjs$/.test(path))return r.fulfill({contentType:'text/javascript',body:fs.readFileSync('app/documents'+path)});
+  if(path==='/lib/sha256Sync.mjs')return r.fulfill({contentType:'text/javascript',body:fs.readFileSync('app/lib/sha256Sync.mjs')});
+  if(['/demoReceiptOutbox.mjs','/demoDeliveryProof.mjs','/mobileProofVault.mjs'].includes(path))return r.fulfill({contentType:'text/javascript',body:fs.readFileSync('app/documents'+path)});
   return r.abort();
  });
  await p.goto('/synthetic-idb/');

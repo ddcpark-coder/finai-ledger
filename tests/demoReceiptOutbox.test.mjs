@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {sha256SyncHex} from "../app/lib/sha256Sync.mjs";
 import {deliverySample,finalizeDemoDelivery} from "../app/documents/demoDeliveryProof.mjs";
 import {encryptDemoProof} from "../app/documents/mobileProofVault.mjs";
 import {
@@ -16,6 +17,7 @@ const sample=()=>createDemoPending(envelope,1,{
 });
 const ack=(version,extra={})=>({
  company_id:1,document_id:envelope.documentId,version,
+ client_event_id:sample().clientEventId,expected_version:0,payload_sha256:sha256SyncHex(JSON.stringify(envelope)),
  already_received:false,business_document_created:false,
  encrypted_demo_envelope_stored:true,real_sync_enabled:false,demo_only:true,...extra
 });
@@ -118,7 +120,7 @@ test("authenticated synthetic upload preserves original event UUID and ciphertex
  const sealed=await encryptDemoProof(proof,1,phrase);
  const pending=createDemoPending(sealed,1);
  const sent=[];
- const result=await transmitAuthenticatedDemoOutbox(pending,1,phrase,{upload:async(company,payload)=>{sent.push([company,payload]);return ack(1)},latest:async()=>{throw Error("unexpected GET")}});
+ const result=await transmitAuthenticatedDemoOutbox(pending,1,phrase,{upload:async(company,payload)=>{sent.push([company,payload]);return ack(1,{client_event_id:payload.eventId,expected_version:payload.expectedVersion,payload_sha256:sha256SyncHex(JSON.stringify(payload.envelope))})},latest:async()=>{throw Error("unexpected GET")}});
  assert.equal(result.state,SYNC_STATE.acknowledged);
  assert.equal(sent.length,1);
  assert.equal(sent[0][1].eventId,pending.clientEventId);
@@ -169,4 +171,25 @@ test("review binds both proofs and requeues only after explicit choice and fresh
  assert.deepEqual(history.serverEnvelope,remote.envelope);
  assert.deepEqual(history.prior,prior);
  assert.ok(!JSON.stringify(history).includes("Demo A"));
+});
+
+
+test("receipt ACK binds exact original UUID, revision and ciphertext even with a custom client",async()=>{
+ const p=sample();
+ for(const wrong of [
+  {client_event_id:"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"},
+  {expected_version:1},{payload_sha256:"0".repeat(64)},{already_received:undefined}
+ ]) await assert.rejects(transmitDemoOutbox(p,1,{upload:async()=>ack(1,wrong)}),/potrditve/);
+ // An untrusted transport may mutate its own payload copy, never the queued record.
+ await assert.rejects(transmitDemoOutbox(p,1,{upload:async(_,payload)=>{
+  payload.envelope.ciphertext="Wkpa".repeat(48);
+  return ack(1,{payload_sha256:sha256SyncHex(JSON.stringify(payload.envelope))});
+ }}),/potrditve/);
+ assert.equal(p.state,SYNC_STATE.queued);
+ assert.deepEqual(p.envelope,envelope);
+ for(const wrong of [
+  {...p,clientEventId:"-".repeat(36)},{...p,serverVersion:1},
+  {...p,state:SYNC_STATE.acknowledged,serverVersion:2},
+  {...p,state:SYNC_STATE.conflict,serverVersion:null}
+ ]) assert.throws(()=>assertDemoPending(wrong,1),/podjetju/);
 });

@@ -2,9 +2,12 @@
 // Fixed demo company/document pairs guard against cross-company queue operations.
 import {deliverySample} from "./demoDeliveryProof.mjs";
 import {decryptDemoProof} from "./mobileProofVault.mjs";
+import {sha256SyncHex} from "../lib/sha256Sync.mjs";
 
 const DB_NAME="finai-synthetic-receipt-outbox-v2";
 const STORE="pending";
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const validExpected=n=>Number.isSafeInteger(n)&&n>=0&&n<=2147483646;
 export const SYNC_STATE=Object.freeze({
  queued:"queued",conflict:"conflict",acknowledged:"acknowledged",matched:"matched"
 });
@@ -27,8 +30,8 @@ export function validateDemoEnvelope(envelope,companyId){
 }
 export function createDemoPending(envelope,companyId,{uuid=crypto.randomUUID(),createdAt=new Date().toISOString(),expectedVersion=0}={}){
  const sample=validateDemoEnvelope(envelope,companyId);
- if(!Number.isSafeInteger(expectedVersion)||expectedVersion<0)throw new Error("Neveljavna verzija dogodka.");
- if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(uuid))
+ if(!validExpected(expectedVersion))throw new Error("Neveljavna verzija dogodka.");
+ if(typeof uuid!=="string"||!UUID.test(uuid))
   throw new Error("Neveljaven ID demonstracijskega dogodka.");
  return {
   id:demoOutboxKey(companyId),companyId,documentId:sample.id,
@@ -43,8 +46,13 @@ export function assertDemoPending(record,companyId){
   record.companyId!==companyId||record.documentId!==sample.id||
   !Object.values(SYNC_STATE).includes(record.state)||
   (record.serverVersion!==null&&(!Number.isSafeInteger(record.serverVersion)||record.serverVersion<0))||
-  !Number.isSafeInteger(record.expectedVersion)||record.expectedVersion<0||
-  !/^[0-9a-f-]{36}$/i.test(record.clientEventId))
+  !validExpected(record.expectedVersion)||
+  typeof record.clientEventId!=="string"||!UUID.test(record.clientEventId)||
+  typeof record.createdAt!=="string"||!Number.isFinite(Date.parse(record.createdAt))||
+  (record.state===SYNC_STATE.queued&&record.serverVersion!==null)||
+  (record.state===SYNC_STATE.acknowledged&&record.serverVersion!==record.expectedVersion+1)||
+  ([SYNC_STATE.conflict,SYNC_STATE.matched].includes(record.state)&&record.serverVersion===null)||
+  (record.state===SYNC_STATE.matched&&record.serverVersion<=record.expectedVersion))
   throw new Error("Zapis čakalne vrste ne pripada izbranemu podjetju.");
  validateDemoEnvelope(record.envelope,companyId);
  return record;
@@ -93,6 +101,9 @@ export function markSyncAccepted(record,companyId,ack){
  if(!ack||ack.company_id!==companyId||ack.document_id!==pending.documentId||
   ack.business_document_created!==false||ack.real_sync_enabled!==false||
   ack.demo_only!==true||ack.encrypted_demo_envelope_stored!==true||
+  ack.client_event_id!==pending.clientEventId||ack.expected_version!==pending.expectedVersion||
+  ack.payload_sha256!==sha256SyncHex(JSON.stringify(pending.envelope))||
+  typeof ack.already_received!=="boolean"||
   !Number.isSafeInteger(ack.version)||ack.version!==pending.expectedVersion+1)
   throw new Error("Strežnik ni vrnil preverljive sintetične potrditve.");
  return {...pending,state:SYNC_STATE.acknowledged,serverVersion:ack.version};
@@ -114,18 +125,18 @@ async function operation(companyId,mode,handler){
  const db=await openDb();
  return new Promise((resolve,reject)=>{
   const tx=db.transaction(STORE,mode);
-  let value;
+  let value, failure;
   const get=tx.objectStore(STORE).get(key);
   get.onsuccess=()=>{
    try{
     const current=get.result?.value??null;
     value=handler(tx.objectStore(STORE),key,current);
-   }catch(error){tx.abort();reject(error);}
+   }catch(error){failure=error;tx.abort();reject(error);}
   };
   get.onerror=()=>{reject(new Error("Lokalni zapis ni dosegljiv."));};
   tx.oncomplete=()=>{db.close();resolve(value)};
-  tx.onerror=()=>{db.close();reject(new Error("Lokalna transakcija ni uspela."))};
-  tx.onabort=()=>{db.close()};
+  tx.onerror=()=>{db.close();reject(failure??new Error("Lokalna transakcija ni uspela."))};
+  tx.onabort=()=>{db.close();reject(failure??new Error("Lokalna transakcija je bila preklicana."))};
  });
 }
 export async function readDemoOutbox(companyId){
@@ -206,27 +217,28 @@ export async function discardDemoOutbox(companyId,expectedEventId,passphrase){
 // reason to mark conflict; never pre-GET because the server can idempotently
 // acknowledge a write that succeeded before an acknowledgment was lost.
 export async function transmitDemoOutbox(record,companyId,client){
- const payload=syncRequestPayload(record,companyId);
+ const pending=structuredClone(assertDemoPending(record,companyId));
+ const payload=syncRequestPayload(pending,companyId);
  try{
   const ack=await client.upload(companyId,{
    eventId:payload.client_event_id,expectedVersion:payload.expected_version,
-   envelope:payload.envelope
+   envelope:structuredClone(payload.envelope)
   });
-  return markSyncAccepted(record,companyId,ack);
+  return markSyncAccepted(pending,companyId,ack);
  }catch(error){
   if(error?.status!==409)throw error;
   const remote=await client.latest(companyId);
-  if(remote?.company_id!==companyId||remote?.document_id!==record.documentId||
+  if(remote?.company_id!==companyId||remote?.document_id!==pending.documentId||
      remote?.demo_only!==true||remote?.real_sync_enabled!==false)
    throw new Error("Stanja konflikta ni mogoče preveriti.");
-  return markSyncConflict(record,companyId,remote.version);
+  return markSyncConflict(pending,companyId,remote.version);
  }
 }
 
 // The production-disabled transport's pure protocol helper remains independently
 // testable. UI actions must use the authenticated wrapper before any network call.
 export async function transmitAuthenticatedDemoOutbox(record,companyId,passphrase,client){
- const pending=assertDemoPending(record,companyId);
+ const pending=structuredClone(assertDemoPending(record,companyId));
  await decryptDemoProof(pending.envelope,companyId,passphrase);
  return transmitDemoOutbox(pending,companyId,client);
 }
@@ -261,3 +273,4 @@ export async function requeueReviewedConflict(record,companyId,password,client,c
   return next;
  });
 }
+
