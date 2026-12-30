@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "as_of": "2026-12-23",
+  "as_of": "2026-12-30",
   "scope": "Imported historical evidence; not exhaustive. TEST_REGISTRY remains authoritative for run IDs.",
   "records": [
     {
@@ -695,6 +695,18 @@
       "status": "merged",
       "formal_acceptance": "not_inferred",
       "agent": "OpenAI Codex / Work"
+    },
+    {
+      "id": "DEV-CYCLE7-W02",
+      "base": "e778ecac6f6805ac41c71e7742a90a33dab052b1",
+      "task_ids": [
+        "FIN-P15-P16",
+        "FIN-P13-P14"
+      ],
+      "scope": "Encrypted browser queue candidate, exact-CAS lease/retry, P-256 ACK using /api/me, no business posting.",
+      "status": "candidate_pending_ci",
+      "evidence_ref": "CYCLE_VII_W_SYNC.md",
+      "formal_acceptance": "not_inferred"
     }
   ],
   "cycle_II": {
