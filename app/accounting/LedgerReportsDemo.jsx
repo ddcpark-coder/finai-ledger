@@ -1,4 +1,5 @@
 "use client";
+import PlatformAdminAcademyPanel from "../components/PlatformAdminAcademyPanel";
 import {useState} from "react";
 import {PERIODS,demoLedgerReport,ledgerDemoCsv} from "./demoLedgerReports.mjs";
 const money=c=>(c/100).toLocaleString("sl-SI",{style:"currency",currency:"EUR"});
@@ -27,5 +28,6 @@ export default function LedgerReportsDemo(){
    {view==="Poslovni izid"&&<Table headers={["Postavka","Obdobje","Od začetka leta"]} rows={[["Prihodki",money(p.periodRevenue),money(p.ytdRevenue)],["Odhodki",money(p.periodExpense),money(p.ytdExpense)]]} footer={["Poslovni izid",money(p.periodProfit),money(p.ytdProfit)]}/>}
    <p style={{fontSize:11,color:"var(--muted)",lineHeight:1.6}}>Izmišljene številke iz kontrolnega scenarija. Storno prodaje je knjižen marca; februarski promet ostane nespremenjen. Izvoz je označen DEMO in ni uradni izkaz.</p>
   </div>
+  <PlatformAdminAcademyPanel />
  </article>;
 }
