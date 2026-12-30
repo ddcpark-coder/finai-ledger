@@ -30,6 +30,7 @@ public sealed class ProfileStore
 
     private sealed class Catalog
     {
+        public Catalog() { }
         public Dictionary<string, UvdProfileEntry> Profiles { get; set; } = new(StringComparer.Ordinal);
         // Keep legacy RC02 field for a safe, owner-checked migration.
         public string? ActiveProfileId { get; set; }

@@ -97,7 +97,7 @@ public sealed class MainForm : Form
     private void TryProfileAction(Action action)
     {
         try { action(); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or CryptographicException or JsonException or ArgumentException)
+        catch (Exception ex)
         { UpdateStatus($"Profil ni spremenjen: {ex.Message}"); }
     }
 
