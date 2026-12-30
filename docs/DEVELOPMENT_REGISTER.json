@@ -697,15 +697,17 @@
       "agent": "OpenAI Codex / Work"
     },
     {
-      "id": "DEV-CYCLE7-W02",
-      "base": "e778ecac6f6805ac41c71e7742a90a33dab052b1",
+      "id": "DEV-PR-490",
+      "pr": 490,
+      "head": "0d07261c1118368cd3a2c52e552a4bdcdcd5ea1b",
+      "merge": null,
       "task_ids": [
         "FIN-P15-P16",
         "FIN-P13-P14"
       ],
-      "scope": "Encrypted browser queue candidate, exact-CAS lease/retry, P-256 ACK using /api/me, no business posting.",
+      "scope": "W02 source checkpoint: encrypted browser queue candidate, exact-CAS lease/retry, P-256 ACK using /api/me, no business posting. Local Node 4/4; CI not certified.",
+      "evidence_ref": "TEST_REGISTRY.json#PR-490",
       "status": "candidate_pending_ci",
-      "evidence_ref": "CYCLE_VII_W_SYNC.md",
       "formal_acceptance": "not_inferred"
     }
   ],

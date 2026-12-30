@@ -87,6 +87,19 @@
         "P18"
       ],
       "next": "Final only: menu separators, hover and active/inactive states, typography, icons, spacing, light/dark themes, dashboard and cross-platform consistency."
+    },
+    {
+      "id": "FIN-CYCLE7-W02",
+      "issue": 482,
+      "status": "open",
+      "priority": 1,
+      "packages": [
+        "P13",
+        "P14",
+        "P15",
+        "P16"
+      ],
+      "next": "PR #490 candidate: verify CI, connect existing PWA UI/native SQLite outbox, implement signer/transaction server dedupe and independent QA. No live posting."
     }
   ],
   "cycle_II": {

@@ -666,6 +666,13 @@
         51308995235
       ],
       "conclusion": "success"
+    },
+    {
+      "pr": 490,
+      "head": "0d07261c1118368cd3a2c52e552a4bdcdcd5ea1b",
+      "runs": [],
+      "conclusion": "pending",
+      "scope": "Source checkpoint local 4/4 Node targeted; CI pending at record time; Chromium local unavailable. Not formal acceptance."
     }
   ]
 }
