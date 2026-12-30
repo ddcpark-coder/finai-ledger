@@ -74,6 +74,14 @@ final class SyntheticReceiptSyncController extends Controller
     public function store(Request $request, int $companyId, string $documentId,
         SyntheticReceiptSync $sync, SyntheticWindowsAckSigner $signer): JsonResponse
     {
+        // A canonical JSON contract, not Laravel's coercing integer validator.
+        // Reject unrecognized fields before they can be silently discarded.
+        abort_if(strlen($request->getContent()) > 260000, 413);
+        $keys = array_keys($request->all());
+        sort($keys);
+        abort_unless($request->isJson()
+            && $keys === ['client_event_id', 'envelope', 'expected_version']
+            && is_int($request->input('expected_version')), 422);
         $data = $request->validate([
             'client_event_id' => ['required', 'uuid'],
             'expected_version' => ['required', 'integer', 'min:0', 'max:2147483646'],
@@ -120,3 +128,4 @@ final class SyntheticReceiptSyncController extends Controller
             ->header('Cache-Control', 'private, no-store');
     }
 }
+

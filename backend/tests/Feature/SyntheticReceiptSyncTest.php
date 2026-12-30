@@ -618,4 +618,108 @@ final class SyntheticReceiptSyncTest extends TestCase
         $this->assertDatabaseCount('synthetic_receipt_sync_events', 2);
         $this->assertDatabaseCount('audit_logs', 2);
     }
+    public function test_strict_envelope_values_and_event_shape_fail_before_persistence(): void
+    {
+        config()->set('finai.synthetic_receipt_sync_enabled', true);
+        $a = $this->company('A');
+        $actor = $this->member($a, 'Strict');
+        $this->actingAs($actor);
+        $url = $this->uri($a);
+        $payload = $this->payload($a->id);
+        foreach ([
+            ['companyId' => (string)$a->id],
+            ['version' => '1'],
+            ['iterations' => '250000'],
+            // Same encoded length but decodes to 18 instead of 16 bytes.
+            ['salt' => 'AQIDBAUGBwgJCgsMDQ4PEAAA'],
+            // Invalid canonical padding bits decode to same bytes as original.
+            ['salt' => 'AQIDBAUGBwgJCgsMDQ4PEB=='],
+            ['iv' => 'AQIDBAUGBwgJAAAA='],
+            ['ciphertext' => str_repeat('A', 62).'B='],
+        ] as $bad) {
+            $input = $payload;
+            $input['envelope'] = array_replace($payload['envelope'], $bad);
+            $this->postJson($url, $input)->assertUnprocessable();
+        }
+        $this->postJson($url, [...$payload, 'expected_version' => '0'])->assertUnprocessable();
+        $this->postJson($url, [...$payload, 'client_event_id' => strtoupper($payload['client_event_id'])])
+            ->assertUnprocessable();
+        $this->postJson($url, [...$payload, 'extra' => 'ignored?'])->assertUnprocessable();
+        $this->assertDatabaseCount('synthetic_receipt_sync_events', 0);
+        $this->assertDatabaseCount('audit_logs', 0);
+        $this->postJson($url, $payload)->assertOk();
+    }
+
+    public function test_corrupt_storage_is_not_acknowledged_replayed_or_restored(): void
+    {
+        config()->set('finai.synthetic_receipt_sync_enabled', true);
+        $a = $this->company('A');
+        $this->actingAs($this->member($a, 'Restore'));
+        $url = $this->uri($a);
+        $payload = $this->payload($a->id);
+        $this->postJson($url, $payload)->assertOk();
+        $table = DB::table('synthetic_receipt_sync_events');
+        $original = $table->first();
+        $second = $this->payload($a->id, version: 1,
+            id: '1069a8cb-93c6-4a6f-8a8c-5fb138f7a802');
+        // Authenticated Laravel ciphertext rejected if it cannot be decrypted.
+        $table->where('id', $original->id)->update(['encrypted_envelope' => 'corrupt']);
+        $this->getJson($url)->assertStatus(409);
+        $this->getJson($url.'/latest')->assertStatus(409);
+        $this->postJson($url, $payload)->assertStatus(409);
+        $this->postJson($url, $second)->assertStatus(409);
+
+        // A valid encrypted object with a different digest cannot be restored.
+        $different = $payload['envelope'];
+        $different['ciphertext'] = base64_encode(str_repeat('different', 32));
+        $table->where('id', $original->id)->update([
+            'encrypted_envelope' => Crypt::encryptString(json_encode($different, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)),
+        ]);
+        $this->getJson($url.'/latest')->assertStatus(409);
+        $this->postJson($url, $payload)->assertStatus(409);
+
+        // Even a valid MAC and recomputed digest cannot satisfy another tenant.
+        $different['companyId'] = 2;
+        $raw = json_encode($different, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        $table->where('id', $original->id)->update([
+            'encrypted_envelope' => Crypt::encryptString($raw),
+            'payload_sha256' => hash('sha256', $raw),
+        ]);
+        $this->getJson($url.'/latest')->assertStatus(409);
+        $this->postJson($url, $second)->assertStatus(409);
+        $this->assertDatabaseCount('synthetic_receipt_sync_events', 1);
+        $this->assertDatabaseCount('audit_logs', 1);
+
+        $table->where('id', $original->id)->update([
+            'encrypted_envelope' => $original->encrypted_envelope,
+            'payload_sha256' => $original->payload_sha256,
+        ]);
+        $this->postJson($url, $payload)->assertOk()->assertJsonPath('data.already_received', true);
+        $this->postJson($url, $second)->assertOk()->assertJsonPath('data.version', 2);
+    }
+
+    public function test_failed_audit_insert_rolls_back_receipt_in_sqlite(): void
+    {
+        if (DB::connection()->getDriverName() !== 'sqlite') {
+            $this->markTestSkipped('SQLite-specific transaction failure injection.');
+        }
+        config()->set('finai.synthetic_receipt_sync_enabled', true);
+        $a = $this->company('A');
+        $this->actingAs($this->member($a, 'Audit'));
+        $url = $this->uri($a);
+        $payload = $this->payload($a->id);
+        DB::unprepared("CREATE TRIGGER cycle7_sync_audit_failure BEFORE INSERT ON audit_logs
+            WHEN NEW.event_type = 'synthetic_receipt.encrypted_envelope_received'
+            BEGIN SELECT RAISE(ABORT, 'synthetic audit failure'); END");
+        try {
+            $this->postJson($url, $payload)->assertStatus(500);
+            $this->assertDatabaseCount('synthetic_receipt_sync_events', 0);
+            $this->assertDatabaseCount('audit_logs', 0);
+        } finally {
+            DB::unprepared('DROP TRIGGER cycle7_sync_audit_failure');
+        }
+        $this->postJson($url, $payload)->assertOk()->assertJsonPath('data.version', 1);
+        $this->assertDatabaseCount('synthetic_receipt_sync_events', 1);
+        $this->assertDatabaseCount('audit_logs', 1);
+    }
 }

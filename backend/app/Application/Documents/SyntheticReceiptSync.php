@@ -37,6 +37,72 @@ final class SyntheticReceiptSync
         }
     }
 
+    /**
+     * The server can validate only the opaque client envelope's shape, not its
+     * AES-GCM authentication tag (the password remains exclusively local).
+     * Keep the original JSON field order for existing client digest contracts.
+     */
+    private static function validateEnvelope(array $envelope, int $companyId,
+        string $documentId, int $status = 422): void
+    {
+        $keys = array_keys($envelope);
+        sort($keys);
+        abort_unless($keys === ['ciphertext', 'companyId', 'documentId', 'format',
+            'iterations', 'iv', 'salt', 'version']
+            && in_array($envelope['format'], [
+                'finai-mobile-synthetic-vault-v1',
+                'finai-windows-synthetic-outbox-v1',
+            ], true)
+            && $envelope['companyId'] === $companyId
+            && $envelope['documentId'] === $documentId
+            && $envelope['version'] === 1
+            && $envelope['iterations'] === 250000,
+            $status, 'Invalid synthetic sync envelope.');
+
+        foreach (['salt' => [16,16,24], 'iv' => [12,12,16],
+            'ciphertext' => [32,165000,220000]] as $field => [$min,$max,$encodedMax]) {
+            $value = $envelope[$field];
+            abort_unless(is_string($value) && strlen($value) <= $encodedMax, $status,
+                'Invalid synthetic sync envelope.');
+            $raw = base64_decode($value, true);
+            abort_unless($raw !== false && strlen($raw) >= $min
+                && strlen($raw) <= $max && base64_encode($raw) === $value,
+                $status, 'Invalid synthetic sync envelope.');
+        }
+    }
+
+    /**
+     * Recover only authenticated Laravel ciphertext matching its immutable
+     * document, tenant, user, revision and digest. A corrupt row never
+     * acknowledges a retry and is never returned to a PWA or used for linking.
+     */
+    private static function restoreEnvelope(object $row, int $userId,
+        int $companyId, string $documentId): array
+    {
+        abort_unless((int)$row->company_id === $companyId
+            && (int)$row->user_id === $userId
+            && $row->document_id === $documentId
+            && is_string($row->client_event_id)
+            && preg_match('/\A[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/D', $row->client_event_id)
+            && (int)$row->version >= 1 && (int)$row->version <= 2147483647
+            && is_string($row->encrypted_envelope)
+            && strlen($row->encrypted_envelope) <= 600000
+            && is_string($row->payload_sha256)
+            && preg_match('/\A[0-9a-f]{64}\z/D', $row->payload_sha256),
+            409, 'Stored synthetic receipt integrity check failed.');
+        try {
+            $raw = Crypt::decryptString($row->encrypted_envelope);
+            $envelope = json_decode($raw, true, 16, JSON_THROW_ON_ERROR);
+        } catch (\Illuminate\Contracts\Encryption\DecryptException | \JsonException) {
+            abort(409, 'Stored synthetic receipt integrity check failed.');
+        }
+        abort_unless(strlen($raw) <= 260000 && is_array($envelope)
+            && hash_equals($row->payload_sha256, hash('sha256', $raw)),
+            409, 'Stored synthetic receipt integrity check failed.');
+        self::validateEnvelope($envelope, $companyId, $documentId, 409);
+        return $envelope;
+    }
+
     // Only the unit-compatible fixed QA references may be linked. Never infer identity
     // from quantities alone. A storage ACK cannot invoke this action.
     private const SAMPLES = [
@@ -74,11 +140,8 @@ final class SyntheticReceiptSync
             $row=DB::table('synthetic_receipt_sync_events')->where('company_id',$company)
                 ->where('user_id',$actor)->where('document_id',$document)->orderByDesc('version')->lockForUpdate()->first();
             abort_unless($row,409);
-            $raw=Crypt::decryptString($row->encrypted_envelope);
-            $sealed=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
-            abort_unless(hash_equals($row->payload_sha256,hash('sha256',$raw))
-                && $sealed['format']==='finai-mobile-synthetic-vault-v1'
-                && $sealed['companyId']===$company && $sealed['documentId']===$document,409);
+            $sealed=self::restoreEnvelope($row,$actor,$company,$document);
+            abort_unless($sealed['format']==='finai-mobile-synthetic-vault-v1',409);
             $binding=['company_id'=>$company,'document_id'=>$document,'client_event_id'=>$row->client_event_id,
                 'version'=>(int)$row->version,'payload_sha256'=>$row->payload_sha256,'delivery_id'=>$delivery,
                 'delivery_number'=>$note['number'],'source_fingerprint'=>$note['sourceFingerprint'],'quantities'=>$quantities];
@@ -109,9 +172,13 @@ final class SyntheticReceiptSync
     public function status(int $userId, int $companyId, string $documentId): array
     {
         $this->authorize($userId, $companyId, $documentId);
-        $version = (int) (DB::table('synthetic_receipt_sync_events')
+        $row = DB::table('synthetic_receipt_sync_events')
             ->where('user_id', $userId)->where('company_id', $companyId)
-            ->where('document_id', $documentId)->max('version') ?? 0);
+            ->where('document_id', $documentId)->orderByDesc('version')->first();
+        if ($row) {
+            self::restoreEnvelope($row, $userId, $companyId, $documentId);
+        }
+        $version = $row ? (int)$row->version : 0;
         return [
             'company_id' => $companyId,
             'document_id' => $documentId,
@@ -140,10 +207,7 @@ final class SyntheticReceiptSync
                 'demo_only' => true, 'real_sync_enabled' => false,
             ];
         }
-        $envelope = json_decode(
-            Crypt::decryptString($row->encrypted_envelope), true, 512,
-            JSON_THROW_ON_ERROR
-        );
+        $envelope = self::restoreEnvelope($row, $userId, $companyId, $documentId);
         return [
             'company_id' => $companyId, 'document_id' => $documentId,
             'version' => (int) $row->version,
@@ -157,15 +221,10 @@ final class SyntheticReceiptSync
         string $eventId, int $expectedVersion, array $envelope
     ): array {
         $this->authorize($userId, $companyId, $documentId, write: true);
-        abort_unless(in_array($envelope['format'], [
-            'finai-mobile-synthetic-vault-v1',
-            'finai-windows-synthetic-outbox-v1',
-        ], true)
-            && (int) $envelope['companyId'] === $companyId
-            && $envelope['documentId'] === $documentId
-            && (int) $envelope['version'] === 1
-            && (int) $envelope['iterations'] === 250000,
-            422, 'Envelope does not match selected demo receipt.');
+        abort_unless($expectedVersion >= 0 && $expectedVersion <= 2147483646
+            && preg_match('/\A[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/D', $eventId),
+            422, 'Invalid synthetic sync event.');
+        self::validateEnvelope($envelope, $companyId, $documentId);
 
         if ($envelope['format'] === 'finai-windows-synthetic-outbox-v1') {
             // Direct service callers cannot bypass the signed-receipt gate.
@@ -185,12 +244,15 @@ final class SyntheticReceiptSync
             // Serializes events within a company for a guarded test runtime.
             // Real sync will require a separate production-grade concurrency design.
             $company = DB::table('companies')->where('id', $companyId)->lockForUpdate()->first();
-            abort_unless($company, 404);
+            abort_unless($company && $company->active, 403);
+            // Recheck after the serialization lock, before any replay or write.
+            $this->authorize($userId, $companyId, $documentId, write: true);
 
             $previous = DB::table('synthetic_receipt_sync_events')
                 ->where('company_id', $companyId)
-                ->where('user_id', $userId)->where('client_event_id', $eventId)->first();
+                ->where('user_id', $userId)->where('client_event_id', $eventId)->lockForUpdate()->first();
             if ($previous) {
+                self::restoreEnvelope($previous, $userId, $companyId, $documentId);
                 abort_unless($previous->document_id === $documentId
                     && (int) $previous->version === $expectedVersion + 1
                     && hash_equals($previous->payload_sha256, $digest),
@@ -198,10 +260,14 @@ final class SyntheticReceiptSync
                 return $this->acknowledge($companyId, $documentId, (int) $previous->version, true, $eventId, $digest);
             }
 
-            $currentVersion = (int) (DB::table('synthetic_receipt_sync_events')
+            $current = DB::table('synthetic_receipt_sync_events')
                 ->where('company_id', $companyId)
                 ->where('user_id', $userId)->where('document_id', $documentId)
-                ->max('version') ?? 0);
+                ->orderByDesc('version')->lockForUpdate()->first();
+            if ($current) {
+                self::restoreEnvelope($current, $userId, $companyId, $documentId);
+            }
+            $currentVersion = $current ? (int)$current->version : 0;
             abort_unless($currentVersion === $expectedVersion, 409,
                 'Sync conflict: refresh demo receipt version before retrying.');
 
@@ -251,3 +317,4 @@ final class SyntheticReceiptSync
         ];
     }
 }
+
