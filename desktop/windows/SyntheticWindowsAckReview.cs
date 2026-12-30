@@ -132,14 +132,11 @@ internal sealed class SyntheticWindowsAckReview
         if (!Guid.TryParseExact(eventId, "D", out var guid))
             throw new ArgumentException("Malformed synthetic event identifier");
         eventId = guid.ToString("D");
-        var item = outbox.List(companyId).SingleOrDefault(x => x.EventId == eventId)
-            ?? throw new InvalidDataException("No matching pending event");
-        if (item.State != "pending_local" || item.ObservedVersion is not null)
-            throw new InvalidDataException("Conflicted event cannot be acknowledged");
+        var item = outbox.WithPendingEvent(companyId, eventId, pending => pending);
 
         // A cached export MUST exist and decrypt using the ORIGINAL local phrase.
-        // This also binds the ACK to the exact original GCM ciphertext.
-        var exported = transfer.Export(companyId, eventId, passphrase);
+        // Never create a new packet during review of an incoming acknowledgment.
+        var exported = transfer.ReadCachedExport(companyId, eventId, passphrase);
         using var local = JsonDocument.Parse(exported);
         var cipherB64 = local.RootElement.GetProperty("envelope")
             .GetProperty("ciphertext").GetString() ?? "";
@@ -184,11 +181,25 @@ internal sealed class SyntheticWindowsAckReview
                 HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))
             throw new CryptographicException("Invalid synthetic server signature");
 
+        // A conflict may have been recorded while cryptographic verification
+        // was in progress. Recheck under the outbox write reservation and hold
+        // it until the separate receipt cache commits. Lock order stays
+        // outbox -> receipt cache; no callback reenters outbox.
+        return outbox.WithPendingEvent(companyId, eventId, current =>
+        {
+            if (current != item) throw new InvalidDataException("Synthetic outbox changed during review");
+            return StoreVerified(companyId, eventId, item, ack);
+        });
+    }
+
+    private Review StoreVerified(string companyId, string eventId,
+        SyntheticOfflineSyncOutbox.Snapshot item, JsonElement ack)
+    {
         // Keep a private, append-only verification record separate from outbox.
         // NEVER change outbox to 'synced' or authorize accounting side effects.
         var normalized = JsonSerializer.Serialize(ack);
         using var db = Open();
-        using var tx = db.BeginTransaction();
+        using var tx = db.BeginTransaction(deferred: false);
         byte[]? previous;
         using (var lookup = db.CreateCommand())
         {
