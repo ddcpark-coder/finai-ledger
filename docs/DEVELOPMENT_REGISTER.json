@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "as_of": "2026-12-23",
+  "as_of": "2026-12-30",
   "scope": "Imported historical evidence; not exhaustive. TEST_REGISTRY remains authoritative for run IDs.",
   "records": [
     {
@@ -695,6 +695,20 @@
       "status": "merged",
       "formal_acceptance": "not_inferred",
       "agent": "OpenAI Codex / Work"
+    },
+    {
+      "id": "DEV-PR-490",
+      "pr": 490,
+      "head": "0d07261c1118368cd3a2c52e552a4bdcdcd5ea1b",
+      "merge": null,
+      "task_ids": [
+        "FIN-P15-P16",
+        "FIN-P13-P14"
+      ],
+      "scope": "W02 source checkpoint: encrypted browser queue candidate, exact-CAS lease/retry, P-256 ACK using /api/me, no business posting. Local Node 4/4; CI not certified.",
+      "evidence_ref": "TEST_REGISTRY.json#PR-490",
+      "status": "candidate_pending_ci",
+      "formal_acceptance": "not_inferred"
     }
   ],
   "cycle_II": {

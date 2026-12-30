@@ -5,6 +5,9 @@ on:
     paths:
       - ".github/workflows/finai-windows-installer-qa.yml"
       - "desktop/windows/FinAI.iss"
+      - "app/lib/rapidUpdateManifest.mjs"
+      - "ops/finai-rapidupdate-preflight.mjs"
+      - "tests/business/cycle7-rapidupdate.test.mjs"
       - "desktop/windows/OfflineInstallerUpgradeQa.cs"
       - "desktop/windows/Program.cs"
       - "desktop/windows/MainWindow.cs"
@@ -42,6 +45,9 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
+
+      - name: RapidUpdate targeted manifest, artifact and recovery preflight tests
+        run: node --test tests/business/cycle7-rapidupdate.test.mjs
 
       - name: Build only synthetic standalone static UI
         shell: pwsh
@@ -110,6 +116,17 @@ jobs:
           $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash
           Write-Output "FINAI_UNSIGNED_SYNTHETIC_INSTALLER_SHA256=$hash"
           "$hash  $($installer.Name)" | Set-Content dist/installer/finai-0.1.17.sha256 -Encoding ascii
+          @{
+            schemaVersion = 2
+            channel = 'synthetic_qa'
+            target = 'windows_full_offline'
+            architecture = 'win-x64'
+            version = '0.1.17'
+            minimumInstalledVersion = '0.1.16'
+            artifactSha256 = $hash.ToLowerInvariant()
+            gitCommitSha = $env:GITHUB_SHA
+            recoveryPointRequired = $true
+          } | ConvertTo-Json -Compress | Set-Content dist/installer/rapidupdate-manifest.json -Encoding utf8NoBOM
           Write-Output 'FINAI_WINDOWS_OFFLINE_QA_INSTALLER=PASS'
 
       - name: Retrieve exact previous 0.1.16 QA installer
@@ -187,6 +204,11 @@ jobs:
           $oldExeHash = (Get-FileHash $installedExe -Algorithm SHA256).Hash
           $seed = Start-Process -FilePath $installedExe -ArgumentList '--qa-installer-seed' -Wait -PassThru
           if ($seed.ExitCode -ne 0) { throw "Synthetic encrypted upgrade fixture creation failed (category $($seed.ExitCode))" }
+          # Refuse the new installer unless the earlier encrypted recovery point
+          # and the exact offline build artifact match the version-bound manifest.
+          $preflight = node ops/finai-rapidupdate-preflight.mjs 0.1.17 ($oldVersion -replace '\.0$','')
+          if ($LASTEXITCODE -ne 0 -or $preflight -notcontains 'FINAI_RAPIDUPDATE_UNSIGNED_DEV_PREFLIGHT=PASS') { throw 'RapidUpdate preflight failed; existing installation untouched' }
+          Write-Output $preflight
           $second = Start-Process -FilePath $installer -ArgumentList $args -Wait -PassThru
           if ($second.ExitCode -ne 0) { throw "Offline reinstall failed $($second.ExitCode)" }
           $newVersion = (Get-Item $installedExe).VersionInfo.FileVersion
@@ -223,5 +245,6 @@ jobs:
           path: |
             dist/installer/e-integrator-desktop-offline-setup-win-x64-unsigned.exe
             dist/installer/finai-0.1.17.sha256
+            dist/installer/rapidupdate-manifest.json
           retention-days: 7
           if-no-files-found: error

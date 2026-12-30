@@ -1,0 +1,33 @@
+name: FinAI Cycle VII encrypted synchronization QA
+on:
+  pull_request:
+    paths:
+      - 'app/lib/sp08TransactionalSync.mjs'
+      - 'app/lib/sp08OfflineSyncContract.mjs'
+      - 'app/lib/sha256Sync.mjs'
+      - 'app/documents/mobileProofVault.mjs'
+      - 'app/documents/demoDeliveryProof.mjs'
+      - 'tests/business/cycle7-encrypted-sync.test.mjs'
+      - 'tests/business/cycle7-indexeddb.cjs'
+      - '.github/workflows/finai-cycle7-sync-qa.yml'
+permissions:
+  contents: read
+jobs:
+  encrypted-sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/business/cycle7-encrypted-sync.test.mjs
+      - name: Real isolated Chromium IndexedDB two-tab evidence
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/sync" --no-audit --ignore-scripts --no-fund playwright-core@1.56.1
+          export NODE_PATH="$RUNNER_TEMP/sync/node_modules"
+          export CHROMIUM_PATH="$(command -v google-chrome)"
+          node tests/business/cycle7-indexeddb.cjs

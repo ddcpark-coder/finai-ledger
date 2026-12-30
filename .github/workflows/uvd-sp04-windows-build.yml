@@ -1,4 +1,4 @@
-name: FinAI UVD V4.1 RC07 Windows Studio Build
+name: FinAI UVD 4.5.0 RC08 Windows Studio Build
 on:
   pull_request:
     paths:
@@ -32,15 +32,23 @@ jobs:
           npm run build
         env:
           NEXT_TELEMETRY_DISABLED: "1"
-      - name: Publish standalone FinAI.UvdStudio RC07 (win-x64, unsigned dev)
+      - name: Publish standalone FinAI.UvdStudio RC08 (win-x64, unsigned dev)
         run: |
           dotnet publish desktop/uvd-studio/FinAI.UvdStudio.csproj `
             -c Release `
             -r win-x64 `
             --self-contained true `
             -o dist/uvd-studio
+          if ($LASTEXITCODE -ne 0) { throw 'UVD publish failed' }
           Copy-Item -Path out -Destination dist/uvd-studio/wwwroot -Recurse -Force
-      - name: Build RC07 STANDARD + FULL OFFLINE installers and SHA256SUMS.txt
+      - name: Verify native DPAPI profiles, cross-instance OCC and recovery
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path dist/uvd-studio/FinAI.UvdStudio.exe).Path
+          $qa = Start-Process -FilePath $exe -ArgumentList '--profile-self-test' -Wait -PassThru
+          if ($qa.ExitCode -ne 0) { throw "UVD profile self-test failed: $($qa.ExitCode)" }
+          Write-Output 'UVD_PROFILE_DPAPI_SCOPE_OCC_RECOVERY=PASS' 
+      - name: Build RC08 STANDARD + FULL OFFLINE installers and SHA256SUMS.txt
         shell: pwsh
         run: |
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
@@ -48,27 +56,39 @@ jobs:
             choco install innosetup -y --no-progress
           }
           & $iscc desktop/uvd-studio/UvdStudio-Standard.iss
+          if ($LASTEXITCODE -ne 0) { throw "STANDARD installer build failed" }
           New-Item -ItemType Directory -Force -Path buildtools | Out-Null
           Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/?linkid=2124701" -OutFile "buildtools\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
           & $iscc desktop/uvd-studio/UvdStudio-FullOffline.iss
+          if ($LASTEXITCODE -ne 0) { throw "FULL OFFLINE installer build failed" }
           $hashes = Get-FileHash dist/uvd-installer/*.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" }
           $hashes | Out-File -FilePath dist/uvd-installer/SHA256SUMS.txt -Encoding ascii
           Get-Content dist/uvd-installer/SHA256SUMS.txt
-      - name: Upload RC07 STANDARD unsigned installer
+          $commit = (git rev-parse HEAD).Trim()
+          $files = @(Get-FileHash dist/uvd-installer/*.exe -Algorithm SHA256 | ForEach-Object {
+            @{ filename = (Split-Path $_.Path -Leaf); sha256 = $_.Hash.ToLowerInvariant() }
+          })
+          if ($files.Count -ne 2) { throw 'Expected exactly two installer candidates' }
+          @{ version = '4.5.0-rc08'; commit = $commit; signed = $false; physicalQA = 'pending'; profileSelfTest = 'pass'; files = $files } |
+            ConvertTo-Json -Depth 5 | Set-Content dist/uvd-installer/release-manifest.json -Encoding utf8
+      - name: Upload RC08 STANDARD unsigned installer
         uses: actions/upload-artifact@v4
         with:
-          name: finai-uvd-studio-RC07-STANDARD-unsigned-win-x64
-          path: dist/uvd-installer/FinAI-UVD-Studio-RC07-STANDARD-win-x64-unsigned.exe
+          name: finai-uvd-studio-RC08-STANDARD-unsigned-win-x64
+          path: dist/uvd-installer/FinAI-UVD-Studio-RC08-STANDARD-win-x64-unsigned.exe
           retention-days: 14
-      - name: Upload RC07 FULL OFFLINE unsigned installer
+      - name: Upload RC08 FULL OFFLINE unsigned installer
         uses: actions/upload-artifact@v4
         with:
-          name: finai-uvd-studio-RC07-FULL-OFFLINE-unsigned-win-x64
-          path: dist/uvd-installer/FinAI-UVD-Studio-RC07-FULL-OFFLINE-win-x64-unsigned.exe
+          name: finai-uvd-studio-RC08-FULL-OFFLINE-unsigned-win-x64
+          path: dist/uvd-installer/FinAI-UVD-Studio-RC08-FULL-OFFLINE-win-x64-unsigned.exe
           retention-days: 14
-      - name: Upload RC07 SHA256 manifest
+      - name: Upload RC08 SHA256 manifest
         uses: actions/upload-artifact@v4
         with:
-          name: finai-uvd-studio-RC07-SHA256SUMS
-          path: dist/uvd-installer/SHA256SUMS.txt
+          name: finai-uvd-studio-RC08-SHA256SUMS
+          path: |
+            dist/uvd-installer/SHA256SUMS.txt
+            dist/uvd-installer/release-manifest.json
           retention-days: 14
+
