@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign, createHash } from "node:crypto";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, writeFile, rm, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compareSemver, rapidUpdateSigningBody, verifyRapidUpdateManifest } from "../../app/lib/rapidUpdateManifest.mjs";
@@ -65,7 +65,7 @@ test("release manifest: actual Ed25519 signature covers target, version, compati
 });
 
 test("isolated preflight hashes actual offline artifact and recovery file; tampering, missing evidence and wrong commit refused", async () => {
-  const root = await mkdtemp(join(tmpdir(), "finai-rup-test-"));
+  const root = await mkdtemp(join(await realpath(tmpdir()), "finai-rup-test-"));
   try {
     const artifactPath = join(root, "candidate.exe");
     const recoveryPath = join(root, "recovery.finai");
@@ -74,7 +74,7 @@ test("isolated preflight hashes actual offline artifact and recovery file; tampe
     const args = { ...expected, manifest: qa, expectedCommit: commit, artifactPath, recoveryPath,
       expectedRecoveryHash: hash("synthetic-recovery"), allowUnsignedDev: true };
     const accepted = await verifyUpdatePreflight(args);
-    assert.equal(accepted.allowed, true);
+    assert.equal(accepted.allowed, true, accepted.reason);
     assert.equal(accepted.verifiedArtifact, true);
     assert.equal(accepted.verifiedRecoveryHash, true);
     assert.equal(accepted.autoInstallAllowed, false);

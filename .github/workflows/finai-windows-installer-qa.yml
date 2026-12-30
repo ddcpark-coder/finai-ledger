@@ -206,8 +206,9 @@ jobs:
           if ($seed.ExitCode -ne 0) { throw "Synthetic encrypted upgrade fixture creation failed (category $($seed.ExitCode))" }
           # Refuse the new installer unless the earlier encrypted recovery point
           # and the exact offline build artifact match the version-bound manifest.
-          node ops/finai-rapidupdate-preflight.mjs 0.1.17 ($oldVersion -replace '\.0$','')
-          if ($LASTEXITCODE -ne 0) { throw 'RapidUpdate preflight failed; existing installation untouched' }
+          $preflight = node ops/finai-rapidupdate-preflight.mjs 0.1.17 ($oldVersion -replace '\.0$','')
+          if ($LASTEXITCODE -ne 0 -or $preflight -notcontains 'FINAI_RAPIDUPDATE_UNSIGNED_DEV_PREFLIGHT=PASS') { throw 'RapidUpdate preflight failed; existing installation untouched' }
+          Write-Output $preflight
           $second = Start-Process -FilePath $installer -ArgumentList $args -Wait -PassThru
           if ($second.ExitCode -ne 0) { throw "Offline reinstall failed $($second.ExitCode)" }
           $newVersion = (Get-Item $installedExe).VersionInfo.FileVersion
